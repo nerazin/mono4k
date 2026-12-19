@@ -7,8 +7,11 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
-    date: "2026-12-19", title: "MONO4K: the Monomachine's own machines and amp envelope",
+    date: "2026-12-19", title: "MONO4K brings in the Monomachine's chorus, synths and amp envelope",
     items: [
+      ["machines", "FX-CHORS now has the Monomachine's six moving taps and stereo feedback. For a wide chord start with INIT. For a metallic ring, try a short DEL and raise FB slowly on an FM+PAR pluck."],
+      ["sound", "The chorus uses about 2.5 times as many instructions in host tests. Use the source track's VOL at zero to hear only the FX track."],
+      ["patterns", "Older chorus sounds, kits and locks convert on load. The fastest sweeps slow down, feedback is always negative and LP now filters the repeats. Back up first. Earlier MONO4K versions cannot open new chorus patterns."],
       ["machines", "GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS and FX-RINGMOD are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The filter, the amp, SRR and the delay after them are still MONO2K's."],
       ["sound", "They run on through a trig as the Monomachine's do: a new note does not restart an oscillator, only FM+'s envelopes and SWAV-PULS's PW sweep with PWRS on. FM+ feedback turned up goes off the note and into noise as the original does."],
       ["sound", "SWAV-PULS's PWAD sweeps round through the silent ends again, as the Monomachine's (MONO2K's bounced between 4 % and 96 %)."],

@@ -156,7 +156,7 @@ EXPORT int w_audition(int m)
         kit_default(p, 0, M_SAW);
         feel_kit_v15(p->kit[0]);
         p->kit[0][P_LEVL] = 127;
-        p->kit[0][P_VOL] = 127;
+        p->kit[0][P_VOL] = m == M_FXC ? 0 : 127;    /* hear the chorus MIX without a second dry path */
     }
     kit_init(p, t, m);
     track_home(t, mach_home(m));
@@ -181,7 +181,12 @@ EXPORT void w_hit(void)
 
 /* the machines, for the page's machine sheet */
 EXPORT const uint8_t *w_mark(int m) { return MARK_BITS[m % ICON_COUNT]; }
-EXPORT const uint8_t *w_icon(int m, int f) { return ICON_BITS[m % ICON_COUNT][f % ICON_FRAMES]; }
+EXPORT const uint8_t *w_icon(int m, int f)
+{
+    static uint8_t bits[ICON_N * ICON_N / 8];
+    icon_unpack(bits, m % ICON_COUNT, f % ICON_FRAMES);
+    return bits;
+}
 EXPORT int w_machines(void) { return M_COUNT; }
 EXPORT int w_morder(int i) { return M_ORDER[(unsigned)i % M_COUNT]; }   /* the machine at place i, as ALGORITHM steps */
 EXPORT const char *w_mi(int m, int field)

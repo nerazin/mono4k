@@ -38,9 +38,16 @@ _Static_assert(M2K_TRACKS == M2K_TRACKS6 || M2K_TRACKS == M2K_TRACKS21, "M2K_TRA
 #ifndef POOL
 #ifdef M2K_FW
 #define POOL __attribute__((section(".pool")))
+#define LOW_BUF __attribute__((section(".low_buf")))
+#define HIGH_BUF __attribute__((section(".high_buf")))
 #else
 #define POOL
 #endif
+#endif
+
+#ifndef LOW_BUF
+#define LOW_BUF
+#define HIGH_BUF
 #endif
 
 /* the FM-1's controls, in the order of the platform's input layer */

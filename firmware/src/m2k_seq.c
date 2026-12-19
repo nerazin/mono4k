@@ -1231,7 +1231,7 @@ static const uint8_t MACH_DEF[M_COUNT][8] = {
     /* VOX-6    */ {64, 64, 127, 0, 0, 64, 64, 64},   /* the Monomachine's VO-6 init: a voice on the middle vowel */
     /* FM+PAR   */ {61, 64, 82, 64, 104, 80, 64, 64},  /* the Monomachine's init: 1/2, 1, 2; the third decaying */
     /* SWAV-PUL */ {0, 0, 0, 0, 64, 0, 0, 64},     /* the Monomachine's init: the square alone */
-    /* FX-CHORS */ {40, 50, 30, 64, 64, 64, 127, 100}, /* MONO2K's own: a slow chorus, half wet, no feedback */
+    /* FX-CHORS */ {64, 64, 64, 127, 0, 0, 127, 64},   /* the Monomachine's page */
     /* FX-RING  */ {0, 0, 0, 127, 0, 0, 0, 64},      /* a sine carrier, INP 64 (the Monomachine's init, but all wet: its MIX 0 is dry) */
     /* FX-DYNMX */ {27, 127, 54, 127, 112, 14, 64, 38}, /* a quick attack, 4:1-ish over -30 dB (MONO2K's 20 60 64 127 64 64
                                                          * 0 100 on the Monomachine's page: dyn_m4k) */
@@ -1304,8 +1304,8 @@ static const struct { uint8_t home; const uint8_t *kv; } MACH_INIT[M_COUNT] = {
                        P_WDTH, 20, P_HPQ, 20, P_LPQ, 56, P_SPU, 11, P_LEVL, 78)},
     /* the FX open from a trig to the gate's end and long after (kit_default's HOLD 127): the track before made wide,
      * punched and held, turned to metal; at the basses' octave, as they were made */
-    [M_FXC] = {48, KV(SB, 60, SD, 127, SF, 127, SG, 100, SH, 127, P_DEC, 127, P_REL, 100, P_GATE, 127, P_LEVL, 127,
-                      P_VOL, 127)},
+    [M_FXC] = {48, KV(SA, 63, SB, 26, SC, 47, SD, 101, SE, 17, SF, 116, SG, 100, SH, 58,
+                      P_DEC, 127, P_REL, 100, P_GATE, 127, P_LEVL, 127, P_VOL, 107)},
     [M_FXD] = {48, KV(SA, 99, SB, 95, SC, 42, SE, 122, SF, 22, SG, 64, SH, 38, P_WDTH, 48, P_DEC, 127, P_REL, 100, P_GATE, 127,
                       P_LEVL, 127, P_VOL, 78)},
     [M_FXR] = {48, KV(P_PTCH, 70, P_DEC, 127, P_REL, 100, P_GATE, 127, P_LEVL, 127, P_VOL, 82)},
@@ -1451,7 +1451,7 @@ void m2k_init(uint32_t seed)
     mx.last = 0u - M2K_SR;                       /* no pulse in yet: the first only starts the timing */
     ext_bpm = 0;
     m_set(dl_mem, 0x7F, sizeof dl_mem);          /* mu-law silence: 0xFF and 0x7F both decode to ~0 */
-    m_set(ens_mem, 0, sizeof ens_mem);
+    for (int t = 0; t < M2K_TRACKS; t++) m_set(ens_line(t), 0, sizeof ens_first);
     for (int t = 0; t < M2K_TRACKS; t++) tpan[t] = 64 * 256;
     m_set(mod_mem, 0, sizeof mod_mem);           /* the MOD effect's lines too: a reset hears no old chorus */
     m_set(gl_buf, 0, sizeof gl_buf);

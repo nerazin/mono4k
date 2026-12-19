@@ -1654,6 +1654,15 @@ static int store_splice(int n, int s, const uint8_t *b, int bn)
 static int selftest(void)
 {
     int fails = 0;
+    {   /* The packed machine icons decode to the previous 19 x 6 frames. */
+        uint8_t bits[ICON_N * ICON_N / 8];
+        uint32_t hash = 2166136261u;
+        for (int m = 0; m < ICON_COUNT; m++) for (int f = 0; f < ICON_FRAMES; f++) {
+            icon_unpack(bits, m, f);
+            for (unsigned i = 0; i < sizeof bits; i++) hash = (hash ^ bits[i]) * 16777619u;
+        }
+        CHECK(hash == 0x89a2005au, "machine icons: every pixel of all 114 frames preserved");
+    }
     /* WOW (PERFORM) runs the tape: its wow drifts, its flutter under a third of it; a pattern's TAPE alone, since 1.5
      * a byte it keeps, moves nothing */
     double wow_c, flut_c, tape_c, tape_f;
@@ -2053,7 +2062,7 @@ static int selftest(void)
             CHECK(wn2 == wn && !memcmp(wb, wb2, (size_t)wn), "format: version 12 loads unchanged (no second conversion)");
         }
         m2k_laws = 0;
-        /* the FX machines (MONO2K's own designs, no reference to hold them to): a SWAV-SAW on T1, out of the mix by its
+        /* the FX machines in MONO4K's chain: a SWAV-SAW on T1, out of the mix by its
          * VOL, into an FX on T2 opened with each of its trigs; CHORUS widens by WID, RING changes the sound by MIX, DYNAMIX
          * brings a soft hit up to a loud one */
         {
@@ -2077,21 +2086,63 @@ static int selftest(void)
                 corr[w] = slr / sqrt(sl * sr + 1);
             }
             CHECK(corr[0] > 0.999 && corr[1] < 0.9, "FX-CHORUS: mono at WID 0, wide at 127");
-            /* its feedback rings: a short pluck through it at MIX 127, the energy 80-250 ms after the hit against the
-             * hit's first 25 ms, FB 127 (+0.9) against FB 64 (none); the Monomachine's metal clangs are made so */
+            /* The first pluck after the delay lines have filled. DEL 40, no sweep, FB at either end. */
             double fbring[2];
             for (int f = 0; f < 2; f++) {
                 FXPAT(M_FXC, M_GSIN, 0);
+                pat[fp].step[0][0].flags = 0;     /* the hit at step 5, half a second in */
                 pat[fp].kit[0][P_HOLD] = 0; pat[fp].kit[0][P_DEC] = 10;
-                pat[fp].kit[1][P_SYN + 3] = 127; pat[fp].kit[1][P_SYN + 4] = (uint8_t)(f ? 127 : 64);
+                pat[fp].kit[1][P_SYN] = 40; pat[fp].kit[1][P_SYN + 1] = 0;
+                pat[fp].kit[1][P_SYN + 3] = 127; pat[fp].kit[1][P_SYN + 4] = (uint8_t)(f ? 127 : 0);
                 fx_measure(fp, 0x3F, 1.0, kb, &pk, &rm);
                 double e0 = 0, e1 = 0;
-                for (int i = 0; i < M2K_SR / 40; i++) e0 += (double)kb[2 * i] * kb[2 * i];
-                for (int i = M2K_SR * 8 / 100; i < M2K_SR / 4; i++) e1 += (double)kb[2 * i] * kb[2 * i];
+                const int16_t *hit = kb + M2K_SR;
+                for (int i = 0; i < M2K_SR / 40; i++) e0 += (double)hit[2 * i] * hit[2 * i];
+                for (int i = M2K_SR * 8 / 100; i < M2K_SR / 4; i++) e1 += (double)hit[2 * i] * hit[2 * i];
+                CHECK(e0 > 10000, "FX-CHORUS: the pluck reached the taps");
                 fbring[f] = 10 * log10((e1 + 1) / (e0 + 1));
             }
-            printf("     FX-CHORUS ring, 80-250 ms against the hit: FB 64 %.1f dB, FB 127 %.1f dB\n", fbring[0], fbring[1]);
-            CHECK(fbring[1] > fbring[0] + 10, "FX-CHORUS: its feedback rings (+0.9 at FB 127)");
+            printf("     FX-CHORUS ring, 80-250 ms against the hit: FB 0 %.1f dB, FB 127 %.1f dB\n", fbring[0], fbring[1]);
+            CHECK(fbring[1] > fbring[0] + 10, "FX-CHORUS: its negative feedback rings at FB 127");
+            /* Every FX slot can keep an independent stereo history. Fill each through its actual input,
+             * then assign ENS in its place and back. No stale samples on a new assignment or after a rest. */
+            int histories = sizeof(mm_ch_line_t) == 6144;
+            m2k_init(42);
+            for (int t = 0; t < M2K_TRACKS; t++) {
+                kit_default(PAT(cur_pat), t, M_FXC);
+                m_cpy(trk[t].eff, PAT(cur_pat)->kit[t], P_COUNT);
+                rmach[t] = M_FXC;
+                machine_reset(t, M_FXC);
+                if (t) {
+                    tpan[t - 1] = 64 * 256;
+                    m_set(mach_line(t), 0x55, sizeof(mach_line_t));
+                    for (int i = 0; i < M2K_SUB; i++) {
+                        tout[t - 1][i] = (int16_t)(t * 512);
+                        tside[t - 1][i] = (int16_t)(t * 512);
+                    }
+                }
+                for (int b = 0; b < 128; b++) mach_fx(t, M_FXC, 0);
+                histories &= !t || !trk[t].mm.h.fill;
+                voice_on(t, 48, 127, 0);
+                mach_fx(t, M_FXC, 0);
+                histories &= t ? !trk[t].mm.h.fill && mms[t][0] > 1000 : !mmo[t][0] && !mms[t][0];
+            }
+            int prev = 0;
+            for (int t = 1; t < M2K_TRACKS; t++) {
+                mm_ch_line_t *r = mach_line(t)->ch;
+                histories &= r[0].hi[64] > prev && !r[1].hi[64] && !r[1].lo[64];
+                prev = r[0].hi[64];
+                machine_reset(t, M_ENS);
+                for (int i = 0; i < 1024; i++) histories &= !ens_line(t)[i];
+                machine_reset(t, M_FXC);
+                histories &= trk[t].mm.h.fill == 128;
+                trk[t].sounding = trk[t].astage = trk[t].amp_on = trk[t].gate = 0;
+                int32_t l[M2K_SUB] = {0}, rr[M2K_SUB] = {0}, ds[M2K_SUB] = {0}, rs[M2K_SUB] = {0};
+                for (int b = 0; b < 128; b++) track_block(t, l, rr, ds, rs);
+                for (int c = 0; c < 2; c++) for (int i = 0; i < MM_CH_LEN; i++)
+                    histories &= !r[c].hi[i] && !r[c].lo[i];
+            }
+            CHECK(histories, "FX-CHORUS: stereo on every neighbour, no retrig reset, silent T1 and clean ENS reuse");
             /* FX-RING hears the track before after its VOL and its LEV, as the Monomachine's RINGMOD: the source
              * panned left, the FX right (its VOL 96 and LEV 127 unity); at MIX 0 and INP 48 (unity: MONO4K's FX-RING is
              * the Monomachine's own, half the hard-panned side's allpass half at INP^2 / 64^2; ring45's mix000 holds its
@@ -5819,6 +5870,56 @@ static int selftest(void)
         CHECK(old && amp && once && back && plain && turned && mark && kept,
               "MONO4K: the amp's envelope and FX-DYNMX's page on the Monomachine's laws: MONO2K's patterns and sounds are turned "
               "once as they are read, MONO4K's own carry its mark");
+        /* Earlier MONO4K and MONO2K used the same chorus page. Only the latter needs amp conversion.
+         * Two sets of locks share one step each and include their own DEL, FB and MIX. */
+        static const uint8_t cho[8] = {40, 50, 30, 64, 64, 64, 127, 100};
+        static const uint8_t now[8] = {21, 56, 37, 95, 0, 64, 127, 54};
+        static const uint8_t locked[2][8] = {{0,127,0,0,0,0,0,100}, {127,127,127,127,127,0,0,127}};
+        static const uint8_t expect[2][8] = {{1,127,20,0,115,0,75,38}, {66,99,127,127,113,0,75,49}};
+        pat_init(&q, "CHORS");
+        kit_default(&q, 1, M_FXC);
+        q.kit[1][P_ATK] = 64;
+        m_cpy(q.kit[1], cho, 8);
+        for (int k = 7; k >= 0; k--) for (int s = 0; s < 2; s++) lk(&q, 1, s, k, locked[s][k]);
+        lk(&q, 0, 0, P_SYN + 4, 64);
+        int ch_ok = 1;
+        for (int prior = 0; prior <= 1; prior++) {
+            n = pat_pack_fmt(&q, d1);
+            if (prior) d1[1] |= FMT_M4K;
+            ch_ok &= pat_unpack(&r, d1, n) && !memcmp(r.kit[1], now, 8) &&
+                     r.kit[1][P_ATK] == (prior ? 64 : T_AMP_M4K[0][64]);
+            int count = 0;
+            for (int i = 0; i < M2K_LOCKS; i++) {
+                const m2k_lock_t *l = &r.lock[i];
+                if (l->trk == 1 && l->step < 2 && l->param < 8) count += l->val == expect[l->step][l->param];
+                if (!l->trk && l->param == P_SYN + 4) count += l->val == 64;
+            }
+            n2 = pat_pack(&r, d2);
+            ch_ok &= count == 17 && n2 == n && d2[1] == (d1[1] | FMT_M4K | FMT_CH) &&
+                     pat_unpack(&r2, d2, n2) && !memcmp(&r, &r2, sizeof r);
+            d2[1] &= ~FMT_M4K;
+            ch_ok &= !pat_unpack(&r2, d2, n2);
+        }
+        CHECK(ch_ok, "FX-CHORS: old patterns and locks converted once, including related locks on the same step");
+        int lib_ok = 1;
+        for (int prior = 0; prior <= 1; prior++) {
+            m2k_laws = !prior;
+            m2k_init(75);
+            s_cpy(snd[9].name, "WIDTH");
+            snd[9].machine = M_FXC;
+            m_cpy(snd[9].kit, q.kit[1], P_COUNT);
+            sn = m2k_store_pack();
+            if (prior && sn > 2) store_buf[sn - 1] = 0; /* former MONO4K marker */
+            m2k_laws = 0;
+            m2k_init(76);
+            lib_ok &= m2k_store_unpack(sn) == 1 && !memcmp(snd[9].kit, now, 8) &&
+                      snd[9].kit[P_ATK] == (prior ? 64 : T_AMP_M4K[0][64]);
+            sn = m2k_store_pack();
+            lib_ok &= sn > 2 && store_buf[sn - 2] == 'D' && store_buf[sn - 1] == 1;
+            m2k_init(77);
+            lib_ok &= m2k_store_unpack(sn) == 1 && !memcmp(snd[9].kit, now, 8);
+        }
+        CHECK(lib_ok, "FX-CHORS: saved sounds converted once, with and without the earlier MONO4K marker");
         m2k_init(74);
     }
     /* POLY's voices: a lead takes VOIC tracks from itself, as many as there are (the last none), a track inside a lead's
@@ -7488,7 +7589,7 @@ static int selftest(void)
                     trk_t *t = &trk[1];
                     m_set(t->ph, 0, sizeof t->ph); m_set(t->ms, 0, sizeof t->ms); m_set(t->gn, 0, sizeof t->gn);
                     m_set(t->vo, 0, sizeof t->vo);
-                    m_set(ens_mem[1], 0, sizeof ens_mem[1]);
+                    m_set(ens_line(1), 0, sizeof ens_first);
                     mach_trig(t, b, 0);
                 }
                 for (int j = 0; j < 4; j++) { m2k_render(eng_out, M2K_SUB); m_cpy(&o[k][j * M2K_SUB], blk[1], sizeof blk[1]); }

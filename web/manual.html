@@ -457,7 +457,10 @@
   </ul>
   <p>The bus's settings belong to the pattern, so each part of a song can be worn differently.</p>
   <h2 id="fx-machines">A track as an effect: FX machines</h2>
-  <p>FX-CHORUS, FX-RING and FX-DYNAMIX make no sound of their own: each takes the track before it (after that track's amp) and works on it. Put the source on track 3 and the FX on track 4; the FX hears the source before its VOL, so turn the source's VOL down to hear only the effect. The Monomachine's metal sounds are made this way: a plucky FM+PAR into FX-CHORUS with its feedback all the way up.</p>
+  <p>Put a source on track 3 and an FX machine on track 4. Trigger both. FX-CHORS and FX-DYNMX hear the source before its VOL, so set VOL to 0 on track 3 to hear just the effect. FX-RING hears the source after VOL and LEV.</p>
+  <p><b>FX-CHORS</b> sweeps three taps on each side. Start with INIT on a held chord. Raise DEP for a deeper pitch sweep, SPD for a faster one and WID to offset the two sides. MIX brings in the moving voices. When you first assign the machine, the taps take about 46 ms to fill.</p>
+  <p>For a metallic ring, try a short FM+PAR note and set DEL 46, DEP 8, SPD 35, MIX 115, FB 122, WID 112, LP 117 and INP 43. FB runs from nearly zero to almost full negative feedback. Start low, especially on headphones. LP darkens the repeats. Lower INP if the sound gets too hot.</p>
+  <p>Earlier patterns, locks and library sounds convert when read. Old positive feedback changes polarity. Keep a backup before saving, as earlier MONO4K builds cannot read the new chorus patterns.</p>
   <h2>Under your hands: PERFORM</h2>
   <p>Hold FX: the black keys repeat, reverse, stop, freeze, filter or kill the whole mix while held. Its three banks: <a href="#perform">Play it live</a>.</p>
 </article>
@@ -956,7 +959,7 @@
     <tbody>
       <tr><td>A silent track (no note, its delay quiet)</td><td>almost 0</td></tr>
       <tr><td>VO-6</td><td>2.5</td></tr>
-      <tr><td>FX-CHORS</td><td>1.2</td></tr>
+      <tr><td>FX-CHORS</td><td>about 3.5 (host estimate)</td></tr>
       <tr><td>SWAV-ENS with its chorus across the stereo</td><td>+0.8</td></tr>
       <tr><td>SWAV-SAW's unison, GND-NOIS coloured or with its second noise</td><td>+0.5</td></tr>
       <tr><td>MOD: chorus or flanger (the phaser +0.25)</td><td>+0.45</td></tr>
@@ -995,7 +998,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=2"></script>
-<script src="changelog.js?v=68"></script>
-<script src="manual.js?v=71"></script>
+<script src="changelog.js?v=69"></script>
+<script src="manual.js?v=72"></script>
 </body>
 </html>

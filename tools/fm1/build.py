@@ -321,11 +321,15 @@ def check(img, syms, dis, rt):
     if len(img) > APP_SLOT:
         errors.append(f"the image, {len(img)} B, is bigger than the app slot ({APP_SLOT} B)")
     ram = sym("_bss_end") - 0x01C08000
-    pool = sym("_pool_end") - 0x01C20000
-    notes.append(f"image {len(img)} B of {APP_SLOT}; RAM .data+.bss {ram} B of 98304; pool {pool} B of 344064; "
-                 f"RAM code {sym('_rt_end') - 0x01C00000} B of 24576")
-    if sym("_rt_end") > 0x01C06000:
-        errors.append(f"RAM code ends at {sym('_rt_end'):#x}, past 0x1c06000")
+    pool = max(sym("_pool_end"), sym("_cpu1_stacks_hi")) - 0x01C20000
+    notes.append(f"image {len(img)} B of {APP_SLOT}; RAM .data+.bss {ram} B of 98304; "
+                 f"pool including CPU1 stacks {pool} B of 344064")
+    for section, label, base, limit in [("RAM code and low buffers", "_low_buf_end", 0x01C00000, 0x01C06000),
+                                        ("boot records and high buffers", "_high_buf_end", 0x01C7C000, 0x01C7FD50)]:
+        end = sym(label)
+        notes.append(f"{section} {end - base} B of {limit - base}")
+        if not base <= end <= limit:
+            errors.append(f"{section}: {label} at {end:#x}, outside {base:#x}..{limit:#x}")
     if ram > 96 * 1024:
         errors.append(f"RAM .data+.bss {ram} B > 96 KiB")
     if pool > 0x54000:

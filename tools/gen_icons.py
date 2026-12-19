@@ -433,12 +433,21 @@ def main():
             fr.append(render(sdf, 0.32 * math.sin(2 * math.pi * k / FRAMES), 0.22 + 0.06 * math.cos(2 * math.pi * k / FRAMES)))
         frames3d.append(fr)
         print(name)
-    lines.append("static const uint8_t ICON_BITS[%d][%d][%d] = {\n" % (len(NAMES), FRAMES // KEEP, N * N // 8))
+    # One mask per eight bytes plus just the nonzero bytes. The device and web unpack a frame at draw time.
+    data, offsets = [], []
     for fr in frames3d:
-        lines.append("  {\n")
         for ink in fr[::KEEP]:
-            lines.append("    {" + ",".join("0x%02x" % x for x in pack(ink)) + "},\n")
-        lines.append("  },\n")
+            offsets.append(len(data))
+            bits = pack(ink)
+            for i in range(0, len(bits), 8):
+                row = bits[i:i+8]
+                data.append(sum(1 << j for j, b in enumerate(row) if b))
+                data.extend(b for b in row if b)
+    assert len(data) <= 65536
+    lines.append("static const uint16_t ICON_OFF[] = {\n    " + ", ".join(map(str, offsets)) + "\n};\n")
+    lines.append("static const uint8_t ICON_PACK[] = {\n")
+    for i in range(0, len(data), 24):
+        lines.append("    " + ",".join("0x%02x" % x for x in data[i:i+24]) + ",\n")
     lines.append("};\n")
     # SWAV-SAW's teeth one by one at 8 levels, and each one's footprint, from the first frame's view: the screen stacks
     # them back to front, each as tall as the music

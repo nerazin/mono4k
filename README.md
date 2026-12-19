@@ -6,8 +6,9 @@ arithmetic: ported by hand from OS 1.32B's DSP code to fixed-point C and proven 
 emulator (the [mono-*-clap](https://github.com/nerazin) cores). Everything it does not replace is MONO2K's, described
 below.
 
-**Status: a development branch. It has never been built for or run on an FM-1.** Everything here was checked on the
-host build only.
+**Development build for the FM-1.** The JieLi toolchain builds the package and the simulated flash update passes.
+It has yet to run on hardware. Back up your patterns and sounds before trying it. The installer further down
+this page belongs to upstream MONO2K.
 
 ## The machines
 
@@ -28,9 +29,25 @@ values, pitches and trigs (`host/m2k_mm_test.c`).
 | FX-RING | Exact | It hears the track before it out of MONO2K's 16-bit chain; EXT is the track before that one (the FM-1 has no audio input) |
 | FX-DYNMX | Exact | It hears the track before it ahead of that track's VOL, as MONO2K's did; the unit hears it after VOL and LEVEL |
 | SID-6581 | MONO2K's model | Tuned by measurement against the unit. An exact port needs a table copied from the OS, about 1,700 instructions a sample and flash that is nearly used up |
-| FX-CHORS | MONO2K's own design | The unit's chorus keeps 16 KB of delay lines a track, which the FM-1 has not to spare |
+| FX-CHORS | Exact | The neighbour supplies 16-bit mid and side before VOL and LEV. The track rests with its amp. |
 | DIGI-WAV | MONO2K's own | Its own wavetables, not the Monomachine's DigiPRO waves |
 | GND-PERC, DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB | MONO2K's own | No Monomachine counterpart |
+
+## Playing FX-CHORS
+
+Put a source on T1 and FX-CHORS on T2. Trigger both and set T1 VOL to zero to hear the chorus track on its own.
+Any adjacent pair works. INIT gives a slow, wide sound for chords and FM keys. For a ringing, metallic sound
+try short notes on FM+PAR with the second row below. Start with the volume down when raising FB.
+
+| Sound | DEL | DEP | SPD | MIX | FB | WID | LP | INP |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| INIT | 63 | 26 | 47 | 101 | 17 | 116 | 100 | 58 |
+| Metallic pluck | 46 | 8 | 35 | 115 | 122 | 112 | 117 | 43 |
+
+Three moving taps on each side share a sweep. WID offsets the right side. LP filters the feedback, and
+FB goes from nearly zero to almost full negative feedback. When first assigned, the wet voices take 2,048
+samples (46.4 ms) to start. Retriggering leaves them running. When the FX track sleeps, the sweep pauses
+and the delay lines advance with silence. Hold the FX track open to keep the feedback ringing.
 
 ## Around the machines
 
@@ -43,9 +60,16 @@ values, pitches and trigs (`host/m2k_mm_test.c`).
 - **The filter, EQ and DIST, SRR, the delay and the LFOs** are MONO2K's measured models. The Monomachine's own cost
   three to five times what the FM-1 has for six tracks.
 
-## Patterns and sounds from MONO2K
+## Patterns and sounds from earlier versions
 
-The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs follow the Monomachine's laws, which are not MONO2K's. So:
+**Older MONO4K builds cannot read patterns saved with the new FX-CHORS.** Older MONO4K and MONO2K
+chorus kits, locks and library sounds convert once on load. The conversion matches delay, excursion,
+rate and feedback strength where the new controls allow it. It adjusts MIX and INP for the new tap gains.
+WID now offsets the sweeps. Positive feedback changes polarity. Sweeps faster than about 2 Hz slow down.
+LP used to filter the entire wet signal. The sound can change even when the average level stays close.
+An old build may read new library sounds with the wrong knob laws. Keep an earlier backup for rollback.
+
+The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs also follow the Monomachine's laws.
 
 - A pattern or a library sound made on MONO2K is **converted once, as it is read**: each time to the nearest on the
   new law, a HOLD of 127 (which held a note there) to DEC 127 (which holds it on the Monomachine), FX-DYNMX's knobs to
@@ -61,8 +85,11 @@ The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs follow the Monomachine's 
   are about a third more than the FM-1 carries.
 - **Flash**: the new tables and code were about 80 KB more than the FM-1's 581 KB slot had left. To fit, a machine's
   mark moves in six frames of MONO2K's twelve, SWAV-SAW's mark no longer raises its teeth, and five tables are packed.
-  By an estimate on a stand-in compiler about 9 KB is now to spare (`tools/check.sh` prints it and fails when it is
-  over).
+  The chorus build stores all 114 existing frames losslessly. The linked image uses 559,144 of 581,564 bytes.
+- **Chorus cost.** A held saw into FX-CHORS added about 1,218 host instructions per sample, up from 490.
+  This is a relative cost on a Mac. Source and effect run on the same core. Stacking effects can trip the CPU guard.
+  Each FX-capable track has a 12 KiB stereo delay packed at 24 bits. The memory is shared with that track's SWAV-ENS
+  line. The display reuses existing buffers. No controls or animation frames were removed for the chorus.
 - **One table is copied from the OS**, with the owner's OK: the oscillators' 515-word band-limited impulse, which no
   formula gives. Every other table is built from a formula (`tools/gen_mm.c`).
 
@@ -72,10 +99,17 @@ The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs follow the Monomachine's 
 - MONO2K's own fidelity suite, measured from the real OS (`tools/ref/regress.py check`): 845 pass, 66 known gaps,
   0 fails. MONO2K 1.13 stands at 819 and 92.
 - Its self-test on six and eight tracks, the screens, the CPU guard's bench and mutant tests, and one core against two.
-- **Not checked**: no FM-1 package was built (no toolchain where this was written), so the image's real size, the
-  CPU load on the device and the sound out of it are all still to see.
+- FX-CHORS also ran against OS 1.32B in the emulator for 200,000 blocks. Given identical input and controls,
+  all 6,400,000 channel samples matched, along with the checked state and delay memory. This comparison ends
+  at the machine output. The surrounding track and mix still follow MONO4K's routing and processing.
+- The FM-1 package passed the compiler's instruction checks and simulated updates on both supported flash chips.
+  Real CPU load, display timing, audio and installation on hardware remain unverified.
+- The separate bus curve test still fails against upstream's reference mix. All 511 measurements match the
+  preceding MONO4K commit (`1ef5a2c`) byte for byte.
 
 # MONO2K
+
+The following is upstream documentation. For the machines, format and build status on this branch, see the MONO4K sections above.
 
 **Six mono machines for the M-VAVE FM-1.** A Monomachine-style synthesizer firmware: six tracks, each one machine,
 a 64-step sequencer with parameter locks, trig conditions and ratchets, and a lofi bus that breaks the sound

@@ -12,7 +12,8 @@
  * blocks, then one in 512 for 2048, so that every consonant also plays out; and its three tables are hashed entry by
  * entry (one LSB in one of 6272 gains is seldom heard in a random run). FX-DYNAMIX hears FX-RINGMOD's noise, both
  * sides hashed, its two tables too. The amp's envelope: any words of ATK HOLD DEC REL, any tempo, a note on, its
- * end or a stop one block in sixteen; its level and stage hashed, and its attack table. M2K_MM_REF builds the other side, with the cores' folders on the
+ * end or a stop one block in sixteen. FX-CHORUS hashes every LP coefficient and both outputs over independent
+ * inputs, jumps in the controls, silence and long sweeps. M2K_MM_REF builds the other side with the cores on the
  * include path, and prints GOLD:
  *   cc -O2 -w -DM2K_MM_REF -DGOLD_HERE=0 -I ../mono-fm-clap/source -I ../mono-gnd-clap/source \
  *      -I ../mono-swave-clap/source -I ../mono-ringmod-clap/source -I ../mono-super-clap/source/cores \
@@ -27,6 +28,7 @@
 #include "mono_ringmod.h"
 #include "mono_vo6.h"
 #include "mono_dynamix.h"
+#include "mono_chorus.h"
 #else
 #include "m2k_core.c"
 #endif
@@ -34,9 +36,9 @@
 #define BLOCKS 40000
 #ifndef GOLD_HERE
 #define GOLD_HERE 0xfc2b0cd0, 0xab8de6fa, 0x1380c0be, 0x5e2db3aa, 0xd1828d89, 0x36351a03, 0x04666dd0, 0x69f4ab15, 0xf7abfc48, \
-    0xfebfff00, 0x299b6b0e, 0x63da7bd4, 0x667053ea, 0x3738a5e3
+    0xfebfff00, 0x299b6b0e, 0x63da7bd4, 0x667053ea, 0x3738a5e3, 0x7acdd2d0
 #endif
-#define NM 14
+#define NM 15
 static const uint32_t GOLD[NM] = {GOLD_HERE};
 
 static uint32_t rs;
@@ -49,7 +51,7 @@ static void hash(const int32_t *x, int n)
 }
 
 /* machine k: 0 GND-SIN, 1 GND-NOIS, 2 FM+STAT, 3 FM+PAR, 4 FM+DYN, 5 SWAV-SAW, 6 SWAV-PULS, 7 SWAV-ENS, 8 FX-RINGMOD,
- * 9 VO-6, 10 its tables, 11 FX-DYNAMIX, 12 its tables, 13 the amp's envelope */
+ * 9 VO-6, 10 its tables, 11 FX-DYNAMIX, 12 its tables, 13 the amp's envelope, 14 FX-CHORUS */
 static uint32_t run(int k)
 {
     int32_t syn[8], pitch = 0x2800, x[2][16], amp = 0x7fffff;
@@ -99,6 +101,40 @@ static uint32_t run(int k)
 #else
         hash(MM_FAST, 128); hash(MM_SLOW, 128);
 #endif
+        return h;
+    }
+    if (k == 14) {
+        /* Dirty storage on entry. Sweep both sides independently, then stress the interpolation
+         * at zero delay and at full excursion, including a change back across the wrap. */
+#ifdef M2K_MM_REF
+        static MonoChorus ch;
+        hash(md_coef, 128);
+#else
+        static mm_ch_line_t line[2];
+        mm_ch_t ch;
+        for (int i = 0; i < 128; i++) { int32_t v = mm_t3(MM_CH_LP, i); hash(&v, 1); }
+        m_set(line, 0x5a, sizeof line);
+#endif
+        for (int b = 0; b < BLOCKS; b++) {
+            int32_t in[2][16];
+            if (b < BLOCKS / 2 || !(b & 255))
+                for (int j = 0; j < 8; j++) syn[j] = (int32_t)(rnd() & (b < 8192 ? 0x7f0000u : 0x7fffff));
+            if (b >= 32768) {
+                syn[0] = b & 1024 ? 0x7fffff : 0;
+                syn[1] = syn[4] = syn[5] = 0x7fffff;
+                syn[2] = b & 2048 ? 0x7fffff : 0;
+            }
+            for (int c = 0; c < 2; c++) for (int i = 0; i < 16; i++)
+                in[c][i] = (b & 511) < 384 ? (int32_t)(rnd() << 8) >> 8 : 0;
+#ifdef M2K_MM_REF
+            if (!(b % 5000)) mh_reset(&ch, syn[0]);
+            mh_block(&ch, syn, in, x);
+#else
+            if (!(b % 5000)) mm_ch_init(&ch, syn[0]);
+            mm_ch_block(&ch, line, syn, in, x);
+#endif
+            hash(x[0], 16); hash(x[1], 16);
+        }
         return h;
     }
     for (int i = 0; i < 8; i++) syn[i] = 0x400000;
@@ -168,10 +204,10 @@ static uint32_t run(int k)
 
 int main(void)
 {
-    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs", "FX-DYNAMIX", "DYNMX tabs", "AMP env"};
+    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs", "FX-DYNAMIX", "DYNMX tabs", "AMP env", "FX-CHORUS"};
     int bad = 0;
 #ifdef M2K_MM_REF
-    mg_tables(); mf_tables(); ms_tables(); mq_tables(); mv_tables(); mx_tables();
+    mg_tables(); mf_tables(); ms_tables(); mq_tables(); mv_tables(); mx_tables(); mh_tables();
     for (int k = 0; k < NM; k++) printf("0x%08x%s", run(k), k < NM - 1 ? ", " : "\n");
 #else
     for (int k = 0; k < NM; k++) {

@@ -14,6 +14,13 @@
  * The tables are firmware/gen/m2k_mm_tables.h (tools/gen_mm.c: from formulas, no word of the OS copied). */
 #include "m2k_mm_tables.h"
 
+/* The JieLi compiler otherwise inlines most machines into one 6 KiB stack frame on a 4 KiB worker. */
+#ifdef M2K_MUL_OUT
+#define MM_BLOCK static __attribute__((noinline)) void
+#else
+#define MM_BLOCK static void
+#endif
+
 #define MM_ONE 0x7fffff
 #define MM_PITCH_MAX 0x5800
 #define MM_ADDR 0x14a000               /* the sine table's address there: the FM+ operators' phases hold it */
@@ -111,7 +118,7 @@ static const int32_t MM_PINK[7] = {-0x008371, 0x05e4f1, -0x0b2de8, 0x05d05a, 0x1
 /* NOIS: two noise words a sample (left, right), each the sum of the two before it; a third-order pink filter and a
  * leaky integrator (red) on them. syn: ST RED STON. RED fades white (a quarter of full scale) to pink at 64 and on to
  * red; ST the width, STON (64 and up) the stereo */
-static void mm_nois(mm_gnd_t *s, const int32_t *syn, int32_t out[2][M2K_SUB])
+MM_BLOCK mm_nois(mm_gnd_t *s, const int32_t *syn, int32_t out[2][M2K_SUB])
 {
     enum { N = 2 * M2K_SUB };
     int32_t x[6 + N], y[6 + N], red[N], mix[N];
@@ -336,7 +343,7 @@ static void mm_fm_trig(mm_fm_t *f, int machine, const int32_t *syn)
 }
 
 /* 1FRQ 1FIN 1ENV 1FB 2FRQ 2VOL TONE */
-static void mm_stat(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
+MM_BLOCK mm_stat(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
 {
     int32_t o2[MM_N], o1[MM_N];
     const int32_t tone = MM_TONE[(syn[6] >> 16) & 127];
@@ -356,7 +363,7 @@ static void mm_stat(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
     mm_lowpass(&f->mod, tone, mod);
 }
 /* 1FRQ 1ENV 2FRQ 2ENV 3FRQ 3ENV TONE */
-static void mm_par(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
+MM_BLOCK mm_par(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
 {
     int32_t o[3][MM_N], g[3];
     const int32_t tone = MM_TONE[(syn[6] >> 16) & 127];
@@ -375,7 +382,7 @@ static void mm_par(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
     mm_lowpass(&f->mod, tone, mod);
 }
 /* 1FRQ 1FEN 1VOL 1VEN 2FRQ 2ENV 2FB */
-static void mm_dyn(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
+MM_BLOCK mm_dyn(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
 {
     int32_t o1[MM_N], o2[MM_N];
     const mm_acc pe = mm_mpy(-mm_dyn_rate(syn[1]), f->env[2]);          /* the first's pitch envelope */
@@ -400,7 +407,7 @@ static void mm_dyn(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
 }
 
 /* a block of an FM+ machine. syn: its first seven SYN words; pitch: the pitch index; trig: a note's trig comes with it */
-static void mm_fm_block(mm_fm_t *f, int machine, const int32_t *syn, int32_t pitch, int trig, int32_t *out)
+MM_BLOCK mm_fm_block(mm_fm_t *f, int machine, const int32_t *syn, int32_t pitch, int trig, int32_t *out)
 {
     if (trig) mm_fm_trig(f, machine, syn);
     const mm_acc base = mm_sat48(mm_dmul(0x0be37c, mm_freq(pitch)));
@@ -559,14 +566,14 @@ static int32_t mm_div(mm_acc a, int32_t s)
 }
 
 /* the edges in this block, from b (the time to the next), every step[pos] samples, pos alternating */
-typedef struct { int n; int32_t time[64]; mm_acc phase[64]; } mm_edges_t;
+typedef struct { int n; int32_t time[64]; uint32_t phase[64]; } mm_edges_t;
 
 static mm_acc mm_edges(mm_acc b, const mm_acc *step, int32_t *pos, mm_edges_t *e)
 {
     e->n = 0;
     while (b <= mm_w(16) && e->n < 64) {
         e->time[e->n] = mm_hi(b);
-        e->phase[e->n++] = (mm_acc)((uint64_t)mm_lo(b) << 5);              /* (16 x its fraction, doubled) */
+        e->phase[e->n++] = mm_lo(b) << 5;              /* 24 fractional bits x 32 fit in 29 bits */
         b += step[*pos];
         *pos ^= 1;
     }
@@ -676,7 +683,7 @@ static void mm_subs(mm_sw_t *s, mm_acc freq, const int32_t *level, int32_t *x)
 }
 
 /* UNIL UNIW UNIX - SUBX SUB1 SUB2 */
-static void mm_saw(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, int32_t *x)
+MM_BLOCK mm_saw(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, int32_t *x)
 {
     const int32_t p = pitch > 0x6000 ? 0x6000 : pitch;
     const int oct = p >> 11, idx = p & 0x7ff;
@@ -733,7 +740,7 @@ static void mm_split(int32_t duty, mm_acc period, mm_acc *out)
     out[1] = period - out[0];
 }
 /* UNIL UNIW SUB1 SUB2 PW PWAD PWRS */
-static void mm_puls(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, int32_t *x)
+MM_BLOCK mm_puls(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, int32_t *x)
 {
     const mm_acc period = mm_period(freq);
     /* the width: PW and PWAD's sweep, folded */
@@ -772,7 +779,7 @@ static void mm_puls(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, 
     mm_subs(s, freq, level, x);
 }
 /* PCH2 PCH3 PCH4 WAVE PW */
-static void mm_ens(mm_sw_t *s, const int32_t *syn, int32_t pitch, int32_t *x)
+MM_BLOCK mm_ens(mm_sw_t *s, const int32_t *syn, int32_t pitch, int32_t *x)
 {
     int32_t p = pitch >= 0x4d55 ? 0x4d55 : pitch;
     p = p < 0x800 ? 0 : p - 0x800;
@@ -815,7 +822,7 @@ static void mm_ens(mm_sw_t *s, const int32_t *syn, int32_t pitch, int32_t *x)
 }
 
 /* a block of a SWAVE machine. syn: its first seven SYN words; pitch: the pitch index; trig: a note's trig with it */
-static void mm_sw_block(mm_sw_t *s, int machine, const int32_t *syn, int32_t pitch, int trig, int32_t *out)
+MM_BLOCK mm_sw_block(mm_sw_t *s, int machine, const int32_t *syn, int32_t pitch, int trig, int32_t *out)
 {
     if (trig && machine == MM_PULS && syn[6] >= 0x400000) s->pw_sweep = 0;   /* PWRS */
     const mm_acc freq = mm_sat48(mm_freq(pitch));
@@ -831,14 +838,14 @@ static void mm_sw_block(mm_sw_t *s, int machine, const int32_t *syn, int32_t pit
  * read at 400 +- 340 samples by two LFOs a quarter turn apart (0.2 Hz); the left gets the first and the right the
  * second, at CHRL (smoothed) and panned, each mixed into the other side by 1 - CHRW / 2; the dry falls by CHRL. The
  * wet is silent for the first 64 blocks. */
-static void mm_chorus(mm_sw_t *s, const int32_t *syn, const int32_t *pan, int32_t *line, int32_t io[2][M2K_SUB])
+MM_BLOCK mm_chorus(mm_sw_t *s, const int32_t *syn, const int32_t *pan, int32_t *line, int32_t io[2][M2K_SUB])
 {
     if (s->count < 0x40) { s->count += 1; s->gate = 0; }
     else s->gate = MM_ONE;
     const int32_t sm = s->level;
     s->level = mm_sat(mm_mpy(syn[5], 0x066666) + mm_mpy(sm, 0x79999a));
     const int32_t dry = mm_sat(mm_w(MM_ONE) - mm_w(sm));
-    const int32_t across = mm_sat(mm_w(MM_ONE) + mm_mpy(syn[6], -0x400000));
+    const int32_t across = mm_sat(mm_w(MM_ONE) - (mm_w(syn[6]) >> 1));
     const int32_t s1 = mm_sat(mm_mpy(MM_ONE, sm)), sw = mm_sat(mm_mpy(sm, across));
     const int32_t gr = mm_sat(mm_mpy(pan[0], s->gate)), gl = mm_sat(mm_mpy(s->gate, pan[1]));
     const int32_t c[4] = {mm_sat(mm_mpy(gl, s1)), mm_sat(mm_mpy(gr, sw)), mm_sat(mm_mpy(sw, gl)), mm_sat(mm_mpy(s1, gr))};
@@ -927,7 +934,7 @@ static void mm_allpass(int32_t s[MM_AP][4], int32_t *x)
 /* a block. ctl: the block words of WAVE EXT MIX INP; pitch: the pitch index; in: the input, left and right; ext: the
  * EXT input; alike: the two inputs are the same (once the two sides' memories are too, so are their outputs: one side
  * is worked out and stands for both) */
-static void mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t in[2][M2K_SUB], const int32_t *ext,
+MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t in[2][M2K_SUB], const int32_t *ext,
                           int alike, int32_t out[2][M2K_SUB])
 {
     int32_t sine[M2K_SUB], sq[M2K_SUB + 1], shape[M2K_SUB], wave[M2K_SUB], car[M2K_SUB];
@@ -1217,7 +1224,7 @@ static void mm_formant(mm_vo_t *v, int chain, int k, int32_t freq, const int32_t
 }
 
 /* one block. syn: the SYN words; pitch: the kernel's index; amp: the track's amp envelope, 24 bits; out: mono */
-static void mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t amp, int trig, int32_t *out)
+MM_BLOCK mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t amp, int trig, int32_t *out)
 {
     if (trig) mm_vo_trig(v, syn, amp);
     const int32_t fq = mm_sat(mm_freq(pitch));
@@ -1531,7 +1538,7 @@ static inline int mm_dx_index(int32_t ctl) { return mm_sat(mm_mpy(ctl, 0x80)); }
 
 /* one block. ctl: the block words of ATK REL THRS MIX RAT GAIN RMS INP. alike: both sides hear the same (in[1] not
  * read): the machine has no memory of its own for a side, so one is worked out, the other its copy */
-static void mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], int alike, int32_t out[2][M2K_SUB])
+MM_BLOCK mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], int alike, int32_t out[2][M2K_SUB])
 {
     int32_t dry[2][M2K_SUB], gain[M2K_SUB];
     const int sides = alike ? 1 : 2;
@@ -1541,7 +1548,7 @@ static void mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], 
 
     const int32_t avg = MM_FAST[mm_dx_index(ctl[6])];
     const mm_acc thr = mm_mpy(ctl[2], -0x300000) + mm_w(0x320000);
-    const int32_t slope = mm_sat(mm_shl(mm_w(0x400000) + mm_mpy(ctl[4], -0x3fc000), 1));   /* 1 / the ratio */
+    const int32_t slope = mm_sat(mm_shl(mm_w(0x400000) - mm_mpy(ctl[4], 0x3fc000), 1));   /* 1 / the ratio */
     const int32_t atk = MM_FAST[mm_dx_index(ctl[0])], rel = MM_SLOW[mm_dx_index(ctl[1])];
     mm_acc g = mm_w(x->gain);
     for (int i = 0; i < M2K_SUB; i++) {
@@ -1606,4 +1613,106 @@ static void mm_amp_env(mm_amp_t *e, int note, const int32_t *amp, int32_t recip)
         const int k = mm_hi(mm_rnd((mm_w(knob) + mm_w(0x7fff)) >> 16));
         e->level = mm_sat(-mm_mpy(e->level, MM_DECAY[k < 0 ? 0 : k > 128 ? 128 : k]));
     }
+}
+
+/* -------------------------------------------------------------------------------------------- FX-CHORUS
+ * Three swept taps per side. The two rings cost 12 KiB together: each 24-bit sample is a signed high halfword
+ * and a low byte. No unaligned accesses, and no truncation in the feedback path. */
+#define MM_CH_LEN 2048
+typedef struct {
+    int16_t hi[MM_CH_LEN];
+    uint8_t lo[MM_CH_LEN];
+} mm_ch_line_t;
+
+typedef struct {
+    mm_acc delay, depth;
+    int32_t sn, cs, width, rs, rc, span, lp[2];
+    int pos, fill;
+} mm_ch_t;
+
+static void mm_ch_init(mm_ch_t *h, int32_t del)
+{
+    m_set(h, 0, sizeof *h);
+    h->sn = -MM_ONE - 1;
+    h->delay = mm_w(mm_sat(mm_mpy(del, -992)));
+    /* The unit mutes the taps for one whole turn of the rings. Overwrite every sample before reading any. */
+    h->fill = MM_CH_LEN / M2K_SUB;
+}
+
+static inline int32_t mm_ch_tap(const mm_ch_line_t *r, mm_acc d, int32_t span, int32_t phase)
+{
+    const mm_acc at = d + (mm_mpy(phase, span) >> 8);
+    const int j = (int)(at >> 24) & (MM_CH_LEN - 1), k = (j + 1) & (MM_CH_LEN - 1);
+    const int32_t a = r->hi[j] * 256 + r->lo[j], b = r->hi[k] * 256 + r->lo[k];
+    return a + (int32_t)mul_sh(b - a, mm_lo(at), 24);
+}
+
+/* DEL DEP SPD MIX FB WID LP INP. The right pair is rotated by WID before making its 120 and 240 degree phases. */
+MM_BLOCK mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
+                        const int32_t in[2][M2K_SUB], int32_t out[2][M2K_SUB])
+{
+    const int32_t glide = 0x28f5c, mix = p[3], keep = MM_ONE - mix;
+    const int32_t gain = mm_sat(mm_mpy(p[7], p[7]));
+    const int32_t rate = mm_sat(mm_mpy(mm_sat(mm_mpy(p[2], p[2])), 0x956));
+    const int32_t fb = -p[4] - 0xfd71;
+    const int32_t back = mm_sat(mm_w(fb)), thru = mm_sat(mm_w(MM_ONE - fb) >> 1);
+    const int32_t coef = mm_t3(MM_CH_LP, p[6] >> 16);
+
+    /* 2% glides per block, ramps within the block. The width and span ramps start on whole words:
+     * four fractional bits suffice (a 24-bit word x 16, plus at most fifteen steps). */
+    int32_t rs = h->rs * 16, rc = h->rc * 16, span = h->span * 16;
+    h->width = mm_sat(mm_w(h->width) + mm_mpy(p[5] - h->width, glide));
+    const int k = h->width >> 12;
+    h->rs = MM_SINE[k];
+    h->rc = MM_SINE[k + 2048];
+    const int32_t ds = h->rs - (rs >> 4), dc = h->rc - (rc >> 4);
+    mm_acc d = h->delay;
+    const int32_t target = mm_sat(mm_mpy(p[0], -992)) - 16;
+    h->delay += mm_mpy(target - mm_sat(d), glide);
+    h->depth += mm_mpy(-p[1] - mm_sat(h->depth), glide);
+    h->span = mm_sat(mm_mpy(mm_sat(h->depth), mm_sat((h->delay + mm_w(16)) * 256)));
+    const int32_t dw = h->span - (span >> 4);
+    const mm_acc step = (h->delay - d + mm_w(16)) >> 4;
+    d += mm_w(h->pos);
+
+    mm_acc s = mm_w(h->sn), co = mm_w(h->cs), lp[2] = {mm_w(h->lp[0]), mm_w(h->lp[1])};
+    int32_t late = h->sn, write[2][M2K_SUB];
+    for (int i = 0; i < M2K_SUB; i++, d += step, rs += ds, rc += dc, span += dw) {
+        const int32_t sn = (int32_t)(s >> 24), cs = (int32_t)(co >> 24);
+        co = mm_sat48(co - mm_mpy(late, rate));
+        late = sn;
+        s = mm_sat48(s + mm_mpy(cs, rate));
+        int32_t x = cs, y = sn;
+        for (int c = 0; c < 2; c++) {
+            int32_t wet = 0;
+            if (!h->fill) {
+                if (c) {
+                    x = mm_sat(2 * dot(rc >> 4, cs, rs >> 4, sn));
+                    y = mm_sat(2 * dot(rc >> 4, sn, -(rs >> 4), cs));
+                }
+                const mm_acc a = mm_w(-x) >> 1, b = mm_mpy(0x6ed9ec, y);
+                const int32_t sum = mm_ch_tap(&line[c], d, span >> 4, x)
+                                  + mm_ch_tap(&line[c], d, span >> 4, mm_sat(a + b))
+                                  + mm_ch_tap(&line[c], d, span >> 4, mm_sat(a - b));
+                wet = mm_sat(mm_mpy(0x2aaaaa, sum));   /* (1/3 x the open gate), truncated before the sum */
+            }
+            const int32_t dry = mm_sat(mm_mpy(in[c][i], gain) * 4);
+            const int32_t prev = mm_sat(lp[c]);         /* low-pass output before its update */
+            lp[c] += mm_mpy(wet - prev, coef);
+            write[c][i] = mm_sat(2 * dot(dry, thru, back, prev));
+            out[c][i] = mm_sat(2 * dot(keep, dry, mix, wet));
+        }
+    }
+    h->sn = (int32_t)(s >> 24);
+    h->cs = (int32_t)(co >> 24);
+    /* Finish all reads first, even when a tap's interpolation reaches into this block. */
+    for (int c = 0; c < 2; c++) {
+        h->lp[c] = mm_sat(lp[c]);
+        for (int i = 0; i < M2K_SUB; i++) {
+            line[c].hi[h->pos + i] = (int16_t)(write[c][i] >> 8);
+            line[c].lo[h->pos + i] = (uint8_t)write[c][i];
+        }
+    }
+    h->pos = (h->pos + M2K_SUB) & (MM_CH_LEN - 1);
+    if (h->fill) h->fill--;
 }

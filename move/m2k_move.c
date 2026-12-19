@@ -173,7 +173,7 @@ static int sv_write_store(const char *path)
         ok = ok && fwrite(sh, 2, 1, f) == 1;
         for (int i = 0; i < M2K_SOUNDS && ok; i++) ok = fwrite(&sv.snd[i].kit[P_COUNT_V21], 3, 1, f) == 1;
     }
-    if (dyn) { sh[0] = 'D'; sh[1] = 0; ok = ok && fwrite(sh, 2, 1, f) == 1; }   /* (MONO4K: m2k_proj.c's snd_dyn) */
+    if (dyn) { sh[0] = 'D'; sh[1] = snd_ch(sv.snd); ok = ok && fwrite(sh, 2, 1, f) == 1; }   /* (MONO4K: m2k_proj.c's snd_dyn) */
     ok = ok && fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = fclose(f) == 0 && ok;
     if (ok) ok = rename(tmp, path) == 0;

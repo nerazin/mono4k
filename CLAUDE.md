@@ -140,8 +140,23 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     when hit again while it rings (the unit's attack from the level, the drum's sweep starting at full); MONO2K's
     decays under 23 ms (its values 0 .. 9) are the unit's shortest now; a raw SWAV-PUL's PW sweep restart is heard
     at a legato trig (MONO2K's fall to silence hid it). Flash: 16.9 KB over MONO2K's of 26 free.
-- FX-CHORUS cannot be the unit's as things are: its two lines are 2 x 2048 words of 24 bits, 16 KB a track, 96 KB
-  for six, and the pool has 5.8 KB left (the lines never hold the same, even at WID 0: no sharing).
+- FX-CHORS now runs the Monomachine's chorus (`mm_ch_block`, reference `cores/mono_chorus.h`, hash 7acdd2d0).
+  With the same controls and stereo input, all 6,400,000 output words matched OS 1.32B in the emulator.
+  Three taps per ear, low-pass in the negative feedback path, a full turn of the lines before the taps open.
+  A sleeping track advances with silence and pauses the sweep. The neighbour's `tout` and `tside` supply
+  16-bit mid and side before VOL and LEV, with the unit's two pan gains. FX-CHORS on T1 is silent.
+  The measured cost added to a held saw is 1,218 Mac instructions per sample (previously 490).
+  - `mm_ch_line_t` keeps a sample's high 16 bits and low byte separately. The two 2,048-word lines take
+    12 KiB per track on tracks 2 and up. Only one machine uses `mach_line_t` at a time. ENS clears it,
+    CHORS overwrites every word before reading. The 128 LP coefficients come from `gen_mm.c`.
+  - `FMT_CH` (0x40) accompanies `FMT_M4K` only with FX-CHORS. The byte after the library's D is 1 with a
+    chorus sound. `ch_m4k` and `ch_kit_m4k` convert earlier patterns, locks and sounds on read. No new locks.
+    The old positive feedback changes sign, speed tops out near 2 Hz, LP moves to feedback and WID offsets
+    the LFOs. The level conversion assumes uncorrelated taps at centre pan. See the README for playing tips.
+  - The FM-1 uses the space between RAM code and debug RAM and between retained records and boot data for
+    explicitly initialised buffers. See `app.ld`. Keep LCD DMA idle before reusing `cv_px`. The current six
+    frames of each machine icon compress losslessly with one occupancy mask per row. The self-test hashes
+    every decoded byte. Keep large DSP functions out of line on the device (`MM_BLOCK`) to bound CPU1 stack use.
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
   DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
 - The fidelity suite (`regress.py check`): 845 PASS, 66 XFAIL, 0 FAIL since the amp's envelope (below); with the machines
@@ -155,8 +170,10 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   changed moves the guard bench's traces that name a load (scale them back); a compiler may define `unix`, `near`,
   `far` (emcc does `unix`); an input array a shortcut skips must
   still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
-- Never built for the FM-1 or run on one (no JieLi toolchain on the machine it was written on): the package, its
-  `mul64_check`, and the real CPU load are all still to do; the image's size and the RAM are estimated above.
+- The first JieLi build with FX-CHORS supersedes the earlier estimates. The app uses 559,144 of 581,564 bytes,
+  main RAM 97,648 of 98,304, pool including CPU1 stacks 343,296 of 344,064, low RAM 24,200 of 24,576 and high
+  RAM 14,044 of 15,696. The instruction check and simulated update passed. No hardware run yet.
+  The host bus curve test still disagrees with upstream. Its output matches 1ef5a2c byte for byte.
 
 ## Build, test
 

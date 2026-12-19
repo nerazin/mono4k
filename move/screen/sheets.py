@@ -331,7 +331,11 @@ def marks_sheets(src, font):
     mv = os.path.join(HERE, "m2k_icons_move.h")
     if not (os.path.exists(fm1) and os.path.exists(mv)):
         return
-    fd, fb = header_bits(fm1, "ICON_BITS")
+    fd, packed = header_bits(fm1, "ICON_PACK")
+    rows = iter(packed)
+    fb = []
+    for mask in rows:
+        fb.extend(next(rows) if mask & (1 << i) else 0 for i in range(8))
     md, mb = header_bits(mv, "MK_BITS")
     n, fr = fd["ICON_N"], fd["ICON_FRAMES"]
     mw, mh, mrb, mn = md["MK_W"], md["MK_H"], md["MK_RB"], md["MK_N"]
@@ -349,10 +353,10 @@ def marks_sheets(src, font):
         x, y = pad + (i % cols2) * (roww + 60), 90 + (i // cols2) * rh
         d.text((x, y + 4), label.split("  ", 1)[1], font=font, fill=170)
         for k, f in enumerate(F4):
-            im = bits_image(fb, (m * fr + f) * (n * n // 8), n, n, n // 8, 16, 236)
+            im = bits_image(fb, (m * fr + f * fr // md["MK_FRAMES"]) * (n * n // 8), n, n, n // 8, 16, 236)
             out.paste(scaled(im, FZ), (x + k * fcell, y + 30))
             mm = Image.new("L", (mn, mn), 0)
-            mm.paste(bits_image(mb, (m * fr + f) * (mh * mrb), mw, mh, mrb, 236, 0), (md["MK_X0"], md["MK_Y0"]))
+            mm.paste(bits_image(mb, (m * md["MK_FRAMES"] + f) * (mh * mrb), mw, mh, mrb, 236, 0), (md["MK_X0"], md["MK_Y0"]))
             out.paste(scaled(mm, MZ), (x + 4 * fcell + 24 + k * mcell, y + 30 + (n * FZ - mn * MZ) // 2))
     out.save(os.path.join(src, "marks_fm1_move.png"))
 

@@ -203,9 +203,12 @@ static const uint16_t *diag_glyph(char c)
  * of ROWS lines where they changed since the last sent */
 #define ROWS 8u
 #define NSTRIP (240u / ROWS)
-static uint8_t shown[M2K_FB_BYTES];             /* what the panel shows */
-static uint16_t strip[2][240u * ROWS];          /* two: one fills while the other goes out */
-static uint8_t todo[NSTRIP], pending, sbuf;
+/* The panel draws one strip at a time. Between frames the same canvas holds the previous
+ * 1-bit image for comparison. Both uses wait for the LCD transfer, as does cv_begin. */
+#if CV_MAX * 2u < M2K_FB_BYTES || CV_MAX < 240u * ROWS
+#error FM-1 display scratch too small
+#endif
+static uint8_t todo[NSTRIP], pending;
 static uint8_t sx0[NSTRIP], sx1[NSTRIP];        /* a strip's changed bytes across, first and last of its 30 */
 static const uint8_t *frame;
 
@@ -218,6 +221,10 @@ static void app_screen_lost(void) { screen_all = 1; }
 static void screen_frame(void)
 {
     uint32_t s, i, t0 = fm1_ticks();
+    uint8_t *shown = (uint8_t *)cv_px;
+    lcd_sync();
+    if (frame) memcpy(shown, frame, M2K_FB_BYTES);
+    else memset(shown, 0, M2K_FB_BYTES);
     frame_ms = fm1_ms;
     frame = m2k_frame(fm1_ms);
     frame_ticks += fm1_ticks() - t0;
@@ -228,7 +235,7 @@ static void screen_frame(void)
         for (i = 0; i < 30u; i++)
             for (y = 0; y < ROWS; y++)
                 if (a[y * 30u + i] != b[y * 30u + i]) { if (lo == 30u) lo = i; hi = i; break; }
-        if (screen_all) { lo = 0; hi = 29u; }
+        if (screen_all || (M2K_FM1_DIAG && s < 2u)) { lo = 0; hi = 29u; }
         todo[s] = lo < 30u;
         sx0[s] = (uint8_t)lo;
         sx1[s] = (uint8_t)hi;
@@ -258,7 +265,7 @@ static void screen_send(void)                   /* one strip, if the last has go
         ;
     if (s == NSTRIP) { pending = 0; return; }
     lcd_sync();
-    uint16_t *px = strip[sbuf];
+    uint16_t *px = cv_px;
     const uint8_t *src = frame + s * ROWS * 30u;
     uint32_t c0 = sx0[s], c1 = sx1[s];
     if (M2K_FM1_DIAG && s < 2u) { c0 = 0; c1 = 29u; }   /* (the meter's strips whole) */
@@ -271,7 +278,6 @@ static void screen_send(void)                   /* one strip, if the last has go
             o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; o[3] = a[3];
             o[4] = b[0]; o[5] = b[1]; o[6] = b[2]; o[7] = b[3];
         }
-    memcpy(shown + s * ROWS * 30u, src, ROWS * 30u);
     if (M2K_FM1_DIAG && s < 2u) {               /* the meter over the first two strips (resent each frame) */
         uint16_t red = be16(RGB(255, 0, 0));
         uint32_t c, gx = 2;
@@ -285,11 +291,9 @@ static void screen_send(void)                   /* one strip, if the last has go
         }
         if (fm1_ms - diag_short_ms < 1000u && diag_last_short)
             for (y = 0; y < ROWS; y++) for (x = 232; x < 240u; x++) px[y * 240u + x] = red;
-        shown[s * ROWS * 30u] ^= 0x01u;         /* so the next frame sends this strip again */
     }
     lcd_blit(c0 * 8u, s * ROWS, n * 8u, ROWS, px);
     busy_ticks += fm1_ticks() - t0;
-    sbuf ^= 1u;
     todo[s] = 0;
     pending--;
 }
@@ -443,7 +447,7 @@ static void app_loop(void)
     midi_drain();
     /* a frame once the last has gone out, 30 a second at most, the sound first (pace_frame_due) */
     uint32_t since = fm1_ms - frame_ms;
-    if (!pending && pace_frame_due(since, ring_w - ring_r)) {
+    if (!pending && lcd_idle() && pace_frame_due(since, ring_w - ring_r)) {
         lights();
         screen_frame();
     }

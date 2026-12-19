@@ -149,7 +149,7 @@ static const mi_t MI[M_COUNT] = {
       {"PW", "PULSE WIDTH", K_NUM}, {"PWAD", "PW SWEEP", K_NUM}, {"PWRS", "SWEEP RESET", K_ONOFF}, {"TUNE", "TUNE", K_TUN2}}},
     {"FX-CHORS", "FX", "CHORUS", "FX", {1, 2, 3},
      {{"DEL", "DELAY", K_NUM}, {"DEP", "DEPTH", K_NUM}, {"SPD", "SPEED", K_NUM}, {"MIX", "MIX", K_NUM},
-      {"FB", "FEEDBACK", K_BI}, {"WID", "WIDTH", K_NUM}, {"LP", "LOWPASS", K_NUM}, {"INP", "INPUT", K_NUM}}},
+      {"FB", "FEEDBACK", K_NUM}, {"WID", "WIDTH", K_NUM}, {"LP", "LOWPASS", K_NUM}, {"INP", "INPUT", K_NUM}}},
     {"FX-RING", "FX", "RINGMOD", "FX", {2, 4, 2},
      {{"WAVE", "CARRIER WAVE", K_NUM}, {"EXT", "TRACK CARRIER", K_NUM}, {"-", "-", K_NUM}, {"MIX", "MIX", K_NUM},
       {"-", "-", K_NUM}, {"-", "-", K_NUM}, {"-", "-", K_NUM}, {"INP", "INPUT", K_NUM}}},
@@ -2142,7 +2142,7 @@ static void held_note(int d)
  * held: GLO, the track's steps in GRID or the open pattern; HOME, the patterns picked; EDIT, the track's sound; SEQ,
  * the track's steps; a step held in GRID, that step. Repeating a paste or a clear within 3 s undoes it; holding the
  * clear a second makes it INIT (a ring fills). GLO + OCT- undoes, GLO + OCT+ redoes */
-static m2k_pattern_t clip_pat POOL;                 /* the clipboards: a pattern, a sound, a track's steps, steps */
+static m2k_pattern_t clip_pat;                 /* the clipboards: a pattern, a sound, a track's steps, steps */
 static struct { uint8_t kind, machine, kit[P_COUNT]; } clipb;
 static struct { uint8_t n, ok, off[8]; m2k_step_t st[8]; uint16_t nlk; m2k_lock_t lk[M2K_LOCKS]; } step_clip;
 
@@ -3805,6 +3805,16 @@ static void home(void)
     foot();
 }
 
+/* The six original frames, with blank bytes left out of flash. */
+static void icon_unpack(uint8_t *bits, int m, int f)
+{
+    const uint8_t *src = ICON_PACK + ICON_OFF[m * ICON_FRAMES + f];
+    for (int y = 0; y < ICON_N; y++) {
+        unsigned mask = *src++;
+        for (int i = 0; i < 8; i++) *bits++ = mask & (1u << i) ? *src++ : 0;
+    }
+}
+
 /* the mark, after the machine's 3D logo: it jumps off its dithered shadow on each of the track's hits (higher for a
  * louder one) and falls back, the shadow narrower as it rises */
 static void mark_3d(int x, int y, int m)
@@ -3819,7 +3829,9 @@ static void mark_3d(int x, int y, int m)
         rect_grad(x + 32 - w / 2, y + ICON_N + 1 + j, w / 2, 1, 4, 28 - j * 5, 0);
         rect_grad(x + 32, y + ICON_N + 1 + j, w / 2, 1, 28 - j * 5, 4, 0);
     }
-    blit(ICON_BITS[m][f], ICON_N, ICON_N, x, y - lift, 1);
+    uint8_t bits[ICON_N * ICON_N / 8];
+    icon_unpack(bits, m, f);
+    blit(bits, ICON_N, ICON_N, x, y - lift, 1);
 }
 
 /* a cell a machine, the library's strip: 4 x 4 outlined 2 px apart, the current one solid (nineteen: 112 px of the
@@ -5296,13 +5308,13 @@ static void overlays(void)
     hline(0, hgt, w, 1);
 }
 
-static uint8_t fb_show[M2K_FB_BYTES];
+/* Drawing has finished. The inverted copy can live in the drawing buffer until the next frame. */
 
 static const uint8_t *present(void)
 {
     if (store_.set[S_SCREEN] < 64) return fb_out;
-    for (int i = 0; i < M2K_FB_BYTES; i++) fb_show[i] = (uint8_t)~fb_out[i];
-    return fb_show;
+    for (int i = 0; i < M2K_FB_BYTES; i++) fb[i] = (uint8_t)~fb_out[i];
+    return fb;
 }
 
 void m2k_render_ui_tick(void);

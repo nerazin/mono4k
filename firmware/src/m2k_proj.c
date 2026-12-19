@@ -231,10 +231,14 @@ static int pat_pack_fmt(const m2k_pattern_t *p, uint8_t *o)
  * its values are on the Monomachine's laws, the amp's ATK HOLD DEC REL and FX-DYNMX's page. One without the bit is
  * MONO2K's, turned once as it is read (amp_m4k, dyn_m4k). MONO2K itself does not read a format with the bit */
 #define FMT_M4K 0x20
+#define FMT_CH  0x40                  /* the new chorus page, only on patterns with FX-CHORS */
 static int pat_pack(const m2k_pattern_t *p, uint8_t *o)
 {
     const int n = pat_pack_fmt(p, o);
-    if (n && !m2k_laws) o[1] |= FMT_M4K;
+    if (n && !m2k_laws) {
+        o[1] |= FMT_M4K;
+        for (int t = 0; t < M2K_TRACKS; t++) if (p->machine[t] == M_FXC) o[1] |= FMT_CH;
+    }
     return n;
 }
 
@@ -303,9 +307,11 @@ static void trck_past(m2k_pattern_t *p)
 static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
 {
     int n = 0;
-    if (len < 2 || o[0] != 'P' || (o[1] & ~FMT_M4K) < 1 || (o[1] & ~FMT_M4K) > 27) return 0;
-    const int m4k = o[1] & FMT_M4K;    /* (MONO4K's: its FX-DYNMX pages the Monomachine's already) */
-    int ver = o[1] & ~FMT_M4K, stride = fmt_kit(ver);    /* before 3 a kit ended before the MOD effect, before 8 before the bank,
+    if (len < 2 || o[0] != 'P') return 0;
+    const int m4k = o[1] & FMT_M4K, ch = o[1] & FMT_CH;
+    const int ver = o[1] & ~(FMT_M4K | FMT_CH);
+    if ((ch && !m4k) || ver < 1 || ver > 27) return 0;
+    int stride = fmt_kit(ver);    /* before 3 a kit ended before the MOD effect, before 8 before the bank,
                                                * before 22 before the ADSR's three */
     /* before 15 no speeds, 18 no Grids, 19 no lengths of the tracks' own (0: each the pattern's, as they played), 20
      * no chances (0: every trig), 22 no ADSR (kit_v21: SUS 0, FSUS 0, FREL 32, as they played), 24 no POLY (0: none),
@@ -404,6 +410,7 @@ static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
     if (ver < 16) feel_v15(p);        /* the amp's and the LFOs' laws, the owner's */
     if (ver < 17) fx_v16(p);          /* the bus's effects rebuilt: the reverb, the sends, the glitch */
     if (ver < 18) grids_v17(p);       /* Grids: its map as a pattern starts it, no track following a lane */
+    if (!ch && !m2k_laws) ch_m4k(p);
     if (!m4k && !m2k_laws) { dyn_m4k(p); amp_m4k(p); }   /* MONO4K: FX-DYNMX's page and the amp's envelope are the Monomachine's */
     pat_clamp(p, nt > M2K_TRACKS6);
 #if M2K_TRACKS > M2K_TRACKS6
@@ -454,7 +461,7 @@ static m2k_pattern_t pat_tmp POOL;           /* scratch: the factory's blank, an
 static void pattern_init_blank(m2k_pattern_t *p);
 
 /* a blank pattern (INIT) packed: in an image it takes no bytes (its length 0), as an empty slot reads */
-static uint8_t blank_blob[1024] POOL;             /* (a blank packs to about 500 bytes) */
+static uint8_t blank_blob[1024] HIGH_BUF;             /* (a blank packs to about 500 bytes) */
 static int blank_n;
 
 static void blank_set(void)                         /* the blank, packed (-1: too large to keep; none then) */
@@ -581,7 +588,7 @@ static int img_pack_all(m2k_img_t *dst, const char *name)
 typedef struct { char name[8]; uint8_t machine, kit[P_COUNT]; } m2k_sound_t;
 #define SND_REC (9 + P_COUNT_V21)                  /* a sound's record in the store's 'S' (80) */
 _Static_assert(__builtin_offsetof(m2k_sound_t, kit) == 9, "a sound's record is its first SND_REC bytes");
-static m2k_sound_t snd[M2K_SOUNDS] POOL;
+static m2k_sound_t snd[M2K_SOUNDS];
 enum { CAT_ALL, CAT_KICK, CAT_SNARE, CAT_HATS, CAT_PERC, CAT_BASS, CAT_LEAD, CAT_PAD, CAT_FX, CAT_COUNT };
 static const char *const CAT_N[CAT_COUNT] = {"ALL", "KICK", "SNARE", "HATS", "PERC", "BASS", "LEAD", "PAD", "FX"};
 static const char *const CAT_S[CAT_COUNT] = {"", "KCK", "SNR", "HAT", "PRC", "BAS", "LD", "PAD", "FX"};
@@ -890,11 +897,16 @@ static int snd_check(uint32_t len)
     return st_get(sh, 2, len) && sh[0] == 'A' && st_at + 3u * sh[1] <= len;
 }
 
-/* MONO4K: its library always ends with 'D', 0 after 'A' (so 'A' is always written): its sounds are on the Monomachine's
- * laws, the amp's and FX-DYNMX's page. A store without the mark is MONO2K's: its sounds are turned as it is read
+/* MONO4K: the library ends with 'D' after 'A'. Its second byte is 1 when it carries a new FX-CHORS
+ * sound. A zero there marks only the amp and FX-DYNMX. A store without 'D' is MONO2K's, converted
  * (amp_kit_m4k, dyn_kit_m4k), after the factory's of before are told from the player's (lib_refresh, by their bytes
  * as MONO2K kept them) */
 static int snd_dyn(const m2k_sound_t *s) { (void)s; return !m2k_laws; }
+static uint8_t snd_ch(const m2k_sound_t *s)
+{
+    for (int i = 0; i < M2K_SOUNDS; i++) if (s[i].name[0] && s[i].machine == M_FXC) return 1;
+    return 0;
+}
 static uint8_t lib_raw;                /* (m2k_lib.c's lib_sound: MONO2K's own values, not yet turned) */
 
 /* does a sound of a library (snd, or a copy of it: the Move's saver's) use the ADSR's three (an empty slot's kit is
@@ -1050,7 +1062,7 @@ static int store_pack_nk(int n, int k)
         st_put(sh, 2);
         for (int i = 0; i < M2K_SOUNDS; i++) st_put(&snd[i].kit[P_COUNT_V21], 3);
     }
-    if (dyn) { const uint8_t d[2] = {'D', 0}; st_put(d, 2); }   /* (MONO4K: its FX-DYNMX sounds the Monomachine's page) */
+    if (dyn) { const uint8_t d[2] = {'D', snd_ch(snd)}; st_put(d, 2); }   /* (MONO4K: its FX-DYNMX sounds the Monomachine's page) */
     return st_bad ? 0 : (int)st_at;
 }
 
@@ -1096,7 +1108,7 @@ int m2k_store_unpack(int len)
     if (ver >= 3 && st_get(sh, 2, n) && sh[0] == 'S') {   /* the sound library: the slots this build keeps */
         m_set(snd, 0, sizeof snd);
         m_set(snd_cat, 0, sizeof snd_cat);
-        int nr = 0, na = 0, nd = 0;                     /* the notes read; the ADSR's read; MONO4K's 'D' seen */
+        int nr = 0, na = 0, nd = 0, nch = 0;                     /* the notes read; the ADSR's read; MONO4K's 'D' seen */
         for (int i = 0; i < sh[1]; i++) {
             m2k_sound_t tmp;
             m_set(&tmp, 0, sizeof tmp);
@@ -1125,7 +1137,7 @@ int m2k_store_unpack(int len)
                         for (int k = 0; k < 3; k++) snd[i].kit[P_COUNT_V21 + k] = a[k] > 127 ? 127 : a[k];
                         na = i + 1;
                     }
-                if (na && st_get(sh, 2, n) && sh[0] == 'D') nd = 1;
+                if (na && st_get(sh, 2, n) && sh[0] == 'D') { nd = 1; nch = sh[1] & 1; }
             }
         }
         for (int i = na; i < M2K_SOUNDS; i++) if (snd[i].name[0]) kit_v21(snd[i].kit);   /* (an empty slot's never plays) */
@@ -1137,10 +1149,13 @@ int m2k_store_unpack(int len)
         lib_raw = !nd;                                  /* (MONO2K's store: the library's as MONO2K made them, too) */
         if (rev < LIB_REV) lib_refresh();               /* the factory's sounds of before become the library's */
         lib_raw = 0;
-        for (int i = 0; i < M2K_SOUNDS && !nd; i++) {   /* MONO2K's sounds onto the Monomachine's laws (MONO4K) */
+        for (int i = 0; i < M2K_SOUNDS && !m2k_laws; i++) {
             if (!snd[i].name[0]) continue;
-            if (snd[i].machine == M_FXD) dyn_kit_m4k(snd[i].kit);
-            amp_kit_m4k(snd[i].kit);
+            if (!nch && snd[i].machine == M_FXC) ch_kit_m4k(snd[i].kit);
+            if (!nd) {
+                if (snd[i].machine == M_FXD) dyn_kit_m4k(snd[i].kit);
+                amp_kit_m4k(snd[i].kit);
+            }
         }
     }
     /* today's demos, where the old ones still are (not with the cache: the factory would write into the working

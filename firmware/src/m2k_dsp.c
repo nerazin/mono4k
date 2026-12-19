@@ -178,7 +178,7 @@ typedef struct {
     uint8_t mach;                      /* the machine its state is for */
     uint16_t ccost;                    /* its machine and chain's cost, the last block it sounded (T_MCOST) */
     uint32_t drng;                     /* SWAV-SAW's drift: its own generator (either core, in any order) */
-    union { mm_gnd_t g; mm_fm_t f; mm_sw_t s; mm_ring_t r; mm_vo_t v; mm_dx_t x; } mm;   /* the Monomachine's own machine (m2k_mm.c) */
+    union { mm_gnd_t g; mm_fm_t f; mm_sw_t s; mm_ring_t r; mm_vo_t v; mm_dx_t x; mm_ch_t h; } mm;   /* the Monomachine's own machine (m2k_mm.c) */
     uint8_t mm_trig;                   /* a trig for it, taken with its next block */
     uint8_t mm_idle;                   /* the track rested since its last block (VO-6: its vowel's level fell to 0) */
     uint32_t aprev;                    /* the amp as the last block left it (Q30): VO-6 reads it, as the Monomachine's */
@@ -209,10 +209,21 @@ static struct {
 static uint8_t rmach[M2K_TRACKS];
 #define MOD_LEN 1024u                  /* 23 ms: room for the chorus' sweep */
 static int16_t mod_mem[M2K_TRACKS][MOD_LEN] POOL;
-#define ENS_LEN 1024u                  /* SWAV-ENS's chorus line: 46 ms at half rate */
-static int32_t ens_mem[M2K_TRACKS][ENS_LEN] POOL;     /* (24 bits a sample for SWAV-ENS's; FX-CHORUS keeps 16 in it) */
+/* A track can have either SWAV-ENS or FX-CHORUS. T1 has no neighbour and needs only ENS.
+ * Two of the other tracks use the free space in app.ld on either side of the main RAM banks.
+ * ENS clears on assignment, FX-CHORUS writes one full turn before reading. */
+#define ENS_LEN 1024u
+typedef union { int32_t ens[ENS_LEN]; mm_ch_line_t ch[2]; } mach_line_t;
+static int32_t ens_first[ENS_LEN];
+static mach_line_t lines[M2K_TRACKS - 3] POOL, mach_line2 LOW_BUF, mach_line3 HIGH_BUF;
+static mach_line_t *mach_line(int ti)  /* ti >= 1 */
+{
+    return ti == 1 ? &mach_line2 : ti == 2 ? &mach_line3 : &lines[ti - 3];
+}
+static int32_t *ens_line(int ti) { return ti ? mach_line(ti)->ens : ens_first; }
 static int16_t blk[M2K_TRACKS][M2K_SUB];      /* machine output of this block */
 static int16_t tout[M2K_TRACKS][M2K_SUB];     /* each track's output, after its amp, before its VOL: an FX machine's input */
+static int16_t tside[M2K_TRACKS][M2K_SUB];    /* the side at tout, for FX-CHORUS */
 static int16_t tvol[M2K_TRACKS][M2K_SUB];     /* and after its VOL, its clip and its LEV, as the Monomachine's FX hear it (FX-RING) */
 static int16_t eside[M2K_TRACKS][M2K_SUB];    /* a machine's side out of it, before the chain (none of MONO2K's has one now) */
 /* the Monomachine's own machines (m2k_mm.c) hand the chain their 24 bits, not blk's 16: the middle, and SWAV-ENS's and
@@ -224,9 +235,8 @@ static int32_t tpan[M2K_TRACKS];              /* each track's PAN as its last bl
 static inline int mm_machine(int m)
 {
     return m == M_GSIN || m == M_GNOI || m == M_FMS || m == M_FMD || m == M_FMP || m == M_SAW || m == M_PUL || m == M_ENS ||
-           m == M_FXR || m == M_VOX || m == M_FXD;
+           m == M_FXR || m == M_VOX || m == M_FXD || m == M_FXC;
 }
-static int16_t bside[M2K_TRACKS][M2K_SUB];    /* FX-CHORUS's side (its width), added after the pan */
 
 /* a parameter with its modulation, 0..127*256 */
 static inline int32_t P8(const trk_t *t, int id)
@@ -445,12 +455,13 @@ static void machine_reset(int ti, int m)
     else if (m == M_FMS || m == M_FMD || m == M_FMP) mm_fm_init(&t->mm.f);
     else if (m == M_SAW || m == M_PUL || m == M_ENS) mm_sw_init(&t->mm.s, m == M_SAW ? MM_SAW : m == M_PUL ? MM_PULS : MM_ENS);
     else if (m == M_FXR) mm_ring_init(&t->mm.r);
+    else if (m == M_FXC) mm_ch_init(&t->mm.h, P8(t, P_SYN) << 8);
     else if (m == M_FXD) mm_dx_init(&t->mm.x);
     else if (m == M_VOX) {
         const int32_t voc[2] = {P8(t, P_SYN) << 8, P8(t, P_SYN + 1) << 8};      /* (its init reads VOC1 and VOC2) */
         mm_vo_init(&t->mm.v, voc);
     }
-    if (m == M_ENS || m == M_FXC) m_set(ens_mem[ti], 0, sizeof ens_mem[ti]);   /* their line: not the last one's */
+    if (m == M_ENS) m_set(ens_line(ti), 0, sizeof ens_first);
     mach_trig(t, m, 0);
     t->mach = (uint8_t)m;
 }
@@ -461,14 +472,56 @@ static inline int32_t gprc_colr(int32_t c, int low)
     return low ? T_OP[CLAMP(127 + c * 3 / 2, 20, 127)] : T_OP[CLAMP(c * 8 / 5, 0, 102)];
 }
 
+#define MM_OUT(i, v) (mmo[ti][i] = (v), o[i] = (int16_t)sat16(mmo[ti][i] >> 6))   /* its 24 bits; blk's 16 for who looks */
+
+/* Keep the stereo buffers in one frame, off the other machines' stacks. FX-RING hears the neighbour
+ * after VOL, clipping and LEV. DYNAMIX and CHORUS hear it before VOL so VOL 0 leaves only the effect.
+ * The former two can work out one side at centre pan (the mean pan gain). CHORUS always uses both
+ * gains and keeps the neighbour's stereo image, including a previous chorus. */
+MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
+{
+    trk_t *t = &trk[ti];
+    int16_t *o = blk[ti];
+    if (!ti && m == M_FXC) {
+        for (int i = 0; i < M2K_SUB; i++) { MM_OUT(i, 0); mms[ti][i] = 0; }
+        return;
+    }
+    int32_t ctl[8], in[2][M2K_SUB], y[2][M2K_SUB];
+    for (int k = 0; k < 8; k++) ctl[k] = P8(t, P_SYN + k) << 8;
+    const int32_t sp = ti ? tpan[ti - 1] : 64 * 256;
+    const int alike = m != M_FXC && sp == 64 * 256;
+    const int pp = mm_sat(mm_shl(mm_mpy(0x408e05, sp << 8), 1)) >> 12;
+    int32_t gr = MM_SINE[pp & 0x1fff], gl = MM_SINE[(pp + 0x801) & 0x1fff];
+    if (alike) gl = gr = (gl + gr) >> 1;
+    const int16_t *src = ti ? (m == M_FXR ? tvol[ti - 1] : tout[ti - 1]) : 0;
+    for (int i = 0; i < M2K_SUB; i++) {
+        const int32_t v = src ? src[i] : 0;
+        const int32_t side = m == M_FXC ? tside[ti - 1][i] : 0;
+        in[0][i] = mm_sat(mm_mpy((v + side) * RG_IN, gl));
+        if (!alike) in[1][i] = mm_sat(mm_mpy((v - side) * RG_IN, gr));
+    }
+    if (m == M_FXC) mm_ch_block(&t->mm.h, mach_line(ti)->ch, ctl, in, y);
+    else if (m == M_FXD) mm_dx_block(&t->mm.x, ctl, in, alike, y);
+    else {
+        /* EXT uses the track two before, in place of the unit's external audio input. */
+        const int32_t ring[4] = {ctl[0], ctl[1], ctl[3], ctl[7]};
+        int32_t ex[M2K_SUB];
+        for (int i = 0; i < M2K_SUB; i++) ex[i] = ti > 1 ? tout[ti - 2][i] * RG_IN : 0;
+        mm_ring_block(&t->mm.r, ring, mm_pitch(pitch, 64 * 256), in, ex, alike, y);
+    }
+    for (int i = 0; i < M2K_SUB; i++) {
+        MM_OUT(i, (y[0][i] + y[1][i]) >> 1);
+        mms[ti][i] = (y[0][i] - y[1][i]) >> 1;
+    }
+}
+
 /* the machines: fill blk with 16 samples */
-static void mach_block(int ti, int m, int32_t pitch)
+MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
 {
     trk_t *t = &trk[ti];
     int16_t *o = blk[ti];
     const uint8_t *e = t->eff;
     (void)e;
-#define MM_OUT(i, v) (mmo[ti][i] = (v), o[i] = (int16_t)sat16(mmo[ti][i] >> 6))   /* its 24 bits; blk's 16 for who looks */
     switch (m) {
     case M_GSIN: {                     /* FOLD SUB NOIS PDEP PDEC CLIK HARM TUNE: the Monomachine's page is TUNE alone, on
                                         * H (CC 55); A..G are MONO2K's own, nothing at init (a sine, as its) */
@@ -657,99 +710,6 @@ static void mach_block(int ti, int m, int32_t pitch)
         for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
         break;
     }
-    case M_FXR: {                      /* WAVE EXT - MIX - - - INP */
-        /* the Monomachine's RINGMOD, bit for bit (m2k_mm.c). It hears the track before as the Monomachine's FX do:
-         * after its VOL, its clip and its LEV (tvol), and after its PAN, left and right (the Monomachine's quarter
-         * sine; at 64 both sides the same, their mean: one side worked out). RG_IN: tvol's 16 bits as the
-         * Monomachine's 24, by where its RINGMOD clips a hard-panned GND-SIN (ring45's d48i088, d48i127). EXT fades
-         * the carrier to the track before that one (the Monomachine fades it to its audio input, which the FM-1 has
-         * not). The carrier on the track's note, TUNE at its middle as an FX track's is. Its left and right the
-         * chain's middle and side */
-        const int32_t ctl[4] = {P8(t, P_SYN + 0) << 8, P8(t, P_SYN + 1) << 8, P8(t, P_SYN + 3) << 8, P8(t, P_SYN + 7) << 8};
-        int32_t in[2][M2K_SUB], ex[M2K_SUB], y[2][M2K_SUB];
-        const int32_t sp = ti ? tpan[ti - 1] : 64 * 256;
-        const int alike = sp == 64 * 256;
-        const int pp = mm_sat(mm_shl(mm_mpy(0x408e05, sp << 8), 1)) >> 12;
-        int32_t gr = MM_SINE[pp & 0x1fff], gl = MM_SINE[(pp + 0x801) & 0x1fff];
-        if (alike) gl = gr = (gl + gr) >> 1;
-        for (int i = 0; i < M2K_SUB; i++) {
-            const int32_t v = ti ? tvol[ti - 1][i] * RG_IN : 0;
-            in[0][i] = mm_sat(mm_mpy(v, gl));
-            if (!alike) in[1][i] = mm_sat(mm_mpy(v, gr));
-            ex[i] = ti > 1 ? tout[ti - 2][i] * 256 : 0;
-        }
-        mm_ring_block(&t->mm.r, ctl, mm_pitch(pitch, 64 * 256), in, ex, alike, y);
-        for (int i = 0; i < M2K_SUB; i++) {
-            MM_OUT(i, (y[0][i] + y[1][i]) >> 1);
-            mms[ti][i] = (y[0][i] - y[1][i]) >> 1;
-        }
-        break;
-    }
-    case M_FXD: {                      /* ATK REL THRS MIX RAT GAIN RMS INP */
-        /* the Monomachine's DYNAMIX, bit for bit (m2k_mm.c). It hears the track before where MONO2K's FX-DYNMX did,
-         * after its amp and ahead of its VOL and LEV (tout: a source at VOL 0 is out of the mix and still squeezed;
-         * the unit's hears it after them, and takes it out of the mix by its routing, which MONO2K has not), its 16
-         * bits as the unit's 24 (RG_IN) and after its PAN, left and right (at 64 both the same: one worked out). No
-         * trig restarts it; from SET MACHINE its gain rises from 0, as the unit's. Its left and right the chain's
-         * middle and side */
-        int32_t ctl[8], in[2][M2K_SUB], y[2][M2K_SUB];
-        for (int k = 0; k < 8; k++) ctl[k] = P8(t, P_SYN + k) << 8;
-        const int32_t sp = ti ? tpan[ti - 1] : 64 * 256;
-        const int alike = sp == 64 * 256;
-        const int pp = mm_sat(mm_shl(mm_mpy(0x408e05, sp << 8), 1)) >> 12;
-        int32_t gr = MM_SINE[pp & 0x1fff], gl = MM_SINE[(pp + 0x801) & 0x1fff];
-        if (alike) gl = gr = (gl + gr) >> 1;
-        for (int i = 0; i < M2K_SUB; i++) {
-            const int32_t v = ti ? tout[ti - 1][i] * RG_IN : 0;
-            in[0][i] = mm_sat(mm_mpy(v, gl));
-            if (!alike) in[1][i] = mm_sat(mm_mpy(v, gr));
-        }
-        mm_dx_block(&t->mm.x, ctl, in, alike, y);
-        for (int i = 0; i < M2K_SUB; i++) {
-            MM_OUT(i, (y[0][i] + y[1][i]) >> 1);
-            mms[ti][i] = (y[0][i] - y[1][i]) >> 1;
-        }
-        break;
-    }
-    case M_FXC: {
-        /* this FX machine takes the previous track's output (after its amp, before its VOL; the first track has
-         * none), INP its level (100 as it is). MONO2K's own design on the Monomachine's page: the emulator it is
-         * measured on passes no neighbour into it (the Monomachine's own needs 16 KB a track for its two lines) */
-        int32_t x[M2K_SUB];
-        int32_t inp = PK(t, P_SYN + 7, 328);                                         /* Q15, 100: unity */
-        for (int i = 0; i < M2K_SUB; i++) x[i] = ti ? (tout[ti - 1][i] * inp) >> 15 : 0;
-        int32_t mix = PK(t, P_SYN + 3, 258);                                         /* Q15 */
-        {                          /* DEL DEP SPD MIX FB WID LP INP: two taps swept in opposite ways off one line, their
-                                    * mean the chorus, their difference its width, fed back through the first */
-            int32_t *ln = ens_mem[ti];
-            /* (DEL, DEP and LP between their steps too: an LFO glides them) */
-            int32_t b8 = (22 << 8) + P8(t, P_SYN + 0) * 4, bm = b8 < 400 << 8 ? b8 >> 8 : 400;   /* to 12 ms, +-9 */
-            int32_t d8 = P8(t, P_SYN + 1), dv = d8 >> 8, dep = ((dv * bm) >> 7) << 4;   /* Q4 samples */
-            if (d8 & 255) dep += ((((dv + 1) * bm >> 7) - (dv * bm >> 7)) * (d8 & 255)) >> 4;
-            uint32_t linc = tq_u32(T_CHO_INC, P8(t, P_SYN + 2));
-            int32_t fb = (PB8(t, P_SYN + 4) * 58) >> 5;                              /* Q15 of +-0.9, from Q8 steps */
-            int32_t l8 = P8(t, P_SYN + 6), wid = PK(t, P_SYN + 5, 258), lp = T_FMLP[64 + ((l8 >> 8) >> 1)];
-            if (l8 & 255) lp += ((T_FMLP[64 + (((l8 >> 8) + 1) >> 1)] - lp) * (l8 & 255)) >> 8;
-            for (int i = 0; i < M2K_SUB; i++) {
-                uint32_t p = t->ph[6] += linc;
-                int32_t tri = (int32_t)((p ^ (uint32_t)((int32_t)p >> 31)) >> 15) - 32768;   /* -32768 .. 32767 */
-                int32_t da = b8 + ((dep * tri) >> 11), db = b8 - ((dep * tri) >> 11);     /* Q8 samples (2^13 by 2^15) */
-                uint32_t w = t->ph[5];
-                uint32_t ja = w - (uint32_t)(da >> 8), jb = w - (uint32_t)(db >> 8);
-                int32_t fa = da & 255, fb2 = db & 255;
-                int32_t a = (ln[ja & (ENS_LEN - 1)] * (256 - fa) + ln[(ja - 1) & (ENS_LEN - 1)] * fa) >> 8;
-                int32_t b = (ln[jb & (ENS_LEN - 1)] * (256 - fb2) + ln[(jb - 1) & (ENS_LEN - 1)] * fb2) >> 8;
-                ln[w & (ENS_LEN - 1)] = (int16_t)sat16(x[i] + ((a * fb) >> 15));
-                t->ph[5] = w + 1;
-                /* the wet's lowpass: 16-bit values apart by a Q15 coefficient under one, 32 bits */
-                t->ms[2] += ((((a + b) >> 1) - t->ms[2]) * lp) >> 15;
-                t->ms[3] += ((((a - b) >> 1) - t->ms[3]) * lp) >> 15;
-                o[i] = (int16_t)sat16(x[i] + (int32_t)mul_sh(t->ms[2] - x[i], mix, 15));
-                bside[ti][i] = (int16_t)sat16((((t->ms[3] * wid) >> 15) * mix) >> 15);
-            }
-        }
-        break;
-    }
     case M_ENS: {                      /* PCH2 PCH3 PCH4 WAVE PW CHRL CHRW TUNE */
         /* the Monomachine's SWAVE-ENS, bit for bit (m2k_mm.c), and its chorus's own arithmetic: there it comes after
          * the amp and SRR, on the panned sound; here ahead of MONO2K's chain, in the middle (PAN 64's gains), its
@@ -760,7 +720,7 @@ static void mach_block(int ti, int m, int32_t pitch)
         mm_sw_block(&t->mm.s, MM_ENS, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), 0, x[0]);
         t->mm_trig = 0;
         m_cpy(x[1], x[0], sizeof x[0]);
-        mm_chorus(&t->mm.s, syn, pan, ens_mem[ti], x);
+        mm_chorus(&t->mm.s, syn, pan, ens_line(ti), x);
         for (int i = 0; i < M2K_SUB; i++) {
             MM_OUT(i, (x[0][i] + x[1][i]) >> 1);
             mms[ti][i] = (x[0][i] - x[1][i]) >> 1;
@@ -955,6 +915,14 @@ static void mach_block(int ti, int m, int32_t pitch)
         m_set(o, 0, sizeof(int16_t) * M2K_SUB);
         break;
     }
+}
+
+#undef MM_OUT
+
+static inline void mach_block(int ti, int m, int32_t pitch)
+{
+    if (m >= M_FXC && m <= M_FXD) mach_fx(ti, m, pitch);
+    else mach_instrument(ti, m, pitch);
 }
 
 /* a block of a legato trig's crossfade (mach_trig): the machine once on the old state, once on the new, the old into
@@ -1482,11 +1450,11 @@ static void chain_filter(int32_t *x, int eq_on, int32_t eqc, int32_t ceil, zsvf_
 /* what a sounding track costs, Mac instructions a sample counted as the FM-1's budget is (CLAUDE.md): its machine and
  * the chain on the kit's defaults (one track held, less the idle render), then the machine's dearer settings and each
  * stage it has on; the two cores' split weighs them (m2k_fx.c, par_split) */
-/* (MONO4K: GND-SIN, GND-NOIS, the FM+, the SWAVEs, VO-6, FX-RING and FX-DYNMX are the Monomachine's own arithmetic, m2k_mm.c:
- * m2k_draw --library's cost of a sound of each, less what it was; FX-RING's counted on its own) */
+/* (MONO4K: GND-SIN, GND-NOIS, the FM+, the SWAVEs, VO-6 and the three FX are the Monomachine's own arithmetic, m2k_mm.c:
+ * m2k_draw --library's cost of a sound of each, less what it was; FX-RING and FX-CHORS counted with a held saw, less the saw alone) */
 static const uint16_t T_MCOST[M_COUNT] = {
     /* GSIN GPRC SID  FMS  FMD  SAW  ENS  WAV  VOX  FMP  PUL  FXC  FXR  FXD  GNOI DKIK DSNR DHAT DCYM */
-       325, 275, 275, 750, 720, 365, 330, 290, 805, 915, 445, 350, 845, 505, 540, 290, 300, 320, 285
+       325, 275, 275, 750, 720, 365, 330, 290, 805, 915, 445,1080, 845, 505, 540, 290, 300, 320, 285
 };
 #define C_UNI_SAW 140                  /* SWAV-SAW's unison */
 #define C_UNI_PUL 10                   /* SWAV-PULS's */
@@ -1499,7 +1467,7 @@ static const uint16_t T_MCOST[M_COUNT] = {
 #define C_PHAS 75                      /* MOD's phaser */
 #define C_CRUSH 40                     /* SRR or BITS */
 #define C_FOLD 15                      /* FOLD or XOR */
-#define C_SIDE 140                     /* SWAV-ENS's or GND-NOIS's side through the chain */
+#define C_SIDE 140                     /* a machine's side through the chain */
 
 /* one control block of one track: modulation, envelopes, the machine, then the chain, summed into lr */
 static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_t *restrict dsend, int32_t *restrict rsend)
@@ -1516,6 +1484,8 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     const uint8_t *mc = rmach;
     const int heard = (ti + 1 < M2K_TRACKS && mc[ti + 1] >= M_FXC && mc[ti + 1] <= M_FXD) ||
                       (ti + 2 < M2K_TRACKS && mc[ti + 2] == M_FXR);
+    const int chorus = ti + 1 < M2K_TRACKS && mc[ti + 1] == M_FXC;
+    if (chorus) m_set(tside[ti], 0, sizeof tside[ti]);
     if (heard) {
         m_set(tout[ti], 0, sizeof tout[ti]);
         m_set(tvol[ti], 0, sizeof tvol[ti]);
@@ -1524,6 +1494,20 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         t->amp0 = t->amp1 = 0;
         t->peak = 0;
         t->mm_idle = 1;
+        /* An asleep track costs the guard almost nothing. Advance the delay with silence so a
+         * later trig cannot bring back an old note. A fresh assignment still primes for 2048 samples. */
+        if (m == M_FXC && ti) {
+            if (t->mach != m) machine_reset(ti, m);
+            mm_ch_t *h = &t->mm.h;
+            for (int c = 0; c < 2; c++) {
+                mm_ch_line_t *r = &mach_line(ti)->ch[c];
+                m_set(r->hi + h->pos, 0, M2K_SUB * sizeof *r->hi);
+                m_set(r->lo + h->pos, 0, M2K_SUB);
+                h->lp[c] = 0;
+            }
+            h->pos = (h->pos + M2K_SUB) & (MM_CH_LEN - 1);
+            if (h->fill) h->fill--;
+        }
         mon.aenv[ti] = 0;
         mon.astage[ti] = 0;
         PROF(2);
@@ -1555,7 +1539,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     int32_t lq = P8(t, P_LPQ), hq = P8(t, P_HPQ);                        /* (an LFO glides the resonances too) */
     int32_t lpc = pl + tq_i16(T_LPC, lq), hpc = ph + tq_i16(T_HPC, hq);
     uint32_t lpk = tq_u32(T_LPK, lq), hpk = tq_u32(T_HPK, hq);
-    int side = (m == M_ENS && P8(t, P_SYN + 5) && P8(t, P_SYN + 6))       /* SWAV-ENS's chorus across the stereo, */
+    int side = m == M_FXC || (m == M_ENS && P8(t, P_SYN + 5) && P8(t, P_SYN + 6))       /* SWAV-ENS's chorus across the stereo, */
                || (m == M_GNOI && P7(t, P_SYN + 2) >= 64 && P8(t, P_SYN + 0))     /* GND-NOIS's second noise */
                || ((m == M_FXR || m == M_FXD) && ti && tpan[ti - 1] != 64 * 256);  /* FX-RING, FX-DYNMX on a panned track */
     int moved = !t->k_ok || lpc != t->k_lpc || hpc != t->k_hpc || pl != t->k_pl || ph != t->k_ph || lpk != t->k_lpk ||
@@ -1666,6 +1650,12 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         mod_block(t, mb, x, msd, mtype, minc, mdep, mmix);
         t->mhp1.G = t->mhp2.G = MOD_SIDE_HP;
     }
+    if (chorus && (side || mmix)) {
+        for (int i = 0; i < M2K_SUB; i++) {
+            int32_t v = side ? (int32_t)mul_sh(xs[i], a0 + ((da * i) >> 4), 15) : 0;
+            tside[ti][i] = (int16_t)sat16(v + (mmix ? msd[i] : 0));
+        }
+    }
     int16_t *to = tout[ti], *tv = tvol[ti];
     int hto = heard;                   /* (an FX machine hears it before VOL: its tout below, but not where taken here) */
     if (a_0 != acc) {                  /* an accent coming or going on a sounding note: across this block from the last
@@ -1677,11 +1667,10 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             x[i] = (int32_t)mul_sh(x[i], r, 15);
             if (side) xs[i] = (int32_t)mul_sh(xs[i], r, 15);
             if (mmix && mtype != 2) msd[i] = (int32_t)mul_sh(msd[i], r, 15);
-            if (m == M_FXC) bside[ti][i] = (int16_t)sat16((bside[ti][i] * r) >> 15);   /* 2^15 by 2^16 */
         }
         hto = 0;
     }
-    if (!srr && bits >= 16 && !side && !(mmix && mtype != 2) && m != M_FXC) {
+    if (!srr && bits >= 16 && !side && !(mmix && mtype != 2)) {
         if (!ds && !rs && !heard) {
             /* and nothing sent, no FX machine hearing it (its tout and tvol stand cleared, its sends at 0) */
             for (int i = 0; i < M2K_SUB; i++) {
@@ -1720,7 +1709,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         PROF(2);
         return;
     }
-    if (!side && m != M_FXC) {         /* (no side of the machine's: the same steps as below, their state in locals and
+    if (!side) {         /* (no side of the machine's: the same steps as below, their state in locals and
                                         * the branches the block's: the dense patterns' case, SRR, BITS and MOD on) */
         const int msd_on = mmix && mtype != 2, bs = bits < 16 ? 16 - bits : 0;
         uint32_t sacc = t->srr_acc;
@@ -1783,7 +1772,6 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         }
         if (bits < 16) s = (sat16(s) >> (16 - bits)) * (1 << (16 - bits));
         int32_t sd = 0, sl = 0, sr = 0;
-        if (m == M_FXC) sd = (int32_t)mul_sh((bside[ti][i] * (a0 + ((da * i) >> 4))) >> 15, vol, 15);   /* 2^15 by 2^15 */
         if (side) {
             int32_t ss = (int32_t)mul_sh(xs[i], a0 + ((da * i) >> 4), 15);
             ss = (int32_t)mul_sh(ss, vol, 15);

@@ -548,13 +548,6 @@ FM_TAU = [(64, 1e9), (68, 150.0), (72, 24.0), (76, 4.85), (80, 1.5), (84, .63), 
           (100, .058), (104, .04), (108, .028), (112, .019), (116, .0138), (120, .0107), (124, .0078), (127, .0062)]
 out.append(arr("T_FMEC", "uint32_t", [min(2 ** 31, round(2 ** 31 * math.exp(-SUB / (SR * lerp(FM_TAU, v, True)))))
                                       for v in range(64, 128)], 8))
-# TONE: the cutoff of the modulators' lowpass (two one-poles; each depth measured at 65 Hz .. 2 kHz against TONE,
-# tools/ref/chain_fm26.spec): 1.37 kHz at 64, x1.61 every 8 steps (31 Hz at 0; past Nyquist, open, at 127). The one-pole's
-# coefficient, Q15
-def fm_lp(v):
-    fp = 1370 * 1.61 ** ((v - 64) / 8)
-    return min(32767, round(32768 * (1 - math.exp(-2 * math.pi * fp / SR))))
-out.append(arr("T_FMLP", "uint16_t", [fm_lp(v) for v in range(128)], 8))
 # 1FB: the first operator's feedback, on the mean of its last two outputs (rad per unit); up to 40 as measured, then
 # on into the chaotic range (where the Monomachine splits its carrier: a known gap)
 FM_FB = [(0, 0), (16, .4), (32, .85), (40, 1.0), (127, 2.6)]
@@ -586,8 +579,6 @@ out.append(arr("T_DYN_A", "uint16_t", [blk_coef(0.0001 * (2000 ** (v / 127))) fo
 out.append(arr("T_DYN_R", "uint16_t", [blk_coef(0.005 * (600 ** (v / 127))) for v in range(128)], 16))
 # its ratio, 1:1 .. 20:1 and on to a limiter at 127, as 1 - 1 / ratio (Q8)
 out.append(arr("T_DYN_K", "uint16_t", [256 if v == 127 else round(256 * (1 - 1 / (1 + 19 * (v / 126) ** 1.5))) for v in range(128)], 16))
-# FX-CHORUS's sweep: 0.05 .. 8 Hz, a phase increment a sample
-out.append(arr("T_CHO_INC", "uint32_t", [round(2 ** 32 * 0.05 * (160 ** (v / 127)) / SR) for v in range(128)], 8))
 
 # mu-law (8 bit) decoder, for the delay lines
 def mulaw_dec(b):

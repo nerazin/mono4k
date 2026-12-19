@@ -45,7 +45,7 @@ typedef struct {
     uint8_t step[2], nstep;                        /* the pattern's steps that fell in it (bus_step's) */
     uint8_t run, mvol, valid, dt, dsent;           /* playing; the master; filled; DUB's track + 1; its line sent to */
 } brec_t;
-static brec_t brec[2] POOL;
+static brec_t brec[2] HIGH_BUF;
 static uint8_t bcur;                   /* the record this block fills */
 static uint8_t dub_snap;               /* DUB's track + 1 as the block began: its line runs with the bus */
 
@@ -249,7 +249,7 @@ static void delay_block(int ti, const int32_t *restrict in, int32_t *restrict L,
 
 #define GL_LEN 16384u
 static int16_t gl_buf[GL_LEN][2] POOL;
-static int16_t tp_buf[2048][2] POOL;
+static int16_t tp_buf[2048][2] LOW_BUF;
 /* the reverb's four lines at their whole size (22 kHz: 31 .. 47 ms, primes) and its two input diffusers, all in one
  * ring with one write place: each sits its longest (and the sample read past it) behind the next, so none reaches
  * another's, and none needs a wrap of its own */

@@ -408,6 +408,58 @@ static int sid_val(int prm, int v)
     }
 }
 
+/* FX-CHORS on the Monomachine's laws. Preserve the mean delay (samples), excursion and rate
+ * where possible. Feedback is always negative now. Match its magnitude and the old filter pole.
+ * The taps receive (1 + |feedback|)/2 of the dry signal. Compensate in MIX and INP, allowing
+ * for the quieter mean of three voices. The pan and the correlation of the voices depend on the
+ * source, so their level cannot be matched exactly. No new locks or space in a pattern needed. */
+static void ch_kit_m4k(uint8_t *kit)
+{
+    uint8_t *k = kit + P_SYN;
+    const int d = 22 + 4 * k[0], excursion = (d < 400 ? d : 400) * k[1];
+    k[0] = (uint8_t)(((d - 16) * 128 + 496) / 992);
+    const int span = (k[0] * 992 + 64) / 128;
+    k[1] = (uint8_t)CLAMP((excursion + span / 2) / span, 0, 127);
+    k[2] = MM_CHC_SPD[k[2] & 127];
+    const int amount = k[4] > 64 ? k[4] - 64 : 64 - k[4];
+    k[4] = (uint8_t)CLAMP((amount * 29 + 8) / 16 - 1, 0, 127);
+    k[6] = MM_CHC_LP[k[6] & 127];
+    const int wet = ((129 + k[4]) * MM_CHC_WET[k[5] & 127] + 128) >> 8;   /* relative wet gain, Q8 */
+    const int sum = (127 - k[3]) * wet + 256 * k[3];
+    k[3] = (uint8_t)((127 * 256 * k[3] + sum / 2) / sum);
+    /* At centre pan the new dry gain is 2.828 * (INP/64)^2. Round to the nearest knob. */
+    const int square = (k[7] * sum * 114 + 500 * wet) / (1000 * wet);   /* 127 * 32512 * 114 < 2^29 */
+    int inp = 0;
+    while (inp * (inp + 1) < square) inp++;
+    k[7] = (uint8_t)inp;
+}
+
+static void ch_m4k(m2k_pattern_t *p)
+{
+    for (int t = 0; t < M2K_TRACKS; t++) {
+        if (p->machine[t] != M_FXC) continue;
+        /* Read all eight together, including DEL beside a DEP lock and MIX/FB beside INP. */
+        uint8_t done[M2K_STEPS] = {0};
+        for (int i = 0; i < M2K_LOCKS; i++) {
+            const m2k_lock_t *l = &p->lock[i];
+            if (l->trk != t || l->param >= 8 || done[l->step]) continue;
+            uint8_t page[8];
+            m_cpy(page, p->kit[t], 8);
+            for (int j = i; j < M2K_LOCKS; j++) {
+                const m2k_lock_t *a = &p->lock[j];
+                if (a->trk == t && a->step == l->step && a->param < 8) page[a->param] = a->val;
+            }
+            ch_kit_m4k(page);
+            for (int j = i; j < M2K_LOCKS; j++) {
+                m2k_lock_t *a = &p->lock[j];
+                if (a->trk == t && a->step == l->step && a->param < 8) a->val = page[a->param];
+            }
+            done[l->step] = 1;
+        }
+        ch_kit_m4k(p->kit[t]);
+    }
+}
+
 /* format 14: VOX-6 on the Monomachine's VO-6 page (VOC1 VOC2 V-SW VOIC CONS CLEN CVOL TUNE), from MONO2K's own (VOWL
  * VSWP VTIM SHFT BRTH RESO BUZZ VIBR): the vowel nearest the old one (T_VOX14: VOWL's F1 F2 to the nearest VOC1 VOC2),
  * BRTH to VOIC (the noise's share alike), V-SW off, no consonant, CLEN CVOL TUNE in the middle. A VOWL lock becomes

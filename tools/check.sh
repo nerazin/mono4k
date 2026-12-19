@@ -70,19 +70,23 @@ else
     FAIL=1
 fi
 # MONO4K: the same with the FM-1's own settings (tools/fm1/build.py's CORE). The pool and the static RAM against
-# app.ld's (the platform's own share not counted), and the code and tables against MONO2K 1.13's on this stand-in
+# app.ld's (including the platform's share from the JieLi map), and the code and tables against MONO2K 1.13's on this stand-in
 # (659938 B here; its image is 555604 B on the FM-1, of a slot of 581564: 25960 B free). The tables' bytes are the
 # device's too; the code's are another compiler's, so the flash figure is an estimate
 if clang --target=armv7m-none-eabi -mfloat-abi=soft -ffreestanding -O2 -w -DM2K_FW=1 -DM2K_PATTERNS=64 -DM2K_PAT_SLOTS=2 \
     -DM2K_PROJECTS=1 -DM2K_IMG_DATA=47104 -DM2K_MUL_OUT=1 $I -c firmware/src/m2k_core.c -o "$B/core_fw.o"; then
-    fl=0; pool=0; bss=0
+    fl=0; pool=0; bss=0; low=0; high=0
     for row in $(objdump -h "$B/core_fw.o" | awk '$1 ~ /^[0-9]+$/ && NF >= 3 {print $2 ":" $3}'); do
         name=${row%%:*}; sz=$((0x${row##*:}))
         case "$name" in .text|.rodata*|.data) fl=$((fl + sz)) ;; esac
-        case "$name" in .pool) pool=$sz ;; .bss) bss=$sz ;; esac
+        case "$name" in .pool) pool=$sz ;; .bss) bss=$sz ;; .low_buf) low=$sz ;; .high_buf) high=$sz ;; esac
     done
-    echo "  the FM-1's settings: pool $pool B of 344064, .bss $bss B of 98304; code and tables $((fl - 659938)) B over MONO2K 1.13's"
-    [ "$pool" -le 344064 ] && [ "$bss" -le 98304 ] || { echo "  the pool or the static RAM is over"; FAIL=1; }
+    # LCD canvas, alignment and CPU1 stacks; platform BSS and .data; flash driver and boot records.
+    pool=$(( (pool + 8640 + 31) / 32 * 32 + 8192 )); bss=$((bss + 27136 + 112))
+    low=$((low + 3720)); high=$((high + 76))
+    echo "  FM-1 estimate: pool $pool/344064, RAM $bss/98304, low $low/24576, high $high/15696 B; code and tables $((fl - 659938)) B vs MONO2K 1.13"
+    [ "$pool" -le 344064 ] && [ "$bss" -le 98304 ] && [ "$low" -le 24576 ] && [ "$high" -le 15696 ] ||
+        { echo "  the pool or the static RAM is over"; FAIL=1; }
     [ $((fl - 659938)) -le 25960 ] ||
         { echo "  THE IMAGE WILL NOT FIT THE FM-1'S SLOT: about $((fl - 659938 - 25960)) B over (25960 B were free)"; FAIL=1; }
 else

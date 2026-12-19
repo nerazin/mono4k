@@ -162,7 +162,7 @@
     "SWAV-ENS": "An ensemble: three more voices at their intervals over the note, a wave, a pulse width, a chorus and its width. Chords, pads and stabs on one track.",
     "DIGI-WAV": "MONO2K's own wavetables: a wave, scanning through the bank and its speed, sync, bits, detune, a second wave mixed in, stepped scanning.",
     "VOX-6": "The Monomachine's VO-6: a formant voice. VOC1 sets the first formant, VOC2 the second (together, the vowel), VOIC whispers it, and its level holds itself as the Monomachine's does. CONS puts one of twenty consonants in front of the vowel at each trig, CLEN its length, CVOL its level; V-SW cuts the vowel after it. The Monomachine's own arithmetic.",
-    "FX-CHORS": "An FX machine: a chorus on the track before, its delay, depth and speed, its feedback (all the way up, a comb that rings), width and lowpass. The heart of the metal sounds.",
+    "FX-CHORS": "Three moving delays per side on the track before. WID offsets the two sweeps. FB turns up negative feedback, and LP darkens the repeats. Try a short DEL and high FB on FM+PAR for a metallic ring.",
     "FX-RING": "An FX machine: the track before (after its VOL and LEV) ring-modulated by a carrier on the note, a sine through a triangle to a square by WAVE; INP drives it into a clip of its own; EXT takes the carrier from the track before that instead. As the Monomachine's RINGMOD, measured.",
     "FX-DYNMX": "An FX machine: the Monomachine's own DYNAMIX compressor on the track before. ATK and REL are the gain's times, THRS the level it starts at, RAT the ratio, GAIN the make-up (64 is already +36 dB), RMS the detector's time, INP the input (64 as it is). It hears the track before ahead of its VOL: turn that to 0 to hear the squeezed sound alone.",
     "DRM-KICK": "A drum voice after the LXR's: a carrier (sine, triangle, saw, square) swept down from up to 33 times its pitch on the LXR's laws (PDEP the depth, PDEC the time, PCRV the curve, a step every 1.45 ms as its), FM from a sine whose depth rides the sweep, a snap of pitch, a click. Kicks and toms.",
@@ -172,7 +172,7 @@
   };
   const cstr = (x, p) => { const m = new Uint8Array(x.memory.buffer); let s = ""; while (m[p]) s += String.fromCharCode(m[p++]); return s; };
   async function firmware() {
-    const r = await fetch(at("m2k.wasm?v=129"));
+    const r = await fetch(at("m2k.wasm?v=130"));
     const x = new WebAssembly.Instance(new WebAssembly.Module(await r.arrayBuffer()), {}).exports;
     if (x._initialize) x._initialize();
     x.w_init(2000);
