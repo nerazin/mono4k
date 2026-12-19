@@ -113,6 +113,16 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     (MONO2K's 387), 959 with its source panned (`T_MCOST` 505, `C_DYN2`); `mm_clb` is a binary search now (it ran a
     sample at a time here). The self-test: FX-DYNAMIX's cases on the unit's page through `dyn_knob`, and the
     conversion's own (pattern, locks, once, the store's mark).
+- The amp's envelope is ported (`mm_amp_env`, its level and stage hash-identical to the core's `mf_amp`, `MM_ATTACK`
+  too) but **not called**: the owner's word first (asked 2026-12-19). MONO2K's envelope has its own laws for the same
+  knobs since its format 16, and everything made since leans on them (bank A, the library's 96, every pattern):
+  ATK 64 is 0.40 s of a squared rise there and 0.15 s of a straight one on the unit, DEC 64 0.80 s against 1.72 s; the
+  unit's longest are 29 s and 112 s (MONO2K's 10 and 19), its shortest fall 23 ms to -60 dB (MONO2K's 4 ms: nine of
+  its DEC values are under the unit's reach, the drums' short ones). The falls' shape (a factor a block) and HOLD in
+  beats are the unit's already; the rise's shape is not. Switching it in means every pattern marked and converted
+  (not one read by MONO2K after), the LFOs' depths on ATK DEC REL turned back (feel_v15's other way), MONO2K's SUS,
+  its attacks from silence and HOLD 127's "while the gate is open" kept beside it or dropped, and the self-test's
+  amp cases, the guard bench and the fidelity suite's reference renderer on new laws.
 - FX-CHORUS cannot be the unit's as things are: its two lines are 2 x 2048 words of 24 bits, 16 KB a track, 96 KB
   for six, and the pool has 5.8 KB left (the lines never hold the same, even at WID 0: no sharing).
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),

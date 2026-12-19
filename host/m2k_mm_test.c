@@ -11,7 +11,8 @@
  * under its 1/256 (where the vowel's level follows it), a new one every eighth block; its trigs come thick for 2048
  * blocks, then one in 512 for 2048, so that every consonant also plays out; and its three tables are hashed entry by
  * entry (one LSB in one of 6272 gains is seldom heard in a random run). FX-DYNAMIX hears FX-RINGMOD's noise, both
- * sides hashed, its two tables too. M2K_MM_REF builds the other side, with the cores' folders on the
+ * sides hashed, its two tables too. The amp's envelope: any words of ATK HOLD DEC REL, any tempo, a note on, its
+ * end or a stop one block in sixteen; its level and stage hashed, and its attack table. M2K_MM_REF builds the other side, with the cores' folders on the
  * include path, and prints GOLD:
  *   cc -O2 -w -DM2K_MM_REF -DGOLD_HERE=0 -I ../mono-fm-clap/source -I ../mono-gnd-clap/source \
  *      -I ../mono-swave-clap/source -I ../mono-ringmod-clap/source -I ../mono-super-clap/source/cores \
@@ -33,9 +34,9 @@
 #define BLOCKS 40000
 #ifndef GOLD_HERE
 #define GOLD_HERE 0xfc2b0cd0, 0xab8de6fa, 0x1380c0be, 0x5e2db3aa, 0xd1828d89, 0x36351a03, 0x04666dd0, 0x69f4ab15, 0xf7abfc48, \
-    0xfebfff00, 0x299b6b0e, 0x63da7bd4, 0x667053ea
+    0xfebfff00, 0x299b6b0e, 0x63da7bd4, 0x667053ea, 0x3738a5e3
 #endif
-#define NM 13
+#define NM 14
 static const uint32_t GOLD[NM] = {GOLD_HERE};
 
 static uint32_t rs;
@@ -48,7 +49,7 @@ static void hash(const int32_t *x, int n)
 }
 
 /* machine k: 0 GND-SIN, 1 GND-NOIS, 2 FM+STAT, 3 FM+PAR, 4 FM+DYN, 5 SWAV-SAW, 6 SWAV-PULS, 7 SWAV-ENS, 8 FX-RINGMOD,
- * 9 VO-6, 10 its tables, 11 FX-DYNAMIX, 12 its tables */
+ * 9 VO-6, 10 its tables, 11 FX-DYNAMIX, 12 its tables, 13 the amp's envelope */
 static uint32_t run(int k)
 {
     int32_t syn[8], pitch = 0x2800, x[2][16], amp = 0x7fffff;
@@ -64,6 +65,32 @@ static uint32_t run(int k)
         for (int i = 0; i < 4 * 1568; i++) { const int32_t v = mm_t3(MM_VGAIN, i); hash(&v, 1); }
         hash(MM_VLOG, 256);
 #endif
+        return h;
+    }
+    if (k == 13) {                     /* the amp's envelope, and its attack table */
+        int32_t amp[8] = {0, 0, 0x400000, 0x400000, 0, 0x400000, 0x400000, 0}, recip = 0x800000 / 2880;
+#ifdef M2K_MM_REF
+        MfAmp e = {3, 0, 0, {0, 0}};
+        int32_t gain[2][16];
+        hash(mf_attack, 128);
+#else
+        mm_amp_t e;
+        mm_amp_init(&e);
+        hash(MM_ATTACK, 128);
+#endif
+        for (int b = 0; b < 16 * BLOCKS; b++) {
+            if (!(rnd() & 31)) { const int i = (int)(rnd() & 3); const uint32_t v = rnd() & 0x7fffff; amp[i] = (int32_t)(b < 5 * BLOCKS ? v & 0x7f0000 : v); }
+            if (!(rnd() & 1023)) recip = 0x800000 / (int32_t)(720 + rnd() % 6481);
+            const uint32_t r = rnd();
+            const int note = r & 15 ? 0 : 1 + (int)((r >> 4) % 3);
+#ifdef M2K_MM_REF
+            mf_amp(&e, note, amp, recip, gain);
+#else
+            mm_amp_env(&e, note, amp, recip);
+#endif
+            const int32_t st[2] = {e.level, (int32_t)e.stage};
+            hash(st, 2);
+        }
         return h;
     }
     if (k == 12) {                     /* FX-DYNAMIX's */
@@ -141,7 +168,7 @@ static uint32_t run(int k)
 
 int main(void)
 {
-    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs", "FX-DYNAMIX", "DYNMX tabs"};
+    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs", "FX-DYNAMIX", "DYNMX tabs", "AMP env"};
     int bad = 0;
 #ifdef M2K_MM_REF
     mg_tables(); mf_tables(); ms_tables(); mq_tables(); mv_tables(); mx_tables();

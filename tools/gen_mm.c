@@ -50,7 +50,7 @@ static int knob(double v) { return v < 0 ? 0 : v > 127 ? 127 : (int)floor(v + 0.
 int main(void)
 {
     static int32_t sine[0x2000], ex[0x800], tone[128], decay[129], leak[256], dc[1600], detune[4 * 129], interval[2 * 128];
-    static int32_t vcos[1556], vgain[4 * 1568], vlog[256], fast[128], slow[128];
+    static int32_t vcos[1556], vgain[4 * 1568], vlog[256], fast[128], slow[128], attack[128];
     /* sin(k pi / 4096): the boot code's 48-bit recurrence */
     const int32_t c1 = 0x7ffffd, c0 = 0x885869;                 /* round(cos(pi/4096) x 2^47) */
     const int64_t top = ((int64_t)1 << 47) - 1;
@@ -84,6 +84,11 @@ int main(void)
         decay[k] = -(int32_t)floor(8388608.0 * pow(10.0, -3.0 / 64 * exp(-0.06730291836 * k)) + 0.5);
     decay[127] = -0x800000;
     decay[128] = 1;
+    /* the amp envelope's rise a block by ATK: 0.5 e^(-c k), to six decimals */
+    for (int k = 0; k < 128; k++) {
+        const int64_t micro = (int64_t)floor(5e5 * exp(-0.08354855518 * k) + 0.5);
+        attack[k] = (int32_t)((micro * 8388608 + 500000) / 1000000);
+    }
 
     /* SWAVE: the integrator's leak by pitch, 1 - e^(-2 pi f / 44100), f from 4 Hz over 12.5 octaves */
     for (int k = 0; k < 256; k++)
@@ -178,6 +183,7 @@ int main(void)
     put3("MM_EXP", "2^(22 + k / 2048)", ex, 0x800);
     put("MM_TONE", "FM+'s TONE: a one-pole's coefficient", tone, 128);
     put("MM_DECAY", "minus a decay's factor a block", decay, 129);
+    put("MM_ATTACK", "the amp envelope's rise a block by ATK", attack, 128);
     put("MM_LEAK", "SWAVE: the integrator's leak by pitch", leak, 256);
     put3("MM_DC", "SWAVE: the DC blocker by pitch", dc, 1600);
     put3("MM_DETUNE", "SWAV-SAW's detune by UNIW, four rows of 129", detune, 4 * 129);

@@ -1576,3 +1576,34 @@ static void mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], 
         }
     if (alike) m_cpy(out[1], out[0], sizeof out[0]);
 }
+
+/* ---------------------------------------------------------------------------------------------------- AMP */
+/* The Monomachine's amp envelope (the kernel's P:$88e .. $8d7; the owner's mf_amp): a straight rise of MM_ATTACK[ATK]
+ * a block from wherever it is, a hold of HOLD / 32 beats by the tempo, then DEC's fall, a factor a block (127: none);
+ * a note's end goes to REL's fall from any stage, a stop to a quick one. NOT CALLED YET: MONO2K's own envelope has
+ * other laws for the same knobs since its format 16 (CLAUDE.md, MONO4K) */
+typedef struct { int32_t stage, level, held; } mm_amp_t;       /* 0 attack 1 hold 2 decay 3 release 4 quick release */
+
+static void mm_amp_init(mm_amp_t *e) { e->stage = 3; e->level = 0; e->held = 0; }
+
+/* one block. note: 1 a note on, 2 its end, 3 a stop, 0 nothing new; amp: the block words of ATK HOLD DEC REL; recip:
+ * 0x800000 / (24 x BPM) */
+static void mm_amp_env(mm_amp_t *e, int note, const int32_t *amp, int32_t recip)
+{
+    if (note == 1) e->stage = 0;
+    else if (note >= 2) e->stage = note == 3 ? 4 : 3;
+    if (e->stage == 0) {
+        const mm_acc a = mm_w(e->level) + mm_w(MM_ATTACK[(amp[0] >> 16) & 127]);
+        e->level = mm_sat(a);
+        if (a > mm_w(MM_ONE) + 0xffffff) e->stage = e->held = 1;
+    } else if (e->stage == 1) {
+        const int32_t hold = amp[1] < 0x10000 ? 0 : amp[1];
+        const mm_acc limit = mm_shl(mm_mpy(mm_sat(mm_mpy(recip, hold)), 0x791fd0), 1), a = mm_w(e->held) + mm_w(1);
+        if (a > limit) e->stage = 2;
+        else e->held = mm_sat(a);
+    } else {
+        const int32_t knob = e->stage == 2 ? amp[2] : e->stage == 3 ? amp[3] : 0x200000;
+        const int k = mm_hi(mm_rnd((mm_w(knob) + mm_w(0x7fff)) >> 16));
+        e->level = mm_sat(-mm_mpy(e->level, MM_DECAY[k < 0 ? 0 : k > 128 ? 128 : k]));
+    }
+}
