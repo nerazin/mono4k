@@ -6871,13 +6871,22 @@ static int selftest(void)
         }
         free(a);
         free(b);
-        m2k_pattern_t *q = eng_pat(41);                  /* fresh: GND-SIN from silence, its sine from zero */
+        /* MONO4K: GND-SIN and the FM+ are the Monomachine's own (m2k_mm.c): their phases run on through a trig, so
+         * none of theirs arms a crossfade; DIGI-WAV's still does */
+        m2k_pattern_t *q = eng_pat(41);
         kit_default(q, 0, M_GSIN);
         m_cpy(trk[0].eff, q->kit[0], P_COUNT);
         voice_on(0, 60, 100, 0);
-        int fresh = trk[0].xf == 0;
         m2k_render(eng_out, M2K_SUB);
-        fresh &= blk[0][0] == 0 && blk[0][1] > 0;
+        voice_on(0, 67, 100, 0);
+        int fresh = trk[0].xf == 0;
+        voice_off(0);
+        for (int i = 0; i < M2K_SR / M2K_SUB; i++) m2k_render(eng_out, M2K_SUB);
+        kit_default(q, 0, M_WAV);                        /* fresh: DIGI-WAV from silence, no crossfade */
+        m_cpy(trk[0].eff, q->kit[0], P_COUNT);
+        voice_on(0, 60, 100, 0);
+        fresh &= trk[0].xf == 0;
+        m2k_render(eng_out, M2K_SUB);
         voice_on(0, 67, 100, 0);                         /* and over it, legato: the crossfade */
         fresh &= trk[0].xf == XF_N;
         q->kit[0][P_REL] = 60;                           /* an ATK 0 hit over its tail heard under -40 dBFS: as before */
@@ -6888,8 +6897,8 @@ static int selftest(void)
         voice_on(0, 60, 100, 0);
         fresh &= tail && trk[0].xf == 0;
         CHECK(worst < 2.0 && fresh, "LEGATO: a trig over a sounding note crossfades the restarted oscillators in (no click: "
-                                    "GND-SIN, FM+, DIGI-WAV, SWAV-PULS, SWAV-ENS, SID's PWRS, VO-6, FX-DYNMX); a fresh note, "
-                                    "and a hit over a quiet tail, start as before");
+                                    "DIGI-WAV, SWAV-PULS, SWAV-ENS, SID's PWRS, VO-6, FX-DYNMX; GND-SIN and the FM+ run on, "
+                                    "the Monomachine's); a fresh note, and a hit over a quiet tail, start as before");
         if (worst >= 2.0) printf("     the worst: %s\n", MI[wm].name);
     }
     {

@@ -1,3 +1,18 @@
+# MONO4K
+
+A fork of [MONO2K](https://github.com/InigoHernandez/mono2k) that aims to be as close to the Monomachine as the
+M-VAVE FM-1 allows: where a machine is named as the Monomachine's, MONO4K plays the Monomachine's own arithmetic,
+ported by hand from OS 1.32B's DSP code and proven bit for bit against it (the
+[mono-*-clap](https://github.com/nerazin) cores). Everything else below is MONO2K's.
+
+| | |
+|---|---|
+| Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
+| Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; the machine's 24 bits go into the chain as 16 |
+| Still MONO2K's models | the filter, EQ and DIST, the amp's envelope, SRR, the delay, the LFOs: the Monomachine's own cost 3 to 5 times what the FM-1 has for six tracks |
+| Not ported yet | SWAV-SAW, SWAV-PULS, SWAV-ENS, SID-6581, VO-6, FX-CHORUS, FX-RINGMOD, FX-DYNAMIX |
+| Not verified | never built for or run on an FM-1 |
+
 # MONO2K
 
 **Six mono machines for the M-VAVE FM-1.** A Monomachine-style synthesizer firmware: six tracks, each one machine,

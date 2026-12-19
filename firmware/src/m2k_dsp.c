@@ -183,6 +183,8 @@ typedef struct {
     uint8_t mach;                      /* the machine its state is for */
     uint16_t ccost;                    /* its machine and chain's cost, the last block it sounded (T_MCOST) */
     uint32_t drng;                     /* SWAV-SAW's drift: its own generator (either core, in any order) */
+    union { mm_gnd_t g; mm_fm_t f; } mm;   /* the Monomachine's own machine (m2k_mm.c): GND-SIN and -NOIS, the FM+ */
+    uint8_t mm_trig;                   /* a trig for it, taken with its next block */
 } trk_t;
 
 static trk_t trk[M2K_TRACKS];
@@ -383,7 +385,7 @@ static inline int32_t drm_wave(int w, uint32_t ph, uint32_t inc, uint32_t inv, t
 static int xf_machine(const trk_t *t, int m)
 {
     switch (m) {
-    case M_GSIN: case M_FMS: case M_FMD: case M_FMP: case M_WAV: case M_PUL: case M_ENS: return 1;
+    case M_WAV: case M_PUL: case M_ENS: return 1;       /* (GND-SIN and the FM+ are the Monomachine's: m2k_mm.c) */
     case M_SID: return t->eff[P_SYN + 2] >= 64 && t->ms[4];
     default: return 0;
     }
@@ -403,12 +405,9 @@ static void mach_trig(trk_t *t, int m, int legato)
     }
     t->menv[0] = t->menv[1] = t->menv[2] = 1u << 30;
     switch (m) {
-    case M_GSIN: case M_FMS: case M_FMD: case M_FMP:
-        t->ph[0] = t->ph[1] = t->ph[2] = t->ph[3] = 0;
-        t->ms[0] = t->ms[1] = t->ms[2] = t->ms[3] = t->ms[4] = t->ms[5] = 0;
-        /* FM+'s carrier starts half a cycle on from its modulators (its harmonics' phases: a ratio-1 modulator reads
-         * turned over, a ratio-2 one not) */
-        if (m != M_GSIN) t->ph[0] = 1u << 31;
+    case M_FMS: case M_FMD: case M_FMP:    /* the Monomachine's: its envelopes start again with the next block, the
+                                            * phases run on (GND-SIN's too: no trig restarts it) */
+        t->mm_trig = 1;
         break;
     case M_WAV:                        /* (legato: the sync's master too, so it does not jump the new a cycle on) */
         t->ph[0] = t->ph[1] = 0;
@@ -473,6 +472,8 @@ static void machine_reset(int ti, int m)
     m_set(&t->vohp, 0, sizeof t->vohp);
     t->vo_pw = 0;
     t->vo_g = 0;
+    if (m == M_GSIN || m == M_GNOI) mm_gnd_init(&t->mm.g);
+    else if (m == M_FMS || m == M_FMD || m == M_FMP) mm_fm_init(&t->mm.f);
     if (m == M_ENS || m == M_FXC) m_set(ens_mem[ti], 0, sizeof ens_mem[ti]);   /* their line: not the last one's */
     mach_trig(t, m, 0);
     t->mach = (uint8_t)m;
@@ -494,25 +495,29 @@ static void mach_block(int ti, int m, int32_t pitch)
     switch (m) {
     case M_GSIN: {                     /* FOLD SUB NOIS PDEP PDEC CLIK HARM TUNE: the Monomachine's page is TUNE alone, on
                                         * H (CC 55); A..G are MONO2K's own, nothing at init (a sine, as its) */
+        /* the sine is the Monomachine's, bit for bit (m2k_mm.c): off its table at a quarter of full scale (32767
+         * here), its step ramped across the block, running on through a trig; HARM and SUB ride its phase */
         int32_t env = (int32_t)(t->menv[0] >> 15);
-        int32_t pq = pitch + (PB8(t, P_SYN + 7) >> 7) + ((PK(t, P_SYN + 3, 24) * env) >> 15);   /* TUNE: +-2 semitones */
-        uint32_t inc = inc_of(pq);
+        int32_t pq = pitch + ((PK(t, P_SYN + 3, 24) * env) >> 15);
         t->menv[0] = mulu_hi(t->menv[0], tq_u32(T_ENV_COEF, P8(t, P_SYN + 4)), 31);
         int32_t fold = P8(t, P_SYN + 0), sub = tq_u16(T_VOL, P8(t, P_SYN + 1));
         int32_t noi = tq_u16(T_VOL, P8(t, P_SYN + 2)) >> 1;
         int32_t harm = tq_u16(T_VOL, P8(t, P_SYN + 6));
         int32_t clk = ((int32_t)(t->menv[1] >> 15) * P8(t, P_SYN + 5)) >> 15;  /* 2^15 by 2^15 */
         t->menv[1] = mulu_hi(t->menv[1], 1700000000u, 31);
+        int32_t x[M2K_SUB];
+        uint32_t ph[M2K_SUB];
+        mm_sin(&t->mm.g, mm_freq(mm_pitch(pq, P8(t, P_SYN + 7))), x, ph);
         for (int i = 0; i < M2K_SUB; i++) {
-            int32_t s = sinp(t->ph[0]);
-            if (harm) s += (sinp(t->ph[0] * 2) * harm) >> 16;
+            int32_t s = x[i] >> 6;
+            if (harm) s += (sinp(ph[i] * 2) * harm) >> 16;
             if (fold) s = fold16((s * (256 + (fold >> 4))) >> 8);
             if (sub) s += (sinp(t->ph[1]) * sub) >> 15;
             uint32_t n = noise_step(&t->lfsr);
             if (noi) s += (((int32_t)n >> 16) * noi) >> 15;
             if (clk) s += (((int32_t)n >> 16) * clk) >> 15;
-            t->ph[0] += inc;
-            t->ph[1] += inc >> 1;
+            t->ph[1] += (ph[i] - t->ph[0]) >> 1;                           /* the sub: half the sine's way */
+            t->ph[0] = ph[i];
             o[i] = (int16_t)sat16(s);
         }
         break;
@@ -570,47 +575,16 @@ static void mach_block(int ti, int m, int32_t pitch)
         break;
     }
     case M_GNOI: {                     /* ST RED STON - - - - TUNE */
-        /* after the Monomachine's GND-NOIS, measured on its OS (tools/ref/chain_gnoi42.spec): white noise, the same at
-         * every note (the filter follows the note and TUNE, +-2 semitones). RED colours it: white at 0, pink at 64, red at
-         * 127 (white, pink and brown from the same noise, weights fitted, T_RED_W). ST mixes in a second noise coloured
-         * alike, ST / 127 of it: in the middle (3 dB louder at 127), or with STON across the stereo, the left hearing
-         * the first plus the second and the right the first less it (L/R 0.88 0.60 0.29 0.01 at ST 32 64 96 127) */
-        int32_t r8 = P8(t, P_SYN + 1), rf = r8 & 255, rw[3];
-        for (int k = 0; k < 3; k++) {                                      /* RED's weights, between steps too */
-            const int16_t *w = &T_RED_W[3 * (r8 >> 8) + k];
-            rw[k] = rf ? w[0] + (((w[3] - w[0]) * rf) >> 8) : w[0];
-        }
-        int32_t st = PK(t, P_SYN + 0, 258), on = P7(t, P_SYN + 2) >= 64;      /* st Q15 */
+        /* the Monomachine's GND-NOIS, bit for bit (m2k_mm.c): the same at every note (the filter follows the note and
+         * TUNE). Its left and right as the chain's middle and side; 12 dB of headroom out of the machine (pink and
+         * red reach four times GND-SIN's peak), which the chain takes back (GN_HR) */
+        const int32_t syn[3] = {P8(t, P_SYN + 0) << 8, P8(t, P_SYN + 1) << 8, P8(t, P_SYN + 2) << 8};
+        int32_t x[2][M2K_SUB];
         int16_t *es = eside[ti];
-        if (!st && !rw[1] && !rw[2]) {     /* white, the second noise unheard: the first's white alone, the second's
-                                            * generator kept in step; the colours' filters stand (ms[0] says so) */
-            for (int i = 0; i < M2K_SUB; i++) {
-                int32_t w = (((int32_t)noise_step(&t->lfsr) >> 16) * GN_A) >> 15;
-                (void)noise_step(&t->lfsr2);
-                o[i] = (int16_t)sat16(((w * rw[0]) >> 14) >> GN_HR);          /* w under 23460, the weight 2^14 */
-                es[i] = 0;
-            }
-            t->ms[0] = 1;
-            break;
-        }
-        if (t->ms[0]) { m_set(t->gn, 0, sizeof t->gn); t->ms[0] = 0; }      /* turned up: the colours from rest */
-        for (int k = 0; k < 2; k++) {
-            t->gn[k][0].G = GN_G0; t->gn[k][1].G = GN_G1; t->gn[k][2].G = GN_G2; t->gn[k][3].G = GN_GT;
-        }
+        mm_nois(&t->mm.g, syn, x);
         for (int i = 0; i < M2K_SUB; i++) {
-            int32_t c[2];
-            for (int k = 0; k < 2; k++) {
-                int32_t w = (((int32_t)noise_step(k ? &t->lfsr2 : &t->lfsr) >> 16) * GN_A) >> 15;
-                int32_t z0 = op_lp(&t->gn[k][0], w), z1 = op_lp(&t->gn[k][1], w), z2 = op_lp(&t->gn[k][2], w);
-                /* the one-poles stay within the white's 23460 and the pink's weights sum to 48475: 32 bits */
-                int32_t pk = (w * GN_KW + z0 * GN_K0 + z1 * GN_K1 + z2 * GN_K2) >> 12;
-                int32_t br = (int32_t)mul_sh(op_lp(&t->gn[k][3], z0), GN_KB, 12);
-                c[k] = (int32_t)((dot(pk, rw[1], br, rw[2]) + w * rw[0]) >> 14);
-            }
-            int32_t n2 = (int32_t)mul_sh(c[1], st, 15);
-            /* the headroom: pink and red peak at 2.3 x full scale (3.3 x with ST); the chain takes it back (GN_HR) */
-            o[i] = (int16_t)sat16((on ? c[0] : c[0] + n2) >> GN_HR);
-            es[i] = (int16_t)sat16(on ? n2 >> GN_HR : 0);
+            o[i] = (int16_t)((x[0][i] + x[1][i]) >> (7 + GN_HR));
+            es[i] = (int16_t)((x[0][i] - x[1][i]) >> (7 + GN_HR));
         }
         break;
     }
@@ -669,145 +643,17 @@ static void mach_block(int ti, int m, int32_t pitch)
         }
         break;
     }
-    case M_FMS: {                      /* 1FRQ 1FIN 1ENV 1FB 2FRQ 2VOL TONE TUNE */
-        /* after the Monomachine's FM+STAT, measured on its OS (tools/ref/chain_fm25.spec): a sine carrier on the note,
-         * half GND-SIN's level, phase-modulated by two sine operators side by side. Each operator's ratio on one 24-step
-         * table (1/64 .. 4); the first's fine-tuned by 0.75 .. 1.25 and fed back on itself; 1ENV its depth up to 64
-         * (index 0 .. 1.56), above 64 that depth decaying from the trig (10 s .. 5 ms); 2VOL the second's depth, the same
-         * law to 64 and on to index 14 at 127; both through a lowpass, TONE its cutoff (30 Hz at 0, 1.37 kHz at 64, open at
-         * 127), so a high modulator goes in shallower; TUNE +-2 semitones */
-        uint32_t inc = inc_of(pitch + (PB8(t, P_SYN + 7) >> 7));
-        uint32_t r1 = mulu_hi(T_FMR24[fr24(P7(t, P_SYN + 0))], 192 * 256 + (uint32_t)P8(t, P_SYN + 1), 16);
-        uint32_t r2 = T_FMR24[fr24(P7(t, P_SYN + 4))];
-        uint32_t i1 = mulu_hi(inc, r1, 16), i2 = mulu_hi(inc, r2, 16);
-        int32_t env = P8(t, P_SYN + 2);
-        uint32_t k1 = tq_u32(T_FMB, env < 64 * 256 ? env : 64 * 256);
-        if (env >= 65 * 256) {         /* the depth from the trig, decaying (T_FMB[64] 32837: a word) */
-            k1 = (T_FMB[64] * (t->menv[0] >> 15)) >> 15;
-            t->menv[0] = mulu_hi(t->menv[0], tq_u32(T_FMEC, env - 64 * 256), 31);
-        }
-        uint32_t k2 = tq_u32(T_FMB, P8(t, P_SYN + 5));
-        int32_t lp = tq_u16(T_FMLP, P8(t, P_SYN + 6));
-        uint32_t kf = tq_u32(T_FMFB, P8(t, P_SYN + 3));
-        for (int i = 0; i < M2K_SUB; i++) {
-            int32_t m1 = sinp(t->ph[1] + (uint32_t)((t->ms[0] + t->ms[1]) >> 1) * kf);   /* the low word alone */
-            t->ms[1] = t->ms[0];
-            t->ms[0] = m1;
-            /* each modulator through two one-poles at TONE's cutoff on its way to the carrier (at 64, 1.37 kHz: its
-             * depth measured 0.88 at 523 Hz, 0.30 at 2 kHz, 0.10 at 4 kHz; the feedback taken before), states Q23 */
-            uint64_t d = mul2_q15(lp, m1 * 256 - t->ms[2], sinp(t->ph[2]) * 256 - t->ms[4]);   /* the two firsts */
-            t->ms[2] += (int32_t)d;
-            t->ms[4] += (int32_t)(d >> 32);
-            d = mul2_q15(lp, t->ms[2] - t->ms[3], t->ms[4] - t->ms[5]);                       /* and seconds */
-            t->ms[3] += (int32_t)d;
-            t->ms[5] += (int32_t)(d >> 32);
-            uint32_t pm = (uint32_t)mul_sh(t->ms[3], (int32_t)k1, 8) + (uint32_t)mul_sh(t->ms[5], (int32_t)k2, 8);
-            o[i] = (int16_t)(sinp(t->ph[0] + pm) >> 1);
-            t->ph[0] += inc;
-            t->ph[1] += i1;
-            t->ph[2] += i2;
-        }
-        break;
-    }
-    case M_FMD: {                      /* 1FRQ 1FEN 1VOL 1VEN 2FRQ 2ENV 2FB TUNE */
-        /* after the Monomachine's FM+DYN, measured on its OS (tools/ref/chain_fm26.spec): FM+STAT's carrier and two
-         * operators side by side. The first's ratio 1FRQ / 64 (2 at 127), its frequency pushed from the trig by 1FEN (a
-         * note-independent amount added before the ratio, up over 64, a quarter of it down under) and falling back; 1VOL
-         * its depth, on FM+STAT's law; 1VEN over 64 pushes that law up from the trig by up to 128 of its steps, falling
-         * back on 1FEN's time (under 64's depth the push adds twice as fast, and stops there). The second's ratio
-         * (2FRQ / 64)^2 (4 at 127), 2ENV its depth or its decay as FM+STAT's 1ENV, 2FB its feedback as FM+STAT's 1FB;
-         * TUNE +-2 semitones */
-        uint32_t inc = inc_of(pitch + (PB8(t, P_SYN + 7) >> 7));
-        int32_t f1 = P8(t, P_SYN + 0), f2 = P8(t, P_SYN + 4);              /* Q8: between steps too */
-        int32_t r1 = (f1 << 2) + (f1 > 126 * 256 ? (f1 - 126 * 256) << 2 : 0);   /* Q16, v / 64, 2 at 127 */
-        uint32_t r2 = f2 <= 126 * 256 ? ((uint32_t)f2 * (uint32_t)f2) >> 12          /* (v / 64)^2, 4 at 127 */
-                                      : (126u * 126u << 4) + ((508u << 4) * (uint32_t)(f2 - 126 * 256) >> 8);   /* to 128^2 */
-        int32_t fen = P8(t, P_SYN + 1), ven = P8(t, P_SYN + 3), env = P8(t, P_SYN + 5);
-        int64_t b1 = inc;
-        if (fen != 64 * 256) {
-            int32_t fe = T_FMFEN[fen >> 8];
-            if (fen & 255) fe += (int32_t)mul_sh(T_FMFEN[(fen >> 8) + 1] - fe, fen & 255, 8);
-            b1 += mul_sh(fe, (int32_t)(t->menv[1] >> 15), 15);
-            t->menv[1] = mulu_hi(t->menv[1], tq_u32(T_FMDEC, fen > 64 * 256 ? fen - 64 * 256 : 64 * 256 - fen), 31);
-        }
-        uint32_t i1 = (uint32_t)(int32_t)mul64_sh(b1, r1, 16), i2 = mulu_hi(inc, r2, 16);
-        int32_t vol8 = P8(t, P_SYN + 2);
-        int32_t k1 = (int32_t)fmd_at(vol8);
-        /* the envelope's 2^15 by a step count, a knob or 64's depth (T_FMDV[64] 32691) fits a word; the turn's not */
-        if (ven > 64 * 256) {          /* a push from the trig: 4 steps of the law a step, to 128 */
-            int32_t e8 = ((ven < 96 * 256 ? 4 * (ven - 64 * 256) : 128 * 256) * (int32_t)(t->menv[0] >> 15)) >> 15;
-            t->menv[0] = mulu_hi(t->menv[0], tq_u32(T_FMDEC, ven - 64 * 256), 31);
-            if (vol8 + e8 >= 64 * 256) {
-                k1 = (int32_t)fmd_at(vol8 + e8);
-            } else {                   /* under 64's depth it adds linearly, twice as fast, and stops there */
-                k1 += (int32_t)((T_FMDV[64] * (uint32_t)e8) >> 13);
-                if (k1 > (int32_t)T_FMDV[64]) k1 = (int32_t)T_FMDV[64];
-            }
-        } else if (ven < 64 * 256) {   /* a cut from the trig, 1/32 of 1VOL a step; on 64's depth, past half of it the
-                                        * operator turns over (to its whole depth, inverted, at 0) */
-            int32_t c = ((64 * 256 - ven) * (int32_t)(t->menv[0] >> 15)) >> 13;                /* Q15 of 1VOL */
-            t->menv[0] = mulu_hi(t->menv[0], tq_u32(T_FMDEC, 64 * 256 - ven), 31);
-            int32_t f = 32768 - c;                                               /* Q15, -1 .. 1 */
-            int32_t v8 = ((f < 0 && vol8 > 64 * 256 ? 64 * 256 : vol8) * f) >> 15;
-            if (v8 >= 64 * 256) {
-                k1 = (int32_t)fmd_at(v8);
-            } else if (vol8 >= 64 * 256) {
-                /* from over 64 the turn comes lower: at 32 steps from 64, at 0 from 127 */
-                int32_t h = vol8 - 64 * 256;
-                int32_t z = 32 * 256 - (int32_t)mul_sh(h * h, 2113, 26);
-                k1 = ((int32_t)T_FMDV[64] * (v8 - z)) >> 13;
-                if (k1 > (int32_t)T_FMDV[64]) k1 = (int32_t)T_FMDV[64];
-            } else {
-                k1 = (int32_t)mul_sh(k1, 2 * f - 32768, 15);
-            }
-        }
-        uint32_t k2 = fmd_at(env < 64 * 256 ? env : 64 * 256);
-        if (env >= 65 * 256) {
-            k2 = (T_FMDV[64] * (t->menv[2] >> 15)) >> 15;
-            t->menv[2] = mulu_hi(t->menv[2], tq_u32(T_FMEC, env - 64 * 256), 31);
-        }
-        uint32_t kf = tq_u32(T_FMFB, P8(t, P_SYN + 6));
-        for (int i = 0; i < M2K_SUB; i++) {
-            int32_t m2 = sinp(t->ph[2] + (uint32_t)((t->ms[0] + t->ms[1]) >> 1) * kf);
-            t->ms[1] = t->ms[0];
-            t->ms[0] = m2;
-            uint32_t pm = (uint32_t)sinp(t->ph[1]) * (uint32_t)k1 + (uint32_t)m2 * k2;   /* the low words alone */
-            o[i] = (int16_t)(sinp(t->ph[0] + pm) >> 1);
-            t->ph[0] += inc;
-            t->ph[1] += i1;
-            t->ph[2] += i2;
-        }
-        break;
-    }
-    case M_FMP: {                      /* 1FRQ 1ENV 2FRQ 2ENV 3FRQ 3ENV TONE TUNE */
-        /* after the Monomachine's FM+PAR, measured on its OS (tools/ref/chain_fm26.spec): FM+STAT's carrier, lowpass and
-         * laws with three operators side by side, each on the 24 steps; an ENV up to 64 its depth, over 64 the depth of
-         * FM+STAT's 2VOL at that value, falling from the trig on 1ENV's time; TONE as FM+STAT's; TUNE +-2 semitones */
-        uint32_t inc = inc_of(pitch + (PB8(t, P_SYN + 7) >> 7));
-        uint32_t ii[3], kk[3];
-        for (int j = 0; j < 3; j++) {
-            ii[j] = mulu_hi(inc, T_FMR24[fr24(P7(t, P_SYN + 2 * j))], 16);
-            int32_t env = P8(t, P_SYN + 2 * j + 1);
-            uint32_t k = tq_u32(T_FMB, env);
-            if (env >= 65 * 256) {
-                k = mulu_hi(k, t->menv[j] >> 15, 15);
-                t->menv[j] = mulu_hi(t->menv[j], tq_u32(T_FMEC, env - 64 * 256), 31);
-            }
-            kk[j] = k;
-        }
-        int32_t lp = tq_u16(T_FMLP, P8(t, P_SYN + 6));
-        for (int i = 0; i < M2K_SUB; i++) {
-            uint32_t pm = 0;
-            for (int j = 0; j < 3; j++) {
-                int32_t *a = &t->ms[2 * j];
-                a[0] += (int32_t)mul_sh(sinp(t->ph[1 + j]) * 256 - a[0], lp, 15);
-                a[1] += (int32_t)mul_sh(a[0] - a[1], lp, 15);
-                pm += (uint32_t)mul_sh(a[1], (int32_t)kk[j], 8);
-                t->ph[1 + j] += ii[j];
-            }
-            o[i] = (int16_t)(sinp(t->ph[0] + pm) >> 1);
-            t->ph[0] += inc;
-        }
+    case M_FMS: case M_FMP: case M_FMD: {
+        /* the Monomachine's FM+STAT, FM+PAR and FM+DYN, bit for bit (m2k_mm.c), on their pages:
+         * 1FRQ 1FIN 1ENV 1FB 2FRQ 2VOL TONE TUNE / 1FRQ 1ENV 2FRQ 2ENV 3FRQ 3ENV TONE TUNE / 1FRQ 1FEN 1VOL 1VEN 2FRQ
+         * 2ENV 2FB TUNE. A knob is its block word (its LFO's share in the low bits); out of the machine 24 bits, a
+         * carrier at an eighth of full scale, into the chain's 16 (GND-SIN's quarter is 32767) */
+        int32_t syn[7], x[M2K_SUB];
+        for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
+        mm_fm_block(&t->mm.f, m == M_FMS ? MM_STAT : m == M_FMP ? MM_PAR : MM_DYN, syn,
+                    mm_pitch(pitch, P8(t, P_SYN + 7)), t->mm_trig, x);
+        t->mm_trig = 0;
+        for (int i = 0; i < M2K_SUB; i++) o[i] = (int16_t)sat16(x[i] >> 6);
         break;
     }
     case M_SAW: {                      /* UNIL UNIW UNIX DRFT SUBX SUB1 SUB2 TUNE */
@@ -1820,15 +1666,16 @@ static void chain_filter(int32_t *x, int eq_on, int32_t eqc, int32_t ceil, zsvf_
 /* what a sounding track costs, Mac instructions a sample counted as the FM-1's budget is (CLAUDE.md): its machine and
  * the chain on the kit's defaults (one track held, less the idle render), then the machine's dearer settings and each
  * stage it has on; the two cores' split weighs them (m2k_fx.c, par_split) */
+/* (MONO4K: GND-SIN, GND-NOIS and the FM+ are the Monomachine's own arithmetic, m2k_mm.c: m2k_draw --library's cost
+ * of a sound of each, less what it was) */
 static const uint16_t T_MCOST[M_COUNT] = {
     /* GSIN GPRC SID  FMS  FMD  SAW  ENS  WAV  VOX  FMP  PUL  FXC  FXR  FXD  GNOI DKIK DSNR DHAT DCYM */
-       285, 275, 275, 310, 290, 310, 320, 290, 450, 325, 315, 350, 280, 290, 260, 290, 300, 320, 285
+       325, 275, 275, 740, 710, 310, 320, 290, 450, 905, 315, 350, 280, 290, 530, 290, 300, 320, 285
 };
 #define C_UNI_SAW 140                  /* SWAV-SAW's unison */
 #define C_UNI_PUL 90                   /* SWAV-PULS's */
 #define C_ENS_V 23                     /* SWAV-ENS: a voice past the root */
 #define C_ENS_CH 100                   /* its chorus taps */
-#define C_GN_COL 140                   /* GND-NOIS coloured, or its second noise */
 #define C_EQ 40                        /* the EQ band */
 #define C_MOD 135                      /* MOD's chorus or flanger, and its side */
 #define C_PHAS 75                      /* MOD's phaser */
@@ -1969,7 +1816,6 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             for (int k = 0; k < 3; k++) c += T_ENS_PCH[P7(t, P_SYN + k)] == ENS_OFF ? 0 : C_ENS_V;
             c += P7(t, P_SYN + 5) ? C_ENS_CH : 0;
         }
-        else if (m == M_GNOI) c += t->ms[0] ? 0 : C_GN_COL;             /* (ms[0]: it took the white path) */
         c += (eq_on ? C_EQ : 0) + (mmix ? (mtype == 2 ? C_PHAS : C_MOD) : 0) + (srr || bits < 16 ? C_CRUSH : 0)
              + (fold || xr ? C_FOLD : 0) + (side ? C_SIDE : 0);
         t->ccost = (uint16_t)c;

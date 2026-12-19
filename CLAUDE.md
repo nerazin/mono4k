@@ -16,9 +16,41 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   a few inline, clear of loads as the check finds them.)
 - Memory: big buffers are `POOL` (Felucca's .pool section on the device). Keep RAM use in mind: delays 96 KB,
   glitch 64 KB, patterns ~31 KB.
-- Machines are clean-room. Never copy or decompile code from Elektron's OS (the gearmulator ROM is a reference to
-  listen to and measure, never a source). No Elektron or M-VAVE marks in the product name.
+- MONO4K (this fork, nerazin/mono4k; upstream is MONO2K): as close to the Monomachine as the FM-1 allows. A machine
+  or stage named as the Monomachine's is replaced by the owner's bit-exact port of it (the mono-*-clap cores, each
+  proven against OS 1.32B in an emulator) wherever it fits the CPU: see "MONO4K" below. No file of the OS, and no table
+  copied from it without the owner's OK for that table (tables come from formulas, `tools/gen_mm.c`). What is not
+  ported yet stays MONO2K's clean-room design. No Elektron or M-VAVE marks in the product name.
 - The browser runs the same core: after any change to `firmware/src`, rebuild with `sh web/build.sh`.
+
+## MONO4K
+
+- `firmware/src/m2k_mm.c` (in the unity build before `m2k_dsp.c`): the Monomachine's arithmetic (`mm_acc`, 24-bit
+  words in 56-bit accumulators, `mm_mpy` / `mm_mpysu` out of line as every 64-bit product) and the machines ported so
+  far: GND-SIN (`mm_sin`), GND-NOIS (`mm_nois`), FM+STAT / PAR / DYN (`mm_fm_block`). `mach_block` gives them the knobs
+  as block words (`P8 << 8`) and the pitch as the kernel's index (`mm_pitch`), and takes their 24 bits into the chain's
+  16 (`>> 6`: GND-SIN's quarter of full scale is 32767; GND-NOIS 12 dB under, `GN_HR`, its left and right as middle and
+  side). A track's state is `trk_t.mm`; `mm_trig` hands FM+ its trig. They run on through a trig (no `xf` crossfade).
+- Tables: `tools/gen_mm.c` -> `firmware/gen/m2k_mm_tables.h` (the sine's 48-bit recurrence, the pitch table and its
+  LSB mask, TONE, the decay). `cc -O2 -o build/gen_mm tools/gen_mm.c -lm && build/gen_mm > firmware/gen/m2k_mm_tables.h`.
+- Proof: `host/m2k_mm_test.c` (check.sh): 40,000 blocks of any block words, pitches and trigs a machine, its output's
+  hash the mono-gnd-clap / mono-fm-clap core's (`GOLD`; `-DM2K_MM_REF` with those cores on the include path prints
+  it). An exact shortcut (one product of a difference for two of one coefficient, a shift for x 1/2, a zero gain left
+  out) is fine while the hashes hold; anything else is an approximation and is said so here.
+- Cost (`m2k_draw --library`, Mac instructions a sample, a sound of each): GND-SIN 392 (352 as MONO2K's), GND-NOIS 592
+  (313), FM+DYN 771 (349), FM+STAT 829 (400), FM+PAR 1030 (449); `T_MCOST` holds them. `m2k_draw --cpu`, one core /
+  the wall: A01 2099 / 1229, A02 3703 / 2085, A03 3869 / 2109, A04 4543 / 2352, DENSE 5871 / 3150 (MONO2K 1.13: 2067 /
+  1232, 2868 / 1648, 3431 / 1954, 4074 / 2239, 5398 / 2921). Flash +56 KB (armv7m: 634 -> 690 KB).
+- What cannot be exact on the FM-1, measured the same way (a whole exact track is 1250 .. 2900 a sample with the
+  products inline, MONO2K's 300 .. 450; the FM-1 holds about 5000 for all six and the bus): the filter with EQ and DIST
+  1002 (mono), the delay 479 and 131 KB a track, SRR 312. They stay MONO2K's measured models. The amp's envelope (80)
+  and the pitch glide would fit; they are MONO2K's own laws since format 16 and need a format conversion: not done.
+- Not ported yet: SWAV-SAW / PULS / ENS and FX-RINGMOD (their impulse table is copied from the OS in the cores: the
+  owner's OK first), SID-6581 (its MIXED table likewise; 1684 a sample), VO-6 (848), FX-CHORUS (627), FX-DYNAMIX (455).
+- The fidelity suite on them (`regress.py check`): 822 PASS, 89 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Six known
+  gaps closed (FM+ feedback off the note, as the original); three new XFAILs with their reasons in `regress.py`.
+- Never built for the FM-1 or run on one (no JieLi toolchain on the machine it was written on): the package, its
+  `mul64_check`, the image's size against the 581 KB slot and the real CPU load are all still to do.
 
 ## Build, test
 

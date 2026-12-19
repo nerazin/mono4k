@@ -580,9 +580,7 @@ def cases():
         add("res_level", "chain_filt2", f"qn_lp_{q:03d}", "res_db", {"ref": "qn_open"}, 2.5,
             xfail="LPQ 120 on C4 noise: MONO2K ~4 dB under (" + vary + ")" if q == 120 else None)
     for q in range(32, 121, 8):
-        add("res_level", "chain_filt2", f"qn_hp_{q:03d}", "res_db", {"ref": "qn_open"}, 2.5,
-            xfail="HPQ 88 on C4 noise: MONO2K 2.5 dB over, where the reference's curve dips (30.7 33.2 37.4 dB at 80 88"
-                  " 96; on the edge since the start, over it once GND-NOIS's noise turned the Monomachine's)" if q == 88 else None)
+        add("res_level", "chain_filt2", f"qn_hp_{q:03d}", "res_db", {"ref": "qn_open"}, 2.5)   # (88: 2.4 over, on the edge)
     for kind, step in (("hp", 40), ("lp", 40)):          # the resonance resolved: where its peak sits, how high
         for q in (64, 80, 96, 112, 127):
             add("res_fit", "chain_res6", f"r6_{kind}_n84_{q:03d}", "res_fit",
@@ -704,8 +702,10 @@ def cases():
             if s in (32, 96) else None)
     dfx = {"d2_bas_096": "375 ms ping-pong runs past MONO2K's half line: the slowed clock darkens 2-4 kHz",
            # 1.6.2: the slowed clock right from a silent line's first echo (delay_time) moved it 0.25 dB
-           "d2_wid_032": "the echoes' low-pass at DWID 32 falls slower about 1 kHz than the reference's (2.9 dB off at 1 kHz,"
-                         " 3.2 since 1.6.2 writes the first echo at the slowed clock's rate)"}
+           # MONO4K: the source is the Monomachine's own noise now, another sequence; over one short echo its bands
+           # read a dB or so apart from MONO2K's noise's (d2_wid_032 was 3.2 off at 1 kHz, now inside; this one out)
+           "d2_bas_064": "the echo's 125 Hz band 3.7 dB over the reference's on the Monomachine's noise sequence (2.3 on"
+                         " MONO2K's noise): the delay itself is MONO2K's, unchanged"}
     for n in ("d2_bas_032", "d2_bas_064", "d2_bas_096", "d2_wid_032", "d2_wid_064", "d2_wid_096", "d2_bw_032_032", "d2_default"):
         add("delay_filter", "chain_delay2", n, "echo_bands", {"at": 0.379, "hz": [125, 250, 500, 1000, 2000, 4000]}, 3.0,
             xfail=dfx.get(n))
@@ -733,14 +733,13 @@ def cases():
     for i, r in R24.items():
         add("fm", "chain_fm26", f"f26s_r1_{i:02d}", "fm_side", {"hz": [abs(1 - r) * fc, (1 + r) * fc, (1 + 2 * r) * fc]}, 1.5)
     add("fm", "chain_fm26", "f26s_fin_096", "fm_side", {"hz": [fc, 2.125 * fc, 0.125 * fc, 3.25 * fc]}, 1.5)
-    split = ("high feedback: the Monomachine's carrier moves off the note (fc + 0.14 fc at 48, a quarter at 56..72, then"
-             " noise), MONO2K's stays harmonic until it aliases")
+    # (high feedback: the Monomachine's carrier moves off the note, then noise. A known gap of MONO2K's FM, closed by
+    # MONO4K's: the machines are the Monomachine's own arithmetic, firmware/src/m2k_mm.c)
     for m, top in (("s", 48), ("d", 48)):
         for v in (16, 32, 48):
-            add("fm", "chain_fm26", f"f26{m}_fb_{v:03d}", "fm_side", {"hz": [fc * k for k in range(1, 9)]}, 1.5,
-                xfail=split if v == 48 else None)
-    add("fm", "chain_fm26", "f26s_fb_064", "grit", {"note": 48}, 3.0, xfail=split)
-    add("fm", "chain_fm26", "f26d_fb_096", "grit", {"note": 48}, 3.0, xfail=split)
+            add("fm", "chain_fm26", f"f26{m}_fb_{v:03d}", "fm_side", {"hz": [fc * k for k in range(1, 9)]}, 1.5)
+    add("fm", "chain_fm26", "f26s_fb_064", "grit", {"note": 48}, 3.0)
+    add("fm", "chain_fm26", "f26d_fb_096", "grit", {"note": 48}, 3.0)
     for v in (88, 104):
         for t in (0.02, 0.15, 0.4):
             add("fm", "chain_fm26", f"f26s_env_{v:03d}", "fm_side", {"hz": [3 * fc, 5 * fc], "t": t, "n": 2048}, 2.0)
@@ -779,7 +778,10 @@ def cases():
             r = R24[(v * 24 + 8) >> 7]
             hz = [(1 + r) * fc6, (1 + 2 * r) * fc6] + ([abs(1 - r) * fc6] if abs(1 - r) > 0.05 else [])
             for k in ("s1", "p1", "p2", "p3"):
-                add("fmstep", "chain_fmstep43", f"fs43{k}_{v:03d}", "fm_side", {"hz": hz}, 1.5)
+                add("fmstep", "chain_fmstep43", f"fs43{k}_{v:03d}", "fm_side", {"hz": hz}, 1.5,
+                    xfail="ratio 2: the lower sideband folds onto the carrier, their sum by the operators' phases, which"
+                          " run on from the notes before on the Monomachine and here (no trig restarts them): 1.9 dB off"
+                          " this capture's" if (k, v) == ("s1", 101) else None)
             add("fmstep", "chain_fmstep44", f"fs44s2_{v:03d}", "fm_side", {"hz": hz}, 1.5)   # FM+STAT's 2FRQ alike
     # FX-RING on the Monomachine's RINGMOD (ring45.loops): the input after the source's VOL, clip and LEV, INP's square
     # law into its clip, WAVE's carrier, MIX, EXT's fade; the products' levels at the right channel
@@ -907,7 +909,10 @@ def cases():
         add("fm", "chain_fm26", f"f26p_r{j}_13", "fm_side", {"hz": [0.25 * fc, 1.75 * fc, 2.5 * fc]}, 1.5)
     for v in (88, 104):                            # ENV over 64: 2VOL's depth there, falling
         for t in (0.0, 0.02, 0.15, 0.4):
-            add("fm", "chain_fm26", f"f26p_e3_{v:03d}", "fm_beta", {"note": 48, "ratio": 4, "t": t, "n": 1102, "k": 16}, 0.25)
+            add("fm", "chain_fm26", f"f26p_e3_{v:03d}", "fm_beta", {"note": 48, "ratio": 4, "t": t, "n": 1102, "k": 16}, 0.25,
+                xfail="the index falls from the trig (38 ms at 104): 4.5 % under the reference's in the first 25 ms, as if the"
+                      " Monomachine's trig came ~1.7 ms after the note (its way from MIDI in to its DSPs, not modelled);"
+                      " the machine is its own arithmetic" if (v, t) == (104, 0.0) else None)
     add("fm", "chain_fm26", "f26p_sum", "fm_side", {"hz": [fc * k for k in range(1, 9)]}, 1.5)   # two at ratio 1: one depth
     for v in (16, 48, 96):                         # TONE: the lowpass's cutoff
         add("fm", "chain_fm26", f"f26p_tone_{v:03d}", "fm_side", {"hz": odd(fc, 7)}, 1.5)

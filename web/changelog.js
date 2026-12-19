@@ -7,6 +7,15 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-19", title: "MONO4K: the Monomachine's own GND-SIN, GND-NOIS and FM+",
+    items: [
+      ["machines", "GND-SIN's sine, GND-NOIS and FM+STAT, FM+PAR and FM+DYN are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The filter, the amp, SRR and the delay after them are still MONO2K's."],
+      ["sound", "These five run on through a trig as the Monomachine's do: a new note does not restart GND-SIN's sine or an FM+ operator, only FM+'s envelopes. FM+ feedback turned up goes off the note and into noise as the original does."],
+      ["sound", "They cost more: an FM+ track about twice what it did, GND-NOIS nearly twice. A pattern full of them fills the CPU sooner, and the guard then rests a track."],
+      ["patterns", "Nothing to convert. Patterns and sounds on these machines sound a little different: A02, A03 and A04 use them."],
+    ],
+  },
+  {
     date: "2026-11-20", title: "MONO2K 1.13: whole attacks, chords from a step key",
     items: [
       ["sound", "1.13: Every note's attack starts from silence and runs its whole time, however soon it follows the last. A long ATK came in short on a note played while the last still rang. The old note fades out in 3 ms first, so there's no click. With PORT up, overlapping keys still glide with no new attack."],

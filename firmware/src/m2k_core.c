@@ -130,6 +130,7 @@ static uint32_t prof_t;
 #define PROF_M(m) ((void)0)
 #endif
 
+#include "m2k_mm.c"                    /* the Monomachine's own machines, bit for bit */
 #include "m2k_dsp.c"
 #ifdef M2K_SPU                         /* the Move's builds alone: GRIT and the chip's reverb (m2k_spu.c) */
 #include "m2k_spu.c"

@@ -23,6 +23,8 @@
 #  6. the FM-1's CPU guard (1.11): the guard bench (host/m2k_guard_bench.c: the FM-1's ring, interrupt and main loop
 #     against load traces, 1.7's rule beside it), with no warning and under ASan + UBSan; and its mutants
 #     (tools/guard_mutants.py: each caught by the bench or the self-test's GUARD, made in copies, nothing in place)
+#  6b. MONO4K: the Monomachine's own machines (firmware/src/m2k_mm.c): their tables as tools/gen_mm.c writes them, each
+#     machine's output the mono-*-clap core's bit for bit (host/m2k_mm_test.c), plain and under ASan + UBSan
 #  7. PERFORM latched (1.11): FX's latch across pages, the effects latched, a repeat's exact lap mutated
 #     (tools/perform_mutants.py: each caught by the self-test, made in copies)
 set -u
@@ -136,6 +138,19 @@ echo "== the wave banks"
 
 echo "== the bus's controls"
 .venv/bin/python tools/bus_curves.py > "$B/bus.log" 2>&1 && tail -1 "$B/bus.log" | sed 's/^/  /' || { cat "$B/bus.log"; FAIL=1; }
+
+echo "== the Monomachine's own machines (firmware/src/m2k_mm.c)"
+# their tables are the generator's; each machine's output over a random stimulus is the mono-*-clap core's (GOLD)
+clang -O2 -o "$B/gen_mm" tools/gen_mm.c -lm && "$B/gen_mm" | cmp -s - firmware/gen/m2k_mm_tables.h ||
+    { echo "  firmware/gen/m2k_mm_tables.h is not what tools/gen_mm.c writes"; FAIL=1; }
+if out=$(clang -O2 $W $I -o "$B/m2k_mm_test" host/m2k_mm_test.c 2>&1) && [ "$(printf "%s" "$out" | grep -c "warning:")" -eq 0 ]; then
+    "$B/m2k_mm_test" || FAIL=1
+else
+    printf "%s\n" "$out"; FAIL=1
+fi
+clang $SAN -w $I -o "$B/m2k_mm_test_san" host/m2k_mm_test.c && "$B/m2k_mm_test_san" > "$B/mm_san.log" 2>&1 || FAIL=1
+rep=$(grep -E "runtime error|ERROR: AddressSanitizer|DIFFERS|WRONG" "$B/mm_san.log" | sort | uniq -c)
+if [ -n "$rep" ]; then echo "$rep"; FAIL=1; else echo "  the same under ASan + UBSan: clean"; fi
 
 echo "== the CPU guard"
 rm -f "$B/m2k_guard_bench" "$B/m2k_guard_bench_san"
