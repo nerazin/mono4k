@@ -16,6 +16,7 @@ window.M2K_CHANGES = [
       ["machines", "VO-6 is the Monomachine's own arithmetic too, and whole: CONS now puts one of its twenty consonants in front of the vowel at each trig, CLEN sets its length and CVOL its level, and V-SW cuts the vowel after it. They were knobs that did nothing. CONS's names are in the Monomachine's order (TJ before TH)."],
       ["sound", "VO-6's vowel rises in 50 ms on a note after silence and keeps its level on a note played over another. Its formants, level and pitch read within 0.2 dB and 1 Hz of the Monomachine's."],
       ["sound", "They cost more: an FM+ track about twice what it did, GND-NOIS nearly twice, VO-6 about 1.6 times, FX-RINGMOD three to four times, the SWAVEs a little more. A pattern full of them fills the CPU sooner, and the guard then rests a track. Six POLY voices of VO-6 are about a third more than the FM-1 carries."],
+      ["screen", "To make room in the FM-1's flash for the Monomachine's tables, a machine's mark on SYN now moves in six frames, not twelve (as long a loop, each frame twice as long), and SWAV-SAW's mark no longer raises its teeth with the track's level."],
       ["patterns", "Nothing to convert. Patterns and sounds on these machines sound a little different: all of bank A uses them."],
     ],
   },

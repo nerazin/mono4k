@@ -40,6 +40,12 @@ static inline mm_acc mm_sat48(mm_acc a)
     const mm_acc top = ((mm_acc)1 << 47) - 1;
     return a > top ? top : a < -top - 1 ? -top - 1 : a;
 }
+/* a table packed three bytes a word, low first (tools/gen_mm.c's put3: those read once a block or less) */
+static inline int32_t mm_t3(const uint8_t *t, int i)
+{
+    const uint8_t *p = t + 3 * i;
+    return (int32_t)(p[0] | (uint32_t)p[1] << 8) + (int8_t)p[2] * 65536;
+}
 /* x times a 48-bit long word, the upper 48 bits */
 static inline mm_acc mm_dmul(int32_t x, mm_acc y) { return (mm_mpysu(x, mm_lo(y)) >> 24) + mm_mpy(x, mm_hi(y)); }
 
@@ -54,7 +60,7 @@ static inline int32_t mm_pitch(int32_t pq6, int32_t tune8)
 /* the kernel's frequency word for a pitch index */
 static mm_acc mm_freq(int32_t pitch)
 {
-    const int32_t x = mm_sat(mm_shl(mm_w(MM_EXP[pitch & 0x7ff]) >> 10, pitch >> 11));
+    const int32_t x = mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, pitch & 0x7ff)) >> 10, pitch >> 11));
     return mm_mpy(x, 0x1d22a) >> 3;
 }
 /* the sine between two entries at a 24-bit fraction, x 2 >> shift */
@@ -668,13 +674,13 @@ static void mm_saw(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, i
     const int32_t p = pitch > 0x6000 ? 0x6000 : pitch;
     const int oct = p >> 11, idx = p & 0x7ff;
     mm_acc period[5], f[5], old[5];
-    period[0] = mm_sat48(mm_mpy(0x17a6, mm_sat(mm_w(MM_EXP[0x7ff - idx]) >> oct)));
-    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(MM_EXP[idx]) >> 12, oct)), 0x56982b));
+    period[0] = mm_sat48(mm_mpy(0x17a6, mm_sat(mm_w(mm_t3(MM_EXP, 0x7ff - idx)) >> oct)));
+    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, idx)) >> 12, oct)), 0x56982b));
     const int i1 = mm_sat(mm_rnd(mm_mpy(syn[1], 0x80))), i2 = mm_sat(mm_rnd(mm_mpy(syn[1], 0x40)));
     const int at[4] = {i1, i1, i2, i2};
     for (int k = 1; k < 5; k++) {
-        f[k] = mm_sat48(mm_shl(mm_dmul(MM_DETUNE[(k & 1 ? 1 : 3) * 129 + at[k - 1]], f[0]), 1));
-        period[k] = mm_sat48(mm_shl(mm_dmul(MM_DETUNE[(k & 1 ? 0 : 2) * 129 + at[k - 1]], period[0]), 1));
+        f[k] = mm_sat48(mm_shl(mm_dmul(mm_t3(MM_DETUNE, (k & 1 ? 1 : 3) * 129 + at[k - 1]), f[0]), 1));
+        period[k] = mm_sat48(mm_shl(mm_dmul(mm_t3(MM_DETUNE, (k & 1 ? 0 : 2) * 129 + at[k - 1]), period[0]), 1));
     }
     for (int k = 0; k < 5; k++) { old[k] = s->freq[k]; s->freq[k] = f[k]; }
     if (mm_hi(f[0]) != mm_hi(old[0]))
@@ -698,7 +704,7 @@ static void mm_saw(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, i
     const int32_t leak = s->leak;
     s->leak = mm_leak_of(p, 20);
     mm_integrate(s, 0x7eb852, leak, x);
-    const int32_t kd = MM_DC[s->dc_index];
+    const int32_t kd = mm_t3(MM_DC, s->dc_index);
     s->dc_index = mm_dc_index(p, 0xb3333);
     mm_dc_block(s, kd, 3, x);
     const int32_t level[2] = {mm_sat(mm_mpy(syn[5], 0x80000)), mm_sat(mm_mpy(syn[6], 0x80000))};
@@ -752,7 +758,7 @@ static void mm_puls(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, 
         else s->amp[k] ^= e.n & 1;                                         /* (UNIL 0: no height, the turn kept) */
     }
     mm_integrate(s, 0x333333, 0x54, x);
-    const int32_t kd = MM_DC[s->dc_index];
+    const int32_t kd = mm_t3(MM_DC, s->dc_index);
     s->dc_index = mm_dc_index(pitch, 0x80000);
     mm_dc_block(s, kd, 2, x);
     const int32_t level[2] = {mm_sat(mm_mpy(syn[2], 0x200000)), mm_sat(mm_mpy(syn[3], 0x200000))};
@@ -765,8 +771,8 @@ static void mm_ens(mm_sw_t *s, const int32_t *syn, int32_t pitch, int32_t *x)
     p = p < 0x800 ? 0 : p - 0x800;
     const int oct = p >> 11, idx = p & 0x7ff;
     mm_acc period[4], f[4];
-    period[0] = mm_sat48(mm_mpy(mm_sat(mm_w(MM_EXP[0x7ff - idx]) >> oct), 0x17a6));
-    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(MM_EXP[idx]) >> 12, oct)), 0x56982b));
+    period[0] = mm_sat48(mm_mpy(mm_sat(mm_w(mm_t3(MM_EXP, 0x7ff - idx)) >> oct), 0x17a6));
+    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, idx)) >> 12, oct)), 0x56982b));
     int32_t ratio[4] = {0};
     for (int k = 1; k < 4; k++) {
         const int n = mm_hi(mm_mpy(0x80, syn[k - 1]));
@@ -798,7 +804,7 @@ static void mm_ens(mm_sw_t *s, const int32_t *syn, int32_t pitch, int32_t *x)
     const int32_t leak = s->leak;
     s->leak = mm_leak_of(pitch, 21);
     mm_integrate(s, 0x400000, leak, x);
-    mm_dc_block(s, MM_DC[0], 3, x);
+    mm_dc_block(s, mm_t3(MM_DC, 0), 3, x);
 }
 
 /* a block of a SWAVE machine. syn: its first seven SYN words; pitch: the pitch index; trig: a note's trig with it */
@@ -981,7 +987,7 @@ static void mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32
     q->shaped = mm_sat(a);
 
     /* the DC blocker, its corner following the pitch, then x 16 */
-    const int32_t kd = MM_DC[q->dc_index];
+    const int32_t kd = mm_t3(MM_DC, q->dc_index);
     q->dc_index = mm_dc_index(pitch, 0x80000);
     const int32_t g = mm_sat((mm_w(MM_ONE) - mm_w(kd) + mm_w(MM_ONE)) >> 1);
     a = mm_w(q->dc);
@@ -1177,8 +1183,8 @@ static void mm_vbiquad(const int32_t *c, int32_t *xs, int32_t *ys, const int32_t
 static void mm_formant(mm_vo_t *v, int chain, int k, int32_t freq, const int32_t *in, int32_t *out, int sum)
 {
     const int32_t f = freq < 0 ? 0 : freq;     /* (the routines keep it at or above 0) */
-    const mm_acc coef = mm_mpy(MM_VCOS[mm_hi(mm_mpy(f, 0x614))], MM_VCOSK[k]);
-    const int32_t gain = MM_VGAIN[k * 1568 + mm_hi(mm_mpy(f, 0x620))];
+    const mm_acc coef = mm_mpy(mm_t3(MM_VCOS, mm_hi(mm_mpy(f, 0x614))), MM_VCOSK[k]);
+    const int32_t gain = mm_t3(MM_VGAIN, k * 1568 + mm_hi(mm_mpy(f, 0x620)));
     int32_t *last = v->ramp[chain][k];
     const mm_acc dg = mm_shl(mm_sat(mm_w(gain) - mm_w(last[0])), 20), dc = mm_shl(mm_sat(coef - mm_w(last[1])), 20);
     mm_acc ga = mm_w(last[0]), ca = mm_w(last[1]);
@@ -1474,7 +1480,7 @@ static void mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t a
         if (x < 0) x = 0;
         x = mm_rnd(x >> 7);
         const int shift = mm_hi(x >> 11) & 0x3f, frac = mm_hi(x) & 0x7ff;
-        even = mm_sat(mm_shl(mm_w(MM_EXP[0x7ff - frac]) >> shift, 12));
+        even = mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, 0x7ff - frac)) >> shift, 12));
     }
     const int32_t held = v->v_state == 1 ? 0x7ffff8 : mm_sat(mm_shl(mm_w(amp), 8));
     v->v_level = mm_sat(mm_mpy(v->t_level, mm_sat(mm_mpy(v->v_level, held))));
@@ -1545,7 +1551,7 @@ static void mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], 
         mm_acc cut = mm_mpy(slope, mm_sat(lg - thr)) + mm_w(mm_sat(thr)) - mm_w(mm_sat(lg));
         if (cut < 0) cut = 0;
         const int32_t r = mm_hi(mm_rnd(cut >> 7));
-        const int32_t target = mm_hi(mm_w(MM_EXP[2047 - (r & 0x7ff)]) >> ((r >> 11) & 0x3f));
+        const int32_t target = mm_hi(mm_w(mm_t3(MM_EXP, 2047 - (r & 0x7ff))) >> ((r >> 11) & 0x3f));
         /* the gain after the target */
         const int32_t c = x->target >= target ? atk : rel;
         x->target = target;

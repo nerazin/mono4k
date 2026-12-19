@@ -74,8 +74,14 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   products inline, MONO2K's 300 .. 450; the FM-1 holds about 5000 for all six and the bus): the filter with EQ and DIST
   1002 (mono), the delay 479 and 131 KB a track, SRR 312. They stay MONO2K's measured models. The amp's envelope (80)
   and the pitch glide would fit; they are MONO2K's own laws since format 16 and need a format conversion: not done.
-- **IT DOES NOT FIT THE FM-1's FLASH** (found 2026-12-19, with the FM-1's own settings on the armv7m stand-in:
-  `tools/check.sh`'s device rules print it and fail). MONO2K 1.13's image is 555,604 B of the 581,564 B slot (its
+- **The FM-1's flash** (2026-12-19: it did not fit; cut to fit the same day, at the owner's "Yes, cut those"). The
+  cuts: a machine's mark six frames of its twelve (`tools/gen_icons.py`'s `KEEP`, the Move's keeps twelve; the screen
+  shows each two frames long, `icon_ph >> 9`: 57 KB), SWAV-SAW's teeth gone (`SAW_TEETH`, `SAW_MASK`, 24 KB: the
+  Move's kept), and the five tables read once a block or less packed three bytes a word (`put3`, `mm_t3`: EXP, DC,
+  DETUNE, VCOS, VGAIN, 12 KB; the sine and the impulse, read a sample at a time, are not: packing the sine is 8 KB
+  more in reserve). After them the code and tables are 10,808 B over MONO2K 1.13's on the stand-in, 25,960 B being
+  free: about 15 KB to spare, if the device's compiler grows the code as thumb2 does (+34 KB; the tables are now
+  23 KB under MONO2K's). `tools/check.sh`'s device rules print it and fail when it is over. As it was found: MONO2K 1.13's image is 555,604 B of the 581,564 B slot (its
   package decoded: 25,960 B free). Built the same way, MONO4K's code and tables are 106,728 B over MONO2K's: tables
   +72,132 (the device's bytes too), code +34,596 (thumb2's; the device's compiler is another), so about 80 KB over
   the slot. The tables: `MM_SINE` 32 KB, `MM_VGAIN` 25, `MM_EXP` 8, `MM_DC` 6.4, `MM_VCOS` 6.2, the rest 10 (the

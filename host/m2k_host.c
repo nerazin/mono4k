@@ -7181,7 +7181,6 @@ static int selftest(void)
         int at = M2K_SR / 2 / M2K_SUB * M2K_SUB;
         lg_run(M_VOX, KV(P_SYN + 3, 0), 48, 48, 100, 0, -1, at, frames, a);
         double leg = 10 * log10(ms_of(a, at + 441, at + 1323) / ms_of(a, at - 882, at));
-        free(a);
         /* MONO4K: CONS CLEN CVOL reach the machine. S at CVOL 127: its hiss stands in front of the vowel (the high
          * band's share of the first 70 ms many times the bare vowel's), and the vowel waits for it (CLEN 64: ~90 ms) */
         double hs[2], lv[2];
@@ -7194,6 +7193,7 @@ static int selftest(void)
         printf("     VO-6's S: the high band's share of the first 70 ms %.1f x the bare vowel's; the level there %+.1f dB "
                "under the vowel's (bare %+.1f)\n", hs[1] / hs[0], lv[1], lv[0]);
         CHECK(hs[1] > 4 * hs[0] && lv[1] < lv[0] - 6, "VO-6: CONS's consonant sounds in front of the vowel (CLEN, CVOL)");
+        free(a);
         printf("     VO-6: a fresh note from 50 ms at most %+.1f dB off its level; legato %+.1f dB\n", low, leg);
         CHECK(fabs(low) < 3.0 && fabs(leg) < 1.5, "VO-6: a fresh 1/16 at 120 reaches its level (from 50 ms); a legato trig "
                                                    "keeps it");

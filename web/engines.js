@@ -277,7 +277,7 @@
       S.draw(lcd, h.frames[Math.min(h.frames.length - 1, Math.max(0, Math.floor((el * SR) / 1455)))]);
       hitBtn.style.setProperty("--lv", lv.toFixed(3));
       markF += 0.15 + lv * 0.9;
-      drawMark(new Uint8Array(core.memory.buffer, core.w_icon(m, Math.floor(markF) % 12), 512));
+      drawMark(new Uint8Array(core.memory.buffer, core.w_icon(m, Math.floor(markF / 2) % 6), 512));
       requestAnimationFrame(anim);
     };
     if (live) requestAnimationFrame(anim);

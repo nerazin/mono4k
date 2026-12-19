@@ -12,7 +12,7 @@ ported by hand from OS 1.32B's DSP code and proven bit for bit against it (the
 | Still MONO2K's models | the filter, EQ and DIST, the amp's envelope, SRR, the delay, the LFOs: the Monomachine's own cost 3 to 5 times what the FM-1 has for six tracks |
 | Not ported yet | SID-6581, DIGI-WAV; FX-DYNAMIX is ported and proven but not switched in (its knobs mean other things than MONO2K's on the same page: saved patterns would need converting); FX-CHORUS needs 16 KB of RAM a track that the FM-1 has not |
 | Copied from the OS | one table, with the owner's OK: the oscillators' 515-word band-limited impulse (no formula gives it) |
-| **Does not fit yet** | by an estimate on a stand-in compiler MONO4K's image is about 80 KB over the FM-1's 581 KB slot (MONO2K 1.13 leaves 26 KB of it; the new tables alone are 72 KB): something has to go before it can be installed |
+| Cut to fit the flash | the exact machines' tables and code were about 80 KB more than the FM-1's 581 KB slot had left, so a machine's mark moves in six frames of MONO2K's twelve, SWAV-SAW's mark no longer raises its teeth, and five of the tables are packed; by an estimate on a stand-in compiler about 15 KB is now to spare |
 | Not verified | never built for or run on an FM-1 |
 
 # MONO2K
