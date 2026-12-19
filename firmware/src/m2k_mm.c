@@ -1580,8 +1580,8 @@ static void mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], 
 /* ---------------------------------------------------------------------------------------------------- AMP */
 /* The Monomachine's amp envelope (the kernel's P:$88e .. $8d7; the owner's mf_amp): a straight rise of MM_ATTACK[ATK]
  * a block from wherever it is, a hold of HOLD / 32 beats by the tempo, then DEC's fall, a factor a block (127: none);
- * a note's end goes to REL's fall from any stage, a stop to a quick one. NOT CALLED YET: MONO2K's own envelope has
- * other laws for the same knobs since its format 16 (CLAUDE.md, MONO4K) */
+ * a note's end goes to REL's fall from any stage, a stop to a quick one. m2k_dsp.c's env_amp runs it wherever the amp
+ * has no sustain (MONO2K's ADSR, SUS past 0, is its own, on these times) */
 typedef struct { int32_t stage, level, held; } mm_amp_t;       /* 0 attack 1 hold 2 decay 3 release 4 quick release */
 
 static void mm_amp_init(mm_amp_t *e) { e->stage = 3; e->level = 0; e->held = 0; }

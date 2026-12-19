@@ -1,20 +1,79 @@
 # MONO4K
 
 A fork of [MONO2K](https://github.com/InigoHernandez/mono2k) that aims to be as close to the Monomachine as the
-M-VAVE FM-1 allows: where a machine is named as the Monomachine's, MONO4K plays the Monomachine's own arithmetic,
-ported by hand from OS 1.32B's DSP code and proven bit for bit against it (the
-[mono-*-clap](https://github.com/nerazin) cores). Everything else below is MONO2K's.
+M-VAVE FM-1 allows. Where a machine or a stage has the Monomachine's name, MONO4K runs the Monomachine's own
+arithmetic: ported by hand from OS 1.32B's DSP code to fixed-point C and proven bit for bit against that code in an
+emulator (the [mono-*-clap](https://github.com/nerazin) cores). Everything it does not replace is MONO2K's, described
+below.
 
-| | |
-|---|---|
-| Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS (and its chorus's arithmetic), VO-6 (its consonants and V-SW too), FX-RINGMOD, FX-DYNAMIX, and the amp's envelope (ATK HOLD DEC REL on the Monomachine's laws) (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
-| Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; SWAV-ENS's chorus runs before the filter and the amp, not after; FX-RINGMOD hears the track before it out of MONO2K's chain, and its EXT is the track before that one (the FM-1 has no audio input); VO-6 reads MONO2K's amp envelope where the Monomachine's reads its own, and rests with its track; FX-DYNAMIX hears the track before ahead of its VOL and LEV, as MONO2K's did (the Monomachine's hears it after them) |
-| Still MONO2K's models | the filter, EQ and DIST, SRR, the delay, the LFOs, the amp's sustain (SUS: MONO2K's ADSR, on the Monomachine's times): the Monomachine's own cost 3 to 5 times what the FM-1 has for six tracks |
-| Not ported yet | SID-6581, DIGI-WAV; FX-CHORUS needs 16 KB of RAM a track that the FM-1 has not |
-| Patterns | the amp's ATK HOLD DEC REL and FX-DYNMX's knobs follow the Monomachine's laws, so every pattern and library sound from MONO2K is converted once as it is read (each time to the nearest; a HOLD of 127, which held a note there, to DEC 127, which holds it on the Monomachine), and everything saved here carries a mark that MONO2K does not read |
-| Copied from the OS | one table, with the owner's OK: the oscillators' 515-word band-limited impulse (no formula gives it) |
-| Cut to fit the flash | the exact machines' tables and code were about 80 KB more than the FM-1's 581 KB slot had left, so a machine's mark moves in six frames of MONO2K's twelve, SWAV-SAW's mark no longer raises its teeth, and five of the tables are packed; by an estimate on a stand-in compiler about 15 KB is now to spare |
-| Not verified | never built for or run on an FM-1 |
+**Status: a development branch. It has never been built for or run on an FM-1.** Everything here was checked on the
+host build only.
+
+## The machines
+
+"Exact" means the machine's output is the reference core's, bit for bit, over 40,000 random blocks of any knob
+values, pitches and trigs (`host/m2k_mm_test.c`).
+
+| Machine | Now | What still differs from the Monomachine |
+|---|---|---|
+| GND-SIN | Exact | Knobs A to G (FOLD SUB NOIS PDEP PDEC CLIK HARM) are MONO2K's additions; with one on, the sound is no longer the unit's |
+| GND-NOIS | Exact | |
+| FM+STAT | Exact | |
+| FM+PAR | Exact | |
+| FM+DYN | Exact | |
+| SWAV-SAW | Exact | The DRFT knob is MONO2K's addition |
+| SWAV-PUL | Exact | |
+| SWAV-ENS | Exact | Its chorus is the unit's arithmetic but runs before the filter and the amp, at centre pan; the unit's runs after them |
+| VOX-6 | Exact, consonants and V-SW too | It rests while its track is silent and starts from cleared memory when assigned |
+| FX-RING | Exact | It hears the track before it out of MONO2K's 16-bit chain; EXT is the track before that one (the FM-1 has no audio input) |
+| FX-DYNMX | Exact | It hears the track before it ahead of that track's VOL, as MONO2K's did; the unit hears it after VOL and LEVEL |
+| SID-6581 | MONO2K's model | Tuned by measurement against the unit. An exact port needs a table copied from the OS, about 1,700 instructions a sample and flash that is nearly used up |
+| FX-CHORS | MONO2K's own design | The unit's chorus keeps 16 KB of delay lines a track, which the FM-1 has not to spare |
+| DIGI-WAV | MONO2K's own | Its own wavetables, not the Monomachine's DigiPRO waves |
+| GND-PERC, DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB | MONO2K's own | No Monomachine counterpart |
+
+## Around the machines
+
+- **The amp envelope is exact**, on the Monomachine's knob laws: ATCK a straight rise (0.15 s at 64, 29 s at 127),
+  DEC and REL its times (1.7 s at 64, none at 127, 23 ms at the shortest), HOLD in beats (127 is just under 4). A
+  note played over another rises from where the amp is. To hold a note for its length, DEC goes to 127. With SUS up
+  it is still MONO2K's ADSR, running on the Monomachine's times.
+- **Knobs** reach a machine at once; the Monomachine's main CPU slews them over a few milliseconds.
+- **The pitch glide and PTCH** are MONO2K's, turned into the Monomachine's pitch index each block.
+- **The filter, EQ and DIST, SRR, the delay and the LFOs** are MONO2K's measured models. The Monomachine's own cost
+  three to five times what the FM-1 has for six tracks.
+
+## Patterns and sounds from MONO2K
+
+The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs follow the Monomachine's laws, which are not MONO2K's. So:
+
+- A pattern or a library sound made on MONO2K is **converted once, as it is read**: each time to the nearest on the
+  new law, a HOLD of 127 (which held a note there) to DEC 127 (which holds it on the Monomachine), FX-DYNMX's knobs to
+  the nearest of the unit's. Bank A and the library were converted the same way.
+- **MONO2K cannot read what MONO4K saves.** Everything saved here carries a mark in its format.
+- Not everything survives: MONO2K's nine shortest decays (under 23 ms) all become the Monomachine's shortest, and
+  FX-DYNMX follows a sound's mean power where MONO2K's followed its peaks, so a raw saw is squeezed up to 12 dB less.
+
+## What it costs
+
+- **CPU**: an exact machine costs more than MONO2K's (an FM+ track about twice, VOX-6 about 1.6 times, FX-RING three
+  to four times). A pattern full of them fills the CPU sooner and the guard rests a track. Six POLY voices of VOX-6
+  are about a third more than the FM-1 carries.
+- **Flash**: the new tables and code were about 80 KB more than the FM-1's 581 KB slot had left. To fit, a machine's
+  mark moves in six frames of MONO2K's twelve, SWAV-SAW's mark no longer raises its teeth, and five tables are packed.
+  By an estimate on a stand-in compiler about 9 KB is now to spare (`tools/check.sh` prints it and fails when it is
+  over).
+- **One table is copied from the OS**, with the owner's OK: the oscillators' 515-word band-limited impulse, which no
+  formula gives. Every other table is built from a formula (`tools/gen_mm.c`).
+
+## How it was checked
+
+- Each exact machine and the amp envelope against the reference cores' hashes, plain and under ASan and UBSan.
+- MONO2K's own fidelity suite, measured from the real OS (`tools/ref/regress.py check`): 845 pass, 66 known gaps,
+  0 fails. MONO2K 1.13 stands at 819 and 92.
+- Its self-test on six and eight tracks, the screens, the CPU guard's bench and mutant tests, and one core against two.
+- **Not checked**: no FM-1 package was built (no toolchain where this was written), so the image's real size, the
+  CPU load on the device and the sound out of it are all still to see.
 
 # MONO2K
 

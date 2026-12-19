@@ -144,7 +144,8 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   for six, and the pool has 5.8 KB left (the lines never hold the same, even at WID 0: no sharing).
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
   DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
-- The fidelity suite on them (`regress.py check`): 835 PASS, 76 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Nineteen
+- The fidelity suite (`regress.py check`): 845 PASS, 66 XFAIL, 0 FAIL since the amp's envelope (below); with the machines
+  alone it was 835 PASS, 76 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Nineteen
   known gaps closed (FM+ feedback off the note; SWAV-SAW's subs, SWAV-ENS's WAVE 127 and its chorus, SWAV-PULS's PWAD
   sweep, which is the unit's wrap again, not MONO2K's bounce; FX-RING's carrier); three new XFAILs with their reasons
   in `regress.py` (two FM+ cases whose reasons are a reading, not measured: phases that run on, the unit's MIDI
