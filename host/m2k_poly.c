@@ -21,6 +21,8 @@ static void poly_chord(m2k_pattern_t *q, int t, int s, const uint8_t *n, int k, 
  * the lead (ping-pong, fed back: each voice its own line) */
 static void poly_pattern(m2k_pattern_t *q, int kind)
 {
+    const uint8_t laws_ = m2k_laws;    /* (written on MONO2K's amp laws: made so, then turned to the Monomachine's) */
+    m2k_laws = 1;
     static const uint8_t M[4] = {M_SID, M_ENS, M_VOX, M_SID};
     static const uint8_t CH[4][6] = {{48, 55, 60, 64, 67, 71}, {45, 52, 57, 60, 64, 69}, {41, 48, 53, 57, 60, 64},
                                      {43, 50, 55, 59, 62, 67}};
@@ -32,6 +34,8 @@ static void poly_pattern(m2k_pattern_t *q, int kind)
     q->glob[G_POLY1] = M2K_TRACKS6;
     q->glob[G_TMPO] = 120 - 30;
     for (int s = 0; s < 16; s += 4) poly_chord(q, 0, s, CH[s / 4], M2K_TRACKS6, ST_TRIG);
+    m2k_laws = laws_;
+    if (!laws_) amp_m4k(q);
 }
 
 /* the owner's renders. 0: a pad's chords, T1 a SWAV-SAW pad on POLY 4 (T1-T4) on an ADSR (a slow attack, a sustain,
@@ -40,6 +44,8 @@ static void poly_pattern(m2k_pattern_t *q, int kind)
  * (T4-T6): Dm7 G7 Cmaj7 Am7 stabs, syncopated, at 100 BPM */
 static void poly_demo(m2k_pattern_t *q, int kind)
 {
+    const uint8_t laws_ = m2k_laws;    /* (written on MONO2K's amp laws: made so, then turned to the Monomachine's) */
+    m2k_laws = 1;
     pat_init(q, kind ? "STABS" : "PADS");
     for (int t = 0; t < M2K_TRACKS6; t++) for (int s = 0; s < M2K_STEPS; s++) q->step[t][s] = (m2k_step_t){60, 0, C_ALWAYS, 0};
     if (!kind) {
@@ -64,7 +70,7 @@ static void poly_demo(m2k_pattern_t *q, int kind)
         q->glob[G_TMPO] = 84 - 30;
         q->glob[G_VERB] = 70; q->glob[G_DAMP] = 80;
         q->mute = 1u << 5;
-        return;
+        { m2k_laws = laws_; if (!laws_) amp_m4k(q); return; }
     }
     static const uint8_t CH[4][3] = {{53, 57, 60}, {53, 59, 62}, {52, 55, 59}, {52, 55, 60}};
     static const uint8_t STAB[4] = {0, 3, 6, 10};
@@ -84,4 +90,6 @@ static void poly_demo(m2k_pattern_t *q, int kind)
     q->glob[G_LEN] = 64;
     q->glob[G_TMPO] = 100 - 30;
     q->glob[G_VERB] = 40;
+    m2k_laws = laws_;
+    if (!laws_) amp_m4k(q);
 }

@@ -348,7 +348,8 @@ static const lib_t LIB[LIB_N] = {
 #undef SIDMOD
 #undef MODTY
 
-/* sound i as the factory makes it: its machine's blank (track 1's chain, on format 16's laws), then its changes */
+/* sound i as the factory makes it: its machine's blank (track 1's chain, on format 16's laws), then its changes.
+ * lib_raw (m2k_proj.c): as MONO2K made it, for a store of MONO2K's being read (its sounds are all turned together after) */
 static void lib_sound(int i, m2k_sound_t *d)
 {
     const lib_t *s = &LIB[i];
@@ -356,6 +357,7 @@ static void lib_sound(int i, m2k_sound_t *d)
     kit_default(&pat_tmp, 0, s->m);
     feel_kit_v15(k);
     for (const uint8_t *kv = s->kv; kv[0] != KV_END; kv += 2) k[kv[0]] = kv[1];
+    if (!lib_raw && !m2k_laws) amp_kit_m4k(k);   /* (MONO4K: written on MONO2K's amp laws, turned to the Monomachine's) */
     m_set(d, 0, sizeof *d);
     m_cpy(d->name, s->name, 8);
     d->machine = s->m;

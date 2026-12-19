@@ -377,12 +377,12 @@
   <h2 id="amp">Amp: an ADSR</h2>
   <p>AMP 1 is ATCK DEC SUS REL, AMP 2 DIST VOL PAN PORT, AMP 3 HOLD: press ENV again for each. The times are the ones you hear.</p>
   <ul>
-    <li><b>ATCK</b> rises to full, as the square of its time, evenly to the ear: 20 ms at 16, 67 ms at 32, 0.4 s at 64, 2 s at 96, 10 s at 127; 0 is a percussive 1 ms.</li>
-    <li><b>DEC</b> falls to SUS's level: 0.14 s at 32, 0.8 s at 64, 4 s at 96, 20 s at the top; at 127 it stays at full while the note lasts.</li>
+    <li><b>ATCK</b> rises straight to full, on the Monomachine's own times: 3 ms at 16, 10 ms at 32, 0.15 s at 64, 2.2 s at 96, 29 s at 127; 0 is a percussive 0.7 ms. A note played over another rises from where the amp is; with SUS up it falls to silence first.</li>
+    <li><b>DEC</b> falls to SUS's level, on the Monomachine's times: 23 ms at 0, 0.2 s at 32, 1.7 s at 64, 15 s at 96; at 127 it stays at full while the note lasts.</li>
     <li><b>SUS</b> is the level held while the note lasts, shown in dB. At 0 there is none: the note falls to silence over DEC however long it is, the way a drum does and every sound made before 1.10 does.</li>
-    <li><b>REL</b> takes it down once the note ends, a key let go or the step's length run out, from wherever it is.</li>
+    <li><b>REL</b> takes it down once a key is let go, from wherever it is, on DEC's times; at 127 it never falls. A step's note runs its hold and decay whatever its length; only with DEC at 127, or SUS up, does the step's length end it.</li>
     <li><b>A note's length:</b> a key, as long as you hold it; a trig, the track's GATE (ARP's fourth knob; just under a step at INIT), or as long as you make it: hold the step, press a later one (<a href="#accent">Accent, slide and length</a>).</li>
-    <li><b>HOLD</b> (AMP 3) keeps full level before the decay. It counts in beats at the pattern's tempo (32 a beat, 8 a sixteenth); 127 holds while the note lasts.</li>
+    <li><b>HOLD</b> (AMP 3) keeps full level before the decay. It counts in beats at the pattern's tempo (32 a beat, 8 a sixteenth); 127 is just under 4 beats, as the Monomachine's. To hold a note for its length, set DEC to 127.</li>
     <li><b>DIST</b> drives the machine into a clip of its own, <b>VOL</b> sets the track's level into the chain, <b>PAN</b> places it, <b>PORT</b> glides between notes.</li>
   </ul>
   <p>A note played over one still sounding rises from where that one is.</p>
@@ -995,7 +995,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=2"></script>
-<script src="changelog.js?v=67"></script>
+<script src="changelog.js?v=68"></script>
 <script src="manual.js?v=71"></script>
 </body>
 </html>

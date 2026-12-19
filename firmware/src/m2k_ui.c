@@ -378,7 +378,8 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
     case K_WBNK: s_cpy(out, (v * 2) >> 7 ? "M64" : "M2K"); break;             /* MONO2K's 32, the owner's 64 */
     case K_TIME: case K_HOLD: case K_DECT: case K_ATIM: case K_AHLD: case K_ADEC: case K_AREL: {
         int k = pi->kind;
-        if ((k == K_HOLD || k == K_DECT || k == K_AHLD || k == K_ADEC) && v == 127) { s_cpy(out, "INF"); break; }
+        if ((k == K_HOLD || k == K_DECT || k == K_ADEC || k == K_AREL) && v == 127) { s_cpy(out, "INF"); break; }   /* (MONO4K: the
+                                         * amp's HOLD 127 is 4 beats, as the Monomachine's; its REL 127 never falls) */
         uint32_t ms10 = k == K_ATIM ? T_AATK_MS10[v] : k == K_AHLD ? (uint32_t)v * 18750u / seq_bpm()     /* v / 32 beat */
                         : (k == K_ADEC || k == K_AREL) ? T_ADEC_MS10[v] : T_ENV_MS10[v];
         if (ms10 < 100) { s_dec1(out, (int)ms10); *unit = "MS"; }
@@ -1573,7 +1574,8 @@ static void machine_to(int t, int m)
     kit_init(&pat_tmp, t, p->machine[t]);
     int fresh = kit_same(p->kit[t], pat_tmp.kit[t]);
     kit_default(&pat_tmp, t, p->machine[t]);
-    feel_kit_v15(pat_tmp.kit[t]);                  /* (an old pattern's, its amp and LFOs since turned to format 16) */
+    feel_kit_v15(pat_tmp.kit[t]);                  /* (an old pattern's, its amp and LFOs since turned to format 16, */
+    if (!m2k_laws) amp_kit_m4k(pat_tmp.kit[t]);    /* and to MONO4K's) */
     fresh |= kit_same(p->kit[t], pat_tmp.kit[t]);
     kit_init(&pat_tmp, t, m);
     int n = fresh ? P_COUNT : 8;
@@ -1649,7 +1651,7 @@ static int span_of(int t, int s)       /* a step's length so set, in steps; 0 no
                                         * ADSR's: there it is the note's length) */
 {
     const m2k_pattern_t *p = PAT(cur_pat);
-    const int g = lock_find(t, s, P_GATE), h = lock_find(t, s, P_HOLD);
+    const int g = lock_find(t, s, P_GATE), h = lock_find(t, s, P_DEC);    /* (MONO4K: held by DEC 127, as the unit holds) */
     if (sus_at(t, s)) return g < 0 ? 0 : (p->lock[g].val + 8) >> 4;
     return g < 0 || h < 0 || p->lock[h].val != 127 ? 0 : (p->lock[g].val + 8) >> 4;
 }
@@ -1663,15 +1665,17 @@ static int span_tap(int end)           /* step end pressed: 1 if it set the leng
     ui.focus_t = 0;
     if (n > SPAN_MAX) { toast("LENGTH", "8 STEPS AT MOST"); return 1; }
     undo_mark(N_STEP, 20);
-    const int sus = sus_at(t, s) != 0, h = lock_find(t, s, P_HOLD);
+    const int sus = sus_at(t, s) != 0, h = lock_find(t, s, P_DEC);
     if (span_of(t, s) == n) {
         p->lock[lock_find(t, s, P_GATE)].trk = 0xFF;
         if (h >= 0 && (!sus || p->lock[h].val == 127)) p->lock[h].trk = 0xFF;
         lockmap_build();
-    } else if (sus) {                  /* an ADSR's: GATE alone (a HOLD 127 lock would hold it full, not at its sustain) */
+    } else if (sus) {                  /* an ADSR's: GATE alone (a DEC 127 lock would hold it full, not at its sustain) */
         if (h >= 0 && p->lock[h].val == 127) { p->lock[h].trk = 0xFF; lockmap_build(); }
         if (!lock_set(t, s, P_GATE, n * 16 > 127 ? 127 : n * 16)) toast("LOCKS FULL", "SOME LOCKS LOST");
-    } else if (!lock_set(t, s, P_GATE, n * 16 > 127 ? 127 : n * 16) || !lock_set(t, s, P_HOLD, 127))
+    } else if (!lock_set(t, s, P_GATE, n * 16 > 127 ? 127 : n * 16) || !lock_set(t, s, P_DEC, 127))   /* (MONO4K: no fall
+                                        * while the note lasts, the Monomachine's way to hold it; a kit's HOLD longer than
+                                        * the gate still runs out first) */
         toast("LOCKS FULL", "SOME LOCKS LOST");
     return 1;
 }
@@ -3908,12 +3912,12 @@ static void filt_curve(int X, int W, int top, int yb, int hp, int lp, int hq, in
 /* the amp envelope's pictures, five segments: 0 attack, 1 hold, 2 decay, 3 sustain, 4 release (ENV_*) */
 enum { ENV_A, ENV_H, ENV_D, ENV_S, ENV_R, ENV_N };
 
-/* the level its sustain is drawn at, Q8 of full: 0 none (SUS 0, the one-shot); full where nothing decays (HOLD 127, the
- * hold the note; DEC 127, no decay); else (SUS / 127)^2 as heard (T_SUS), a row's worth at least */
+/* the level its sustain is drawn at, Q8 of full: 0 none (SUS 0, the one-shot); full where nothing decays (DEC 127, no
+ * decay; MONO4K: HOLD 127 is 4 beats, as the Monomachine's); else (SUS / 127)^2 as heard (T_SUS), a row's worth at least */
 static int env_sus(int sus, int hold, int dec)
 {
     if (!sus) return 0;
-    if (hold == 127 || dec == 127) return 256;
+    if (dec == 127) return 256;
     return CLAMP((int)(T_SUS[sus & 127] >> 22), 1, 256);
 }
 
@@ -3924,7 +3928,7 @@ static int env_sus(int sus, int hold, int dec)
  * on down 48 dB */
 static int env_level(int seg, int q, int dec_inf, int atk0, int s)
 {
-    if (seg == ENV_A) return atk0 ? q : (q * q) >> 8;
+    if (seg == ENV_A) return q;        /* (MONO4K: the Monomachine's straight rise) */
     if (seg == ENV_H) return 256;
     if (s) {
         if (seg == ENV_D) return s + (int)(((uint32_t)(256 - s) * (iexp2_q16(-(q * 4)) >> 8)) >> 8);
@@ -3942,7 +3946,7 @@ static int env_level(int seg, int q, int dec_inf, int atk0, int s)
 static void env_widths(int a, int h, int d, int sus, int r, int *w)
 {
     w[ENV_A] = 6 + a * 24 / 127;
-    w[ENV_H] = h == 127 ? 18 : h ? 2 + h * 18 / 127 : 0;
+    w[ENV_H] = h ? 2 + h * 18 / 127 : 0;
     if (!sus) { w[ENV_D] = d == 127 ? 18 : 12 + d * 30 / 127; w[ENV_S] = 0; }
     else { w[ENV_D] = h == 127 || d == 127 ? 0 : 12 + d * 30 / 127; w[ENV_S] = h == 127 ? 0 : 18; }
     w[ENV_R] = 8 + r * 24 / 127;
@@ -3957,7 +3961,7 @@ static int env_seg_at(const int *xs, int x) { int g = ENV_R; while (g > 0 && x <
  * by those under the sustain */
 static int env_marker_x(const int *xs, int st, int lv, int atk, int dec, int s)
 {
-    if (st == 1) { int ra = !atk ? lv : (int)(atk_from((uint32_t)lv << 15) >> 15); return xs[ENV_A] + (xs[ENV_H] - xs[ENV_A]) * ra / 32768; }
+    if (st == 1) return xs[ENV_A] + (xs[ENV_H] - xs[ENV_A]) * lv / 32768;      /* (MONO4K: a straight rise) */
     if (st == 2) return (xs[ENV_H] + xs[ENV_D]) / 2;
     if (!s) {
         int dn = lv ? (ilog2_q8(32768) - ilog2_q8((uint32_t)lv)) : 8 * 256;              /* halvings under full, Q8 */

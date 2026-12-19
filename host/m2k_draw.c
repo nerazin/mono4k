@@ -150,7 +150,7 @@ static void play_from(int p)
             m_cpy(keep, q->kit[t], P_COUNT);
             kit_default(q, t, MS[t]);
             for (int k = 8; k < P_COUNT; k++) q->kit[t][k] = keep[k];
-            q->kit[t][P_HOLD] = 127;
+            q->kit[t][P_HOLD] = 0; q->kit[t][P_DEC] = 127;     /* (held while the note lasts: MONO2K's HOLD 127) */
         }
         q->kit[1][P_SYN + 3] = 127; q->kit[4][P_SYN + 1] = 127; q->kit[4][P_SYN + 3] = 127;
         p = 47;

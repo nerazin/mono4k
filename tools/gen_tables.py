@@ -68,12 +68,24 @@ def n_dec(v):
 BLK = SUB / SR
 def blocks(t):
     return max(1, round(t / BLK))
-ATK0 = round((1 << 30) * SUB / (a_atk(0) * SR))                 # ATK 0's straight rise a block: full in its third
-out.append(arr("T_AATK_INC", "uint32_t", [ATK0] + [-(-(1 << 30) // blocks(n_atk(v))) for v in range(1, 128)], 8))   # the phase a block
-out.append(arr("T_ADEC_COEF", "uint32_t", [round((2 ** 31 - 1) * 10 ** (-3 / blocks(n_dec(v)))) for v in range(128)], 8))
-out.append(arr("T_AATK_MS10", "uint32_t", [round(-(-(1 << 30) // ATK0) * BLK * 10000)] +
-               [round(blocks(n_atk(v)) * BLK * 10000) for v in range(1, 128)], 8))
-out.append(arr("T_ADEC_MS10", "uint32_t", [round(blocks(n_dec(v)) * BLK * 10000) for v in range(128)], 8))
+ATK0 = round((1 << 30) * SUB / (a_atk(0) * SR))                 # (format 16's ATK 0: full in its third block)
+# MONO4K: the amp envelope is the Monomachine's own (firmware/src/m2k_mm.c, mm_amp_env; tools/gen_mm.c's MM_ATTACK and
+#   MM_DECAY): ATK a straight rise of 0.5 e^(-0.0835 k) of full a block (0.7 ms at 0, 0.15 s at 64, 29 s at 127), DEC
+#   and REL a factor a block that falls 60 dB in 64 e^(0.0673 k) blocks (23 ms at 0, 1.7 s at 64, 112 s at 126; 127
+#   holds). The same words here for MONO2K's own ADSR (a sound with SUS: env_adsr) and for the screen's times: the
+#   rise a block as the envelope's Q30, the fall as a Q31 factor (the self-test holds them to MM_ATTACK and MM_DECAY)
+def u_atk_w(k):
+    return (math.floor(5e5 * math.exp(-0.08354855518 * k) + 0.5) * 8388608 + 500000) // 1000000
+def u_dec_w(k):
+    return 0x800000 if k == 127 else math.floor(8388608.0 * 10 ** (-3.0 / 64 * math.exp(-0.06730291836 * k)) + 0.5)
+def u_atk(k):                          # its rise to full, as it runs: whole blocks
+    return -(-8388608 // u_atk_w(k)) * BLK
+def u_dec(k):                          # its fall to -60 dB
+    return 64 * math.exp(0.06730291836 * k) * BLK
+out.append(arr("T_AATK_INC", "uint32_t", [u_atk_w(v) << 7 for v in range(128)], 8))   # the rise a block
+out.append(arr("T_ADEC_COEF", "uint32_t", [u_dec_w(v) << 8 for v in range(128)], 8))
+out.append(arr("T_AATK_MS10", "uint32_t", [round(u_atk(v) * 10000) for v in range(128)], 8))
+out.append(arr("T_ADEC_MS10", "uint32_t", [round(u_dec(v) * 10000) for v in range(128)], 8))
 # the amp's sustain (format 22, SUS): the level its decay falls to and holds while the note lasts, (v / 127)^2 of full
 # (Q30, as the envelope): VOL's and LEVL's law, so the knob spends itself evenly on what is heard (-12 dB at 64, -24 at
 # 32, -48 at 8); 0 is no sustain, the one-shot amp of every pattern before. Its dB for the screen, in tenths
@@ -99,6 +111,24 @@ amp15 = [[atk_v15(v) for v in range(128)],
          [127 if v == 127 else near_log(a_dec(v), n_dec, 0, 126) for v in range(128)],
          [near_log(a_dec(v), n_dec, 0, 127) for v in range(128)]]
 out.append("static const uint8_t T_AMP15[3][128] = {\n" + "".join("    {" + ",".join(str(x) for x in r) + "},\n" for r in amp15) + "};\n")
+# MONO4K: a pattern's or a sound's ATK DEC REL from format 16's laws (above: MONO2K's own) to the Monomachine's (amp_m4k).
+# DEC and REL: the value whose time to -60 dB is nearest on a log scale (DEC's INF stays; REL's 127 was 20 s; the unit's
+# shortest is 23 ms, where MONO2K's first nine all land). ATK: MONO2K's rise was the square of its time, the unit's is
+# straight: the one whose loudness (level^0.6) against time is closest, the least area between them; MONO2K's 0, a
+# drum's edge, to the unit's value that rises as much a block
+def atk_m4k(o):
+    if o == 0:                         # (MONO2K's 0 rose 0.40 of full a block, three blocks: the unit's 3, 0.39; its 0 is 0.50)
+        return min(range(8), key=lambda k: abs(u_atk_w(k) / 8388608 - ATK0 / (1 << 30)))
+    To = blocks(n_atk(o)) * BLK
+    q = [To * 3 * i / 600 for i in range(601)]
+    lo = [min(x / To, 1) ** 1.2 for x in q]
+    def err(k):
+        return sum(abs(a - min(x / u_atk(k), 1) ** 0.6) for a, x in zip(lo, q))
+    return min(range(128), key=err)
+amp_m4k = [[atk_m4k(v) for v in range(128)],
+           [127 if v == 127 else near_log(n_dec(v), u_dec, 0, 126) for v in range(128)],
+           [near_log(n_dec(v), u_dec, 0, 126) for v in range(128)]]
+out.append("static const uint8_t T_AMP_M4K[3][128] = {\n" + "".join("    {" + ",".join(str(x) for x in r) + "},\n" for r in amp_m4k) + "};\n")
 # the LFOs' depth (format 16): DPTH's distance from 64 squared, fine near 0, full at the ends (as format 15's -64..63), as
 # the old depth x 256: the modulation is (shape x this) >> 14, in 1/256 steps. Format 15's depth d to the nearest
 def ldepth(v):

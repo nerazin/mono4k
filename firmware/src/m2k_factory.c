@@ -495,6 +495,94 @@ static uint8_t feel_lfo(int row, int c, int d)
     return (uint8_t)best;
 }
 
+/* MONO4K: the amp's envelope became the Monomachine's own (m2k_mm.c, mm_amp_env). ATK DEC REL from MONO2K's laws
+ * (format 16's) to the unit's (T_AMP_M4K, gen_tables.py: the time nearest, ATK by its rise's loudness). MONO2K's
+ * HOLD 127 was "while the note lasts" and the unit's is 4 beats: the unit holds a note with DEC 127 (and MONO4K ends
+ * it at its gate's end), so a HOLD 127 becomes HOLD 0 with DEC 127 (its own DEC was never heard). An LFO's depth on
+ * one of the three: the depth whose swing lands nearest on the new law (as feel_lfo) */
+static uint8_t amp_lfo_m4k(int row, int c, int d)
+{
+    int best = 64;
+    int32_t be = -1, cn = T_AMP_M4K[row][c & 127] * 256;
+    for (int n = 0; n < 128; n++) {
+        int32_t e = 0;
+        for (int32_t v = -32767; v <= 32767; v += 4095) {   /* (the shape by the depth: 2^15 by 2^14 at most) */
+            int32_t po = CLAMP((c & 127) * 256 + ((v * T_LDPTH[d & 127]) >> 14), 0, 127 * 256) >> 8;
+            int32_t x = T_AMP_M4K[row][po] * 256 - CLAMP(cn + ((v * T_LDPTH[n]) >> 14), 0, 127 * 256);
+            e += x < 0 ? -x : x;
+        }
+        if (be < 0 || e < be) { be = e; best = n; }
+    }
+    return (uint8_t)best;
+}
+static void amp_vals_m4k(uint8_t *k)
+{
+    if (k[P_HOLD] == 127) { k[P_HOLD] = 0; k[P_DEC] = 127; }
+    else k[P_DEC] = T_AMP_M4K[1][k[P_DEC] & 127];
+    k[P_ATK] = T_AMP_M4K[0][k[P_ATK] & 127];
+    k[P_REL] = T_AMP_M4K[2][k[P_REL] & 127];
+}
+/* a sound's kit (its LFOs aiming at its own values) */
+static void amp_kit_m4k(uint8_t *k)
+{
+    uint8_t o[P_COUNT];
+    m_cpy(o, k, P_COUNT);
+    amp_vals_m4k(k);
+    for (int l = 0; l < 3; l++) {
+        uint8_t *b = &k[P_LFO + 8 * l];
+        const int dest = b[L_DEST] - 1, row = amp_row(dest);
+        if (row >= 0) b[L_DPTH] = amp_lfo_m4k(row, o[dest], b[L_DPTH]);
+    }
+}
+/* a pattern saved before (pat_unpack: its format byte without MONO4K's bit): its kits, and its locks. A DEC lock on a
+ * step that was held (HOLD 127, the step's or the kit's) was not heard: 127; a HOLD lock of 127 a HOLD 0 with a DEC
+ * lock of 127 beside it; a shorter HOLD lock on a held sound takes the kit's old DEC as a lock */
+static void amp_dec_lock(m2k_pattern_t *p, int t, int s, int v, int over)
+{
+    int at = -1;
+    for (int i = 0; i < M2K_LOCKS; i++) {
+        const m2k_lock_t *l = &p->lock[i];
+        if (l->trk == t && l->step == s && l->param == P_DEC) { if (over) p->lock[i].val = (uint8_t)v; return; }
+        if (l->trk == 0xFF && at < 0) at = i;
+    }
+    if (at >= 0) p->lock[at] = (m2k_lock_t){(uint8_t)t, (uint8_t)s, P_DEC, (uint8_t)v};
+}
+static void amp_m4k(m2k_pattern_t *p)
+{
+    static uint8_t old[M2K_TRACKS][P_COUNT];
+    m_cpy(old, p->kit, sizeof old);
+    for (int t = 0; t < M2K_TRACKS; t++) {
+        amp_vals_m4k(p->kit[t]);
+        for (int l = 0; l < 3; l++) {
+            const uint8_t *b = &old[t][P_LFO + 8 * l];
+            const int dest = b[L_DEST] - 1, row = amp_row(dest), to = trck_of(b[L_TRCK]);
+            if (row >= 0 && to < M2K_TRACKS) p->kit[t][P_LFO + 8 * l + L_DPTH] = amp_lfo_m4k(row, old[to][dest], b[L_DPTH]);
+        }
+    }
+    for (int i = 0; i < M2K_LOCKS; i++) {
+        m2k_lock_t *l = &p->lock[i];
+        if (l->trk >= M2K_TRACKS) continue;
+        const int row = amp_row(l->param);
+        if (row == 1) {                /* (the step's HOLD, as it was: its lock's or the kit's) */
+            int h = old[l->trk][P_HOLD];
+            for (int j = 0; j < M2K_LOCKS; j++)
+                if (p->lock[j].trk == l->trk && p->lock[j].step == l->step && p->lock[j].param == P_HOLD) h = p->lock[j].val;
+            l->val = h == 127 ? 127 : T_AMP_M4K[1][l->val & 127];
+        } else if (row >= 0) l->val = T_AMP_M4K[row][l->val & 127];
+        else if (l->param >= P_LFO && l->param < P_LFO + 24 && (l->param - P_LFO) % 8 == L_DPTH) {
+            const uint8_t *b = &old[l->trk][P_LFO + (l->param - P_LFO) / 8 * 8];
+            const int dest = b[L_DEST] - 1, r2 = amp_row(dest), to = trck_of(b[L_TRCK]);
+            if (r2 >= 0 && to < M2K_TRACKS) l->val = amp_lfo_m4k(r2, old[to][dest], l->val);
+        }
+    }
+    for (int i = 0; i < M2K_LOCKS; i++) {
+        m2k_lock_t *l = &p->lock[i];
+        if (l->trk >= M2K_TRACKS || l->param != P_HOLD) continue;
+        if (l->val == 127) { l->val = 0; amp_dec_lock(p, l->trk, l->step, 127, 1); }
+        else if (old[l->trk][P_HOLD] == 127) amp_dec_lock(p, l->trk, l->step, T_AMP_M4K[1][old[l->trk][P_DEC] & 127], 0);
+    }
+}
+
 /* a kit's LFO page value (DPTH or SPD) at index prm, the LFO aiming at kit tk's parameter dest (tk the old one) */
 static uint8_t feel_lfo_val(int prm, int v, int dest, const uint8_t *tk)
 {
@@ -976,4 +1064,6 @@ static void factory(void)
     /* and on format 16's bus: onto 17's, once (their reverbs to the pair measured nearest, their sends at the level
      * that keeps them as loud) */
     for (int i = 0; i < 4; i++) fx_v16(PAT(i));
+    /* and on MONO2K's amp laws: onto the Monomachine's (MONO4K), once */
+    for (int i = 0; i < 4 && !m2k_laws; i++) amp_m4k(PAT(i));
 }

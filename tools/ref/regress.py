@@ -697,10 +697,9 @@ def cases():
             if s in (32, 96) else None)
     dfx = {"d2_bas_096": "375 ms ping-pong runs past MONO2K's half line: the slowed clock darkens 2-4 kHz",
            # 1.6.2: the slowed clock right from a silent line's first echo (delay_time) moved it 0.25 dB
-           # MONO4K: the source is the Monomachine's own noise now, another sequence; over one short echo its bands
-           # read a dB or so apart from MONO2K's noise's (d2_wid_032 was 3.2 off at 1 kHz, now inside; this one out)
-           "d2_bas_064": "the echo's 125 Hz band 3.7 dB over the reference's on the Monomachine's noise sequence (2.3 on"
-                         " MONO2K's noise): the delay itself is MONO2K's, unchanged"}
+           # (MONO4K: d2_bas_064's 125 Hz band was 3.7 dB over on the Monomachine's own noise; with the unit's amp
+           # envelope on the blip that feeds the delay it is inside again)
+           }
     for n in ("d2_bas_032", "d2_bas_064", "d2_bas_096", "d2_wid_032", "d2_wid_064", "d2_wid_096", "d2_bw_032_032", "d2_default"):
         add("delay_filter", "chain_delay2", n, "echo_bands", {"at": 0.379, "hz": [125, 250, 500, 1000, 2000, 4000]}, 3.0,
             xfail=dfx.get(n))
@@ -859,21 +858,26 @@ def cases():
     onset = ("the Monomachine's sine starts each note where its free-running phase is, after a ~0.5 ms burst (up to"
              " +-0.7 of the peak): 14-28 dB more over 2 kHz in a kick's first 4 ms than MONO2K's, which starts at zero."
              " Not modelled (it may be the emulator's): MONO2K's CLIK is its kick's click")
-    # the amp's DEC on MONO2K's own law from pattern format 16 (the owner's choice, gen_tables.py): the same knob decays
-    # faster (40: 0.22 s to -60 dB, the Monomachine's 0.36 s; a pattern converted takes 49 for its 40), so each kick's
-    # level over 300 ms and its body (ms to -20 dB) are the shorter decay's: held at their size, the machine's rest as it was
-    amp = ("the amp's DEC is MONO2K's own law since pattern format 16, by the owner's choice: DEC 20 / 40 / 60 fall to"
-           " -60 dB in 61 / 218 / 650 ms, the Monomachine's 94 / 355 / 1341 ms (a format-15 pattern's DEC converts to the"
-           " value that times as it did: 26 / 49 / 74), so the kick's level over 300 ms and its body are shorter")
+    # MONO4K: the amp's envelope is the Monomachine's own (m2k_mm.c, mm_amp_env): the kicks' level over 300 ms and their
+    # body are the unit's now (they were the shorter decay's of MONO2K's own DEC law, format 16's, each an XFAIL). What
+    # is left: its 200-500 Hz share at VEL 64 (the unit's two renders of one setting differ by 5 dB there), the
+    # shortest decay driven, and the longest driven hard
+    kx = {"k40_vel_064": "the kick's 200-500 Hz share 6.5 dB under the unit's at VEL 64 (at 100 and 127 inside): the unit's"
+                         " start, where its sine's phase falls (its two renders of one setting differ by 5 dB there)",
+          "k40_d020_x100": onset + "; and its level 1.4 dB under the unit's over 300 ms, its body 5 ms shorter (DEC 20,"
+                                   " driven: the chain's clip is MONO2K's)",
+          "k40_d020_x127": onset + "; and its level 1.4 dB under the unit's over 300 ms (DEC 20, driven hard: the"
+                                   " chain's clip is MONO2K's)",
+          "k40_d060_x127": "its body 249 ms for the unit's 262 (DEC 60 driven hard: the chain's clip is MONO2K's)"}
     clean, driven = [0.5, 1.0, 6.0, 10.0], [0.5, 1.0, 1.5, 10.0]
     for v in (64, 100, 127):
-        add("kick", "chain_kick40", f"k40_vel_{v:03d}", "kick", {}, clean, xfail=amp)
+        add("kick", "chain_kick40", f"k40_vel_{v:03d}", "kick", {}, clean, xfail=kx.get(f"k40_vel_{v:03d}"))
     add("kick", "chain_kick40", "k40_tune_064", "level_at", {"hz": [2 * f0_of(60)]}, 3.0)
-    add("kick", "chain_kick40", "k40_init", "kick", {}, clean, xfail=amp)
+    add("kick", "chain_kick40", "k40_init", "kick", {}, clean)
     for d in (20, 40, 60):
         for x in (64, 100, 127):
             add("kick", "chain_kick40", f"k40_d{d:03d}_x{x:03d}", "kick", {}, clean if x == 64 else driven,
-                xfail=onset + "; and " + amp if d == 20 else amp)
+                xfail=kx.get(f"k40_d{d:03d}_x{x:03d}"))
     for c in ("k40_d040_x064", "k40_d040_x100", "k40_d060_x127"):
         add("kick", "chain_kick40", c, "onset_hf", {}, 3.0, xfail=onset)
     # SWAVE-PULS (chain_pul38): a pulse, its duty PW / 128, the sweep, the unison, the sine subs, its DIST ceiling

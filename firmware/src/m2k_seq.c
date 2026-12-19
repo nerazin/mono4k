@@ -1339,10 +1339,12 @@ static void kit_default(m2k_pattern_t *p, int t, int m)
     }
     p->machine[t] = (uint8_t)m;
     m_cpy(k, MACH_DEF[m], 8);
-    if (m == M_FXC || m == M_FXR || m == M_FXD) k[P_HOLD] = 127;     /* an FX track stays open from its trig to the gate's end */
+    if (m == M_FXC || m == M_FXR || m == M_FXD) k[m2k_laws ? P_HOLD : P_DEC] = 127;   /* an FX track stays open from its
+                                        * trig to the gate's end: no fall (MONO4K; MONO2K's was HOLD 127, the same there) */
 }
 
 static void feel_kit_v15(uint8_t *k);
+static void amp_kit_m4k(uint8_t *k);
 
 /* a machine as INIT starts it: its chain and page, then its own sound (MACH_INIT). kit_default stays as it was: bank A
  * and the format conversions are written on it, so its amp and LFOs go to format 16's laws first (DEC REL 64 -> 79,
@@ -1352,6 +1354,7 @@ static void kit_init(m2k_pattern_t *p, int t, int m)
     kit_default(p, t, m);
     feel_kit_v15(p->kit[t]);
     for (const uint8_t *kv = MACH_INIT[m].kv; kv[0] != KV_END; kv += 2) p->kit[t][kv[0]] = kv[1];
+    if (!m2k_laws) amp_kit_m4k(p->kit[t]);   /* (MONO4K: written on MONO2K's amp laws, turned to the Monomachine's) */
 }
 
 static int mach_home(int m) { return MACH_INIT[m].home; }

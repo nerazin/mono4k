@@ -8,6 +8,8 @@
  * m2k_core.c */
 static void dense_pattern(m2k_pattern_t *q)
 {
+    const uint8_t laws_ = m2k_laws;    /* (written on MONO2K's amp laws: made so, then turned to the Monomachine's) */
+    m2k_laws = 1;
     static const uint8_t M[M2K_TRACKS6] = {M_DKIK, M_DSNR, M_DHAT, M_SAW, M_FMD, M_WAV};
     static const uint8_t ROOT[M2K_TRACKS6] = {36, 38, 42, 45, 33, 57};
     static const uint8_t COND[4] = {C_P50, C_1_2, C_P75, C_2_2};
@@ -49,4 +51,6 @@ static void dense_pattern(m2k_pattern_t *q)
     }
     q->glob[G_LEN] = 16;
     q->glob[G_VERB] = 90; q->glob[G_DAMP] = 64; q->glob[G_ADPC] = 30; q->glob[G_DRIV] = 70;
+    m2k_laws = laws_;
+    if (!laws_) amp_m4k(q);
 }

@@ -167,7 +167,10 @@ static int pat_wide(const m2k_pattern_t *p)
 {
     static m2k_pattern_t ref;                      /* the tracks past the sixth, blank (made once) */
     static uint8_t made;
-    if (!made) { for (int t = M2K_TRACKS6; t < M2K_TRACKS; t++) track_blank(&ref, t); made = 1; }
+    if (made != 1 + m2k_laws) {                    /* (again should the self-test turn to MONO2K's laws: the INITs differ) */
+        for (int t = M2K_TRACKS6; t < M2K_TRACKS; t++) track_blank(&ref, t);
+        made = (uint8_t)(1 + m2k_laws);
+    }
     if (p->mute >> M2K_TRACKS6) return 1;
     for (int t = M2K_TRACKS6; t < M2K_TRACKS; t++) {
         if (p->machine[t] != ref.machine[t]) return 1;
@@ -224,14 +227,14 @@ static int pat_pack_fmt(const m2k_pattern_t *p, uint8_t *o)
     return pat_pack_v(p, o, poly ? 24 : adsr ? 22 : prb ? 20 : own ? 19 : 18);
 }
 
-/* MONO4K: a pattern with an FX-DYNMX track says in its format byte (FMT_M4K over the format) that the track's page is
- * the Monomachine's own: one without the bit is MONO2K's, turned once as it is read (dyn_m4k). MONO2K itself does not
- * read a format with the bit; a pattern with no FX-DYNMX packs as it always has, byte for byte */
+/* MONO4K: every pattern says in its format byte (FMT_M4K over the format: the layout is MONO2K's, pat_pack_fmt's) that
+ * its values are on the Monomachine's laws, the amp's ATK HOLD DEC REL and FX-DYNMX's page. One without the bit is
+ * MONO2K's, turned once as it is read (amp_m4k, dyn_m4k). MONO2K itself does not read a format with the bit */
 #define FMT_M4K 0x20
 static int pat_pack(const m2k_pattern_t *p, uint8_t *o)
 {
     const int n = pat_pack_fmt(p, o);
-    for (int t = 0; n && t < M2K_TRACKS; t++) if (p->machine[t] == M_FXD) o[1] |= FMT_M4K;
+    if (n && !m2k_laws) o[1] |= FMT_M4K;
     return n;
 }
 
@@ -401,7 +404,7 @@ static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
     if (ver < 16) feel_v15(p);        /* the amp's and the LFOs' laws, the owner's */
     if (ver < 17) fx_v16(p);          /* the bus's effects rebuilt: the reverb, the sends, the glitch */
     if (ver < 18) grids_v17(p);       /* Grids: its map as a pattern starts it, no track following a lane */
-    if (!m4k) dyn_m4k(p);             /* MONO4K: FX-DYNMX took the Monomachine's page */
+    if (!m4k && !m2k_laws) { dyn_m4k(p); amp_m4k(p); }   /* MONO4K: FX-DYNMX's page and the amp's envelope are the Monomachine's */
     pat_clamp(p, nt > M2K_TRACKS6);
 #if M2K_TRACKS > M2K_TRACKS6
     for (int t = nt; t < M2K_TRACKS; t++) track_blank(p, t);   /* (a pattern of six: those past it blank) */
@@ -887,13 +890,12 @@ static int snd_check(uint32_t len)
     return st_get(sh, 2, len) && sh[0] == 'A' && st_at + 3u * sh[1] <= len;
 }
 
-/* MONO4K: a library with an FX-DYNMX sound ends with 'D', 0 after 'A' (written with it then): its FX-DYNMX sounds are
- * on the Monomachine's page. A store without the mark is MONO2K's: they are turned as it is read (dyn_kit_m4k) */
-static int snd_dyn(const m2k_sound_t *s)
-{
-    for (int i = 0; i < M2K_SOUNDS; i++) if (s[i].name[0] && s[i].machine == M_FXD) return 1;
-    return 0;
-}
+/* MONO4K: its library always ends with 'D', 0 after 'A' (so 'A' is always written): its sounds are on the Monomachine's
+ * laws, the amp's and FX-DYNMX's page. A store without the mark is MONO2K's: its sounds are turned as it is read
+ * (amp_kit_m4k, dyn_kit_m4k), after the factory's of before are told from the player's (lib_refresh, by their bytes
+ * as MONO2K kept them) */
+static int snd_dyn(const m2k_sound_t *s) { (void)s; return !m2k_laws; }
+static uint8_t lib_raw;                /* (m2k_lib.c's lib_sound: MONO2K's own values, not yet turned) */
 
 /* does a sound of a library (snd, or a copy of it: the Move's saver's) use the ADSR's three (an empty slot's kit is
  * never played) */
@@ -1127,12 +1129,19 @@ int m2k_store_unpack(int len)
             }
         }
         for (int i = na; i < M2K_SOUNDS; i++) if (snd[i].name[0]) kit_v21(snd[i].kit);   /* (an empty slot's never plays) */
-        for (int i = 0; i < M2K_SOUNDS && !nd; i++) if (snd[i].machine == M_FXD) dyn_kit_m4k(snd[i].kit);
         for (int i = 0; i < M2K_SOUNDS; i++) {
             if (snd[i].name[0] && !snd_cat[i]) snd_cat[i] = (uint8_t)sound_guess(snd[i].machine, snd[i].kit, 127, 0);
             if (i >= nr) snd_root[i] = (uint8_t)root_guess(snd_cat[i]);
         }
+        nd |= m2k_laws;
+        lib_raw = !nd;                                  /* (MONO2K's store: the library's as MONO2K made them, too) */
         if (rev < LIB_REV) lib_refresh();               /* the factory's sounds of before become the library's */
+        lib_raw = 0;
+        for (int i = 0; i < M2K_SOUNDS && !nd; i++) {   /* MONO2K's sounds onto the Monomachine's laws (MONO4K) */
+            if (!snd[i].name[0]) continue;
+            if (snd[i].machine == M_FXD) dyn_kit_m4k(snd[i].kit);
+            amp_kit_m4k(snd[i].kit);
+        }
     }
     /* today's demos, where the old ones still are (not with the cache: the factory would write into the working
      * image being read; the FM-1 takes new demos through the Patch Editor) */

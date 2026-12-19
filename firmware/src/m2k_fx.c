@@ -1758,6 +1758,7 @@ void m2k_render(int16_t *lr, int frames)
         m_set(rc->R, 0, sizeof rc->R);
         m_set(rc->rs, 0, sizeof rc->rs);
         hold_bpm = ext_bpm ? ext_bpm : 30u + PAT(cur_pat)->glob[G_TMPO];
+        amp_recip = 0x800000 / (24 * (int32_t)CLAMP(hold_bpm, 30u, 300u));   /* (the unit's tempo: 30 .. 300) */
         dub_snap = bus.dub_t;
         if (m2k_clock) par_note(M2K_TRACKS + 1, m2k_clock() - c0);
         PROF(0);

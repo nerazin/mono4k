@@ -113,16 +113,33 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     (MONO2K's 387), 959 with its source panned (`T_MCOST` 505, `C_DYN2`); `mm_clb` is a binary search now (it ran a
     sample at a time here). The self-test: FX-DYNAMIX's cases on the unit's page through `dyn_knob`, and the
     conversion's own (pattern, locks, once, the store's mark).
-- The amp's envelope is ported (`mm_amp_env`, its level and stage hash-identical to the core's `mf_amp`, `MM_ATTACK`
-  too) but **not called**: the owner's word first (asked 2026-12-19). MONO2K's envelope has its own laws for the same
-  knobs since its format 16, and everything made since leans on them (bank A, the library's 96, every pattern):
-  ATK 64 is 0.40 s of a squared rise there and 0.15 s of a straight one on the unit, DEC 64 0.80 s against 1.72 s; the
-  unit's longest are 29 s and 112 s (MONO2K's 10 and 19), its shortest fall 23 ms to -60 dB (MONO2K's 4 ms: nine of
-  its DEC values are under the unit's reach, the drums' short ones). The falls' shape (a factor a block) and HOLD in
-  beats are the unit's already; the rise's shape is not. Switching it in means every pattern marked and converted
-  (not one read by MONO2K after), the LFOs' depths on ATK DEC REL turned back (feel_v15's other way), MONO2K's SUS,
-  its attacks from silence and HOLD 127's "while the gate is open" kept beside it or dropped, and the self-test's
-  amp cases, the guard bench and the fidelity suite's reference renderer on new laws.
+- **The amp's envelope is the unit's** (`mm_amp_env`, its level and stage hash-identical to the core's `mf_amp`;
+  switched in at the owner's "Switch to the unit's", 2026-12-19). How it sits in MONO2K's engine:
+  - `env_amp` (m2k_dsp.c) runs it wherever the amp has no sustain (SUS 0, no LFO on it), from `env_block` and from
+    `env_adsr` alike, and writes `aenv` (its full the chain's unity) and `astage` (1 2 3 4; 0 once under -90 dB in a
+    fall: the track rests, the envelope goes on). A trig is its note on (`amp_on`): it rises from where it is, no
+    fall to silence first. A key let go (`let_go`) is its note's end in any stage. A step's gate is MONO2K's: its
+    end is the note's end only in the decay with DEC 127. Another hand on `aenv` / `astage` (MONO2K's ADSR, the guard's
+    fade, a reset) is seen by `amp_as` / `amp_ae` and it goes on from there. `amp_recip` is the tempo's word.
+  - MONO2K's own ADSR (SUS past 0) stays, with its fall to silence before an attack, on the unit's times:
+    `T_AATK_INC` and `T_ADEC_COEF` are `MM_ATTACK` and `MM_DECAY` (gen_tables.py; the self-test holds them equal), the
+    rise straight. HOLD 127 is 4 beats everywhere (no INF); REL 127 never falls; DEC in whole steps under an LFO.
+  - **Old data**: `amp_m4k` / `amp_kit_m4k` (m2k_factory.c, `T_AMP_M4K`): ATK DEC REL to the nearest time (ATK by its
+    rise's loudness; MONO2K's 0 to 3, the same rise a block), an LFO's depth on one of them to the same swing, HOLD
+    127 to HOLD 0 with DEC 127 (kit and locks). Applied to a pattern without `FMT_M4K` (now on EVERY pattern MONO4K
+    packs; `pat_pack_fmt` is MONO2K's packer), to a store's sounds without 'D' (always written now, after
+    `lib_refresh`, which reads MONO2K's own library by `lib_raw`), to bank A at build, to the library and to the INIT
+    sounds as they are made (`kit_init`, `lib_sound`). `kit_default` is the unit's init as it is (DEC 64 is 1.7 s).
+    An FX track is held by DEC 127; the note-length gesture locks GATE and DEC 127.
+  - `m2k_laws` (the self-test's switch): 1 makes and reads everything as MONO2K did, nothing turned or marked. The
+    self-test sets it around MONO2K's format, store, library and factory-byte tests (their fixtures are its bytes)
+    and the host fixtures DENSE and POLY build under it, then turn (`amp_m4k`). `pat_wide`'s blank is made per law.
+  - Results: the self-test's AMP cases are the unit's laws (the time shown is the time heard); the fidelity suite
+    845 PASS, 66 XFAIL, 0 FAIL (ten kick gaps closed: they were MONO2K's DEC law; one delay band); bank A, DENSE and
+    FXS render anew (hashes changed), one core as two. Known: the library's PUNCH kick reaches its track's ceiling
+    when hit again while it rings (the unit's attack from the level, the drum's sweep starting at full); MONO2K's
+    decays under 23 ms (its values 0 .. 9) are the unit's shortest now; a raw SWAV-PUL's PW sweep restart is heard
+    at a legato trig (MONO2K's fall to silence hid it). Flash: 16.9 KB over MONO2K's of 26 free.
 - FX-CHORUS cannot be the unit's as things are: its two lines are 2 x 2048 words of 24 bits, 16 KB a track, 96 KB
   for six, and the pool has 5.8 KB left (the lines never hold the same, even at WID 0: no sharing).
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),

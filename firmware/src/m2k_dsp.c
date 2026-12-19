@@ -182,6 +182,9 @@ typedef struct {
     uint8_t mm_trig;                   /* a trig for it, taken with its next block */
     uint8_t mm_idle;                   /* the track rested since its last block (VO-6: its vowel's level fell to 0) */
     uint32_t aprev;                    /* the amp as the last block left it (Q30): VO-6 reads it, as the Monomachine's */
+    mm_amp_t amp;                      /* the Monomachine's amp envelope (m2k_mm.c): aenv and astage follow it */
+    uint8_t amp_ok, amp_on, amp_as;    /* its state made; a trig for it (voice_trig); the stage it last gave astage */
+    uint32_t amp_ae;                   /* and the level it last gave aenv: either moved by another hand, it goes on from there */
     uint32_t afloor;                   /* and where it was at a trig over a note still heard: the Monomachine's attack
                                         * rises from there, MONO2K's from silence, so VO-6 reads no less through it */
 } trk_t;
@@ -998,17 +1001,13 @@ static void xf_block(int ti, int m, int32_t pitch)
 /* -------------------------------------------------------------------------------------------- envelopes */
 
 static uint32_t hold_bpm = 120;       /* the pattern's tempo, for HOLD (set by each track's block) */
+static int32_t amp_recip = 0x800000 / 2880;   /* and as the Monomachine's envelope takes it: 2^23 / (24 x BPM) */
+/* MONO4K turns what MONO2K wrote on its own laws (the amp's ATK HOLD DEC REL, FX-DYNMX's page) to the Monomachine's:
+ * the factory's sounds and bank as they are built, a pattern or a store as it is read, and it marks what it writes.
+ * m2k_laws (the self-test's alone, for MONO2K's formats, stores and factory bytes as they were): none of it */
+static uint8_t m2k_laws;
 static uint32_t ext_bpm;               /* the clock in's tempo (GLO > MIDI SYNC IN), 0 when the pattern's rules */
 static void mx_gate_end(int ti);       /* the sequencer's: a track's note ends (NOTES out) */
-
-/* the amp's attack from a level (a trig over a sounding note): its phase where its square is that level, so the rise
- * goes on from there, no step */
-static uint32_t atk_from(uint32_t lv)
-{
-    uint32_t r = 0, b = 1u << 14;                   /* the square root, Q15, of a Q30 level (2^30 at most) */
-    for (; b; b >>= 1) if ((r + b) * (r + b) <= lv) r += b;
-    return lv >= (1u << 30) ? 1u << 30 : r << 15;
-}
 
 #define PARK_N 8                       /* the CPU guard's fade, blocks: 2.9 ms, one FM-1 render */
 
@@ -1031,6 +1030,34 @@ static inline void env_park(trk_t *t)
     if (t->astage == 0) t->sounding = 0;
 }
 
+/* amp: the Monomachine's own envelope (m2k_mm.c, mm_amp_env; MONO4K), aenv and astage after it. A trig is its note
+ * on: it rises from wherever it is, straight. A key let go is its note's end, in any stage. The step's gate is
+ * MONO2K's: its end is the note's end only where the envelope would hold for ever, DEC 127 in its decay (a note
+ * as long as its gate). Under -90 dB in its fall the track rests, as ever; the envelope itself goes on */
+static void env_amp(trk_t *t)
+{
+    mm_amp_t *e = &t->amp;
+    int note = 0;
+    if (!t->amp_ok) { mm_amp_init(e); t->amp_ok = 1; t->amp_as = t->astage; t->amp_ae = t->aenv; }
+    if (t->amp_on) { note = 1; t->amp_on = 0; }
+    else if (t->astage != t->amp_as || t->aenv != t->amp_ae) {     /* moved by another hand (MONO2K's ADSR, the
+                                                                    * guard's fade, a reset): on from there */
+        e->level = !t->astage ? 0 : t->aenv >> 7 > MM_ONE ? MM_ONE : (int32_t)(t->aenv >> 7);
+        e->stage = t->astage == 1 ? 0 : t->astage == 2 ? 1 : t->astage == 3 ? 2 : 3;
+        e->held = 1;
+    }
+    t->dip = 0;                    /* (MONO2K's fall to silence before an attack: its ADSR's alone now) */
+    const int32_t amp[4] = {P8(t, P_ATK) << 8, P8(t, P_HOLD) << 8, P8(t, P_DEC) << 8, P8(t, P_REL) << 8};
+    if (!note && e->stage < 3 && (t->let_go || (e->stage == 2 && !t->gate && amp[2] >= 127 << 16))) note = 2;
+    mm_amp_env(e, note, amp, amp_recip);
+    t->aenv = t->aph = e->level == MM_ONE ? 1u << 30 : (uint32_t)e->level << 7;   /* (its full, a 23-bit one, the chain's
+                                        * unity: the amp's ramp then leaves the samples as they are) */
+    t->astage = e->stage == 0 ? 1 : e->stage == 1 ? 2 : e->stage == 2 ? 3 : 4;
+    if (e->stage >= 2 && t->aenv < (1u << 15)) { t->aenv = 0; t->astage = 0; }
+    t->amp_as = t->astage;
+    t->amp_ae = t->aenv;
+}
+
 /* the envelopes of a sound with a sustain (format 22: SUS or FSUS past 0, or an LFO on one), out of line: env_block's
  * own stays as it was for every sound before, what they cost included. The amp: SUS past 0 an ADSR, the decay falling
  * on DEC's own law toward SUS's level ((v / 127)^2 of full, T_SUS) and holding it while the note lasts, the note's end
@@ -1042,17 +1069,17 @@ static inline void env_park(trk_t *t)
 static __attribute__((noinline)) void env_adsr(trk_t *t)
 {
     const int32_t s8 = P8(t, P_SUS), end = t->let_go || !t->gate;
-    switch (t->astage) {
+    if (!(t->eff[P_SUS] | t->mod[P_SUS])) env_amp(t);          /* (no sustain of the amp's: the Monomachine's own) */
+    else switch ((t->amp_on = 0, t->astage)) {    /* (its trig taken here: not the Monomachine's envelope's later) */
     case 1:
         if (t->dip) { t->aenv -= t->aenv / t->dip--; break; }   /* the last note out first (voice_trig) */
         if (s8 && end) { t->astage = 4; break; }
-        t->aph += T_AATK_INC[t->eff[P_ATK]];
-        t->aenv = t->eff[P_ATK] ? mulu_hi(t->aph, t->aph, 30) : t->aph;
+        t->aph += T_AATK_INC[t->eff[P_ATK]];        /* (MONO4K: the Monomachine's straight rise, by its ATK) */
+        t->aenv = t->aph;
         if (t->aph >= (1u << 30)) {
             t->aenv = t->aph = 1u << 30;
             t->astage = 2;
-            int h = t->eff[P_HOLD];
-            t->hold = h == 127 ? -1 : (int32_t)((((uint32_t)h * HOLD_K) / hold_bpm + 128) >> 8);
+            t->hold = (int32_t)((((uint32_t)t->eff[P_HOLD] * HOLD_K) / hold_bpm + 128) >> 8);   /* (127 too: 4 beats) */
         }
         break;
     case 2:
@@ -1111,43 +1138,7 @@ static void env_block(trk_t *t)
     /* a sound with a sustain, the amp's or the filter's (or an LFO on one): its own path (format 22, env_adsr). The
      * check's cost on the rest measured at the noise of m2k_draw --cpu (+0..9 Mac instructions a sample) */
     if (__builtin_expect((t->eff[P_SUS] | t->eff[P_FSUS] | t->mod[P_SUS] | t->mod[P_FSUS]) != 0, 0)) { env_adsr(t); return; }
-    /* amp (format 16, gen_tables.py): the attack a square of its time to full (an even swell to the ear), hold (127:
-     * while the gate is open), decay (127: none) and release on note-off straight in dB to -60 at their times */
-    switch (t->astage) {
-    case 1:
-        if (t->dip) { t->aenv -= t->aenv / t->dip--; break; }   /* the last note out first, straight to silence in XF_N
-                                                                 * blocks (voice_trig) */
-        t->aph += T_AATK_INC[t->eff[P_ATK]];        /* (2^30 at most, twice: a word) */
-        t->aenv = t->eff[P_ATK] ? mulu_hi(t->aph, t->aph, 30) : t->aph;   /* 0: the Monomachine's straight 1 ms */
-        if (t->aph >= (1u << 30)) {
-            t->aenv = t->aph = 1u << 30;
-            t->astage = 2;
-            int h = t->eff[P_HOLD];                         /* v / 32 of a beat at the pattern's tempo, as the
-                                                             * Monomachine's (measured at 60, 120 and 240 BPM) */
-            t->hold = h == 127 ? -1 : (int32_t)((((uint32_t)h * HOLD_K) / hold_bpm + 128) >> 8);
-        }
-        break;
-    case 2:
-        if (t->hold < 0) { if (!t->gate) t->astage = 4; }
-        else if (t->let_go) t->astage = 4;                  /* a key let go ends the hold, as on the Monomachine */
-        else if (t->hold-- <= 0) t->astage = 3;
-        break;
-    case 3: {
-        if (t->let_go) { t->astage = 4; break; }            /* and the decay */
-        int32_t d8 = P8(t, P_DEC);
-        if (d8 < 127 * 256) t->aenv = mulu_hi(t->aenv, tq_u32(T_ADEC_COEF, d8), 31);
-        else if (!t->gate) t->astage = 4;
-        if (t->aenv < (1u << 15)) { t->aenv = 0; t->astage = 0; }
-        break;
-    }
-    case 4:
-        t->aenv = mulu_hi(t->aenv, tq_u32(T_ADEC_COEF, P8(t, P_REL)), 31);
-        if (t->aenv < (1u << 15)) { t->aenv = 0; t->astage = 0; }
-        break;
-    default:
-        t->aenv = 0;
-        break;
-    }
+    env_amp(t);
     env_park(t);
     /* filter: a straight attack, a straight decay to zero (127: stays), timed as the Monomachine's (measured) */
     if (t->fstage == 1) {
@@ -1356,6 +1347,7 @@ static void voice_trig(int ti, int note, int vel, int slide, unsigned skip)
         t->let_go = 0;
         t->sounding = 1;
         t->astage = 1;
+        t->amp_on = 1;                 /* (the Monomachine's envelope's note on: env_block) */
         /* every attack from silence, its whole time heard on every note (the owner's, 2026-11-18: one carried on from
          * where the last note was came in short, a note played soon after another). ATK 0: percussive, its 1 ms rise
          * the hit's edge, as bank A's drums have it; a slower attack over a note still heard first lets that note fall
