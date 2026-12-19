@@ -7,7 +7,7 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
-    date: "2026-12-19", title: "MONO4K: the Monomachine's own GND, FM+, SWAVE, VO-6 and RINGMOD machines",
+    date: "2026-12-19", title: "MONO4K: the Monomachine's own GND, FM+, SWAVE, VO-6, RINGMOD and DYNAMIX machines",
     items: [
       ["machines", "GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS and FX-RINGMOD are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The filter, the amp, SRR and the delay after them are still MONO2K's."],
       ["sound", "They run on through a trig as the Monomachine's do: a new note does not restart an oscillator, only FM+'s envelopes and SWAV-PULS's PW sweep with PWRS on. FM+ feedback turned up goes off the note and into noise as the original does."],
@@ -16,6 +16,8 @@ window.M2K_CHANGES = [
       ["machines", "VO-6 is the Monomachine's own arithmetic too, and whole: CONS now puts one of its twenty consonants in front of the vowel at each trig, CLEN sets its length and CVOL its level, and V-SW cuts the vowel after it. They were knobs that did nothing. CONS's names are in the Monomachine's order (TJ before TH)."],
       ["sound", "VO-6's vowel rises in 50 ms on a note after silence and keeps its level on a note played over another. Its formants, level and pitch read within 0.2 dB and 1 Hz of the Monomachine's."],
       ["sound", "They cost more: an FM+ track about twice what it did, GND-NOIS nearly twice, VO-6 about 1.6 times, FX-RINGMOD three to four times, the SWAVEs a little more. A pattern full of them fills the CPU sooner, and the guard then rests a track. Six POLY voices of VO-6 are about a third more than the FM-1 carries."],
+      ["machines", "FX-DYNMX is the Monomachine's own DYNAMIX compressor now, on its knobs' laws: GAIN reaches +48 dB (64 is +36), INP is as it is at 64, THRS runs from -75 to -4 dB of the mean level, REL from 2.5 to 150 ms. It follows the sound's mean power where MONO2K's followed its peaks, so a sound that is all spikes is squeezed less."],
+      ["patterns", "A pattern or a library sound with FX-DYNMX made before is turned to the new page once, as it is read: each knob to the nearest of the Monomachine's. A held note comes out within about 2 dB of what it was; a raw saw up to 12 dB louder. A pattern with FX-DYNMX saved by MONO4K is not read by MONO2K any more; every other pattern is saved as before."],
       ["screen", "To make room in the FM-1's flash for the Monomachine's tables, a machine's mark on SYN now moves in six frames, not twelve (as long a loop, each frame twice as long), and SWAV-SAW's mark no longer raises its teeth with the track's level."],
       ["patterns", "Nothing to convert. Patterns and sounds on these machines sound a little different: all of bank A uses them."],
     ],

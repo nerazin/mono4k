@@ -2117,14 +2117,15 @@ static int selftest(void)
                 FXPAT(M_FXD, M_GSIN, 0);
                 for (int s_ = 0; s_ < 16; s_ += 4) pat[fp].step[0][s_].note = 36;
                 pat[fp].kit[0][P_VOL] = 0;
-                pat[fp].kit[1][P_SYN + 4] = (uint8_t)(c ? 127 : 0);      /* RAT */
-                pat[fp].kit[1][P_SYN + 2] = 40;                          /* THRS */
-                pat[fp].kit[1][P_SYN + 5] = (uint8_t)(c ? 90 : 0);       /* GAIN */
+                /* (MONO4K: the Monomachine's page; the values MONO2K's test had, through dyn_knob) */
+                pat[fp].kit[1][P_SYN + 4] = dyn_knob(4, c ? 127 : 0);    /* RAT */
+                pat[fp].kit[1][P_SYN + 2] = dyn_knob(2, 40);             /* THRS */
+                pat[fp].kit[1][P_SYN + 5] = dyn_knob(5, c ? 90 : 0);     /* GAIN */
                 pat[fp].kit[0][P_DEC] = 37;                              /* 0.18 s (format 15's 30) */
-                /* the second and fourth hits 8 dB lower going in (INP 40 of 100): a DIST under 64 at the source lowered
-                 * them by 3 to 15 dB, as the sine's phase at the hit fell */
-                lk(&pat[fp], 1, 4, P_SYN + 7, 40);
-                lk(&pat[fp], 1, 12, P_SYN + 7, 40);
+                /* the second and fourth hits 8 dB lower going in (MONO2K's INP 40 of 100): a DIST under 64 at the
+                 * source lowered them by 3 to 15 dB, as the sine's phase at the hit fell */
+                lk(&pat[fp], 1, 4, P_SYN + 7, dyn_knob(7, 40));
+                lk(&pat[fp], 1, 12, P_SYN + 7, dyn_knob(7, 40));
                 fx_measure(fp, 0x3F, 2.0, kb, &pk, &rm);
                 int a0 = 0, a1 = 0;
                 int step = M2K_SR / 8;                                   /* a sixteenth at the blank's 120 bpm, in frames */
@@ -2132,7 +2133,7 @@ static int selftest(void)
                 spread[c] = 20 * log10((a0 + 1.0) / (a1 + 1.0));
             }
             printf("     FX-DYNAMIX: loud against soft %.1f dB at RAT 0, %.1f dB at RAT 127\n", spread[0], spread[1]);
-            CHECK(spread[1] < spread[0] - 6, "FX-DYNAMIX: brings a soft hit up to a loud one");
+            CHECK(spread[1] < spread[0] - 5 && spread[1] < 2, "FX-DYNAMIX: brings a soft hit up to a loud one");
             /* its quick attack (MACH_DEF's ATK) holds a note's first peak as it holds the next: one note from silence on
              * a plain SWAV-SAW (its high-pass leaves a spike at each of the saw's resets), the peak at its first reset
              * against its second. A block's gain ramped from the block before passed the first ~6-10 dB over */
@@ -5718,6 +5719,56 @@ static int selftest(void)
         printf("     format 26: as before %d, 26 %d, the knob's FDN %d, 27 %d, store %d\n", before, six, fdn, wide, kept);
         CHECK(before && six && fdn && wide && kept,
               "format: 26 the Move's reverb type (none: packed as before, byte for byte); 27 eight wide; a build without the type reads both, the byte passed over; a store keeps it");
+    }
+    {
+        /* MONO4K: FX-DYNMX is the Monomachine's own DYNAMIX, on its knobs' laws. A pattern as MONO2K packed it (no bit
+         * in its format byte) has its FX-DYNMX page and that track's locks turned as it is read (MONO2K's init to
+         * MACH_DEF's, a lock by dyn_knob, another track's left); packed again it carries the bit and is read as it is;
+         * a pattern with no FX-DYNMX packs as it always has. A store's FX-DYNMX sound: with the library's 'D' as it
+         * is, without it (MONO2K's store) turned */
+        static m2k_pattern_t q, r, r2;
+        static uint8_t d1[8192], d2[8192];
+        static const uint8_t OLD[8] = {20, 60, 64, 127, 64, 64, 0, 100};
+        m2k_init(70);
+        pat_init(&q, "DYN");
+        kit_default(&q, 0, M_SAW);
+        kit_default(&q, 1, M_FXD);
+        m_cpy(&q.kit[1][P_SYN], OLD, 8);
+        lk(&q, 1, 4, P_SYN + 7, 40); lk(&q, 1, 8, P_SYN + 2, 30); lk(&q, 0, 4, P_SYN + 2, 30);
+        int n = pat_pack_fmt(&q, d1);
+        int old = n > 0 && !(d1[1] & FMT_M4K) && pat_unpack(&r, d1, n) && !memcmp(&r.kit[1][P_SYN], MACH_DEF[M_FXD], 8);
+        int l7 = -1, l2 = -1, l0 = -1;
+        for (int i = 0; i < M2K_LOCKS; i++) {
+            const m2k_lock_t *l = &r.lock[i];
+            if (l->trk == 1 && l->step == 4 && l->param == P_SYN + 7) l7 = l->val;
+            if (l->trk == 1 && l->step == 8 && l->param == P_SYN + 2) l2 = l->val;
+            if (l->trk == 0 && l->step == 4 && l->param == P_SYN + 2) l0 = l->val;
+        }
+        old = old && l7 == dyn_knob(7, 40) && l2 == dyn_knob(2, 30) && l0 == 30 && l7 != 40 && l2 != 30;
+        int n2 = pat_pack(&r, d2);
+        int once = n2 == n && d2[1] == (d1[1] | FMT_M4K) && pat_unpack(&r2, d2, n2) && !memcmp(&r, &r2, sizeof r);
+        kit_default(&q, 1, M_GSIN);
+        n = pat_pack(&q, d1);
+        int plain = n > 0 && n == pat_pack_fmt(&q, d2) && !(d1[1] & FMT_M4K) && !memcmp(d1, d2, (size_t)n);
+        m2k_init(71);
+        kit_default(&q, 1, M_FXD);
+        m_set(&snd[9], 0, sizeof snd[9]);
+        s_cpy(snd[9].name, "SQZ");
+        snd[9].machine = M_FXD;
+        m_cpy(snd[9].kit, q.kit[1], P_COUNT);
+        m_cpy(&snd[9].kit[P_SYN], OLD, 8);
+        int sn = m2k_store_pack();
+        int mark = sn > 2 && store_buf[sn - 2] == 'D';
+        m2k_init(72);
+        int kept = m2k_store_unpack(sn) == 1 && snd[9].machine == M_FXD && !memcmp(&snd[9].kit[P_SYN], OLD, 8);
+        m2k_init(73);
+        int turned = m2k_store_unpack(sn - 2) == 1 && snd[9].machine == M_FXD && !memcmp(&snd[9].kit[P_SYN], MACH_DEF[M_FXD], 8);
+        printf("     FX-DYNMX's page: MONO2K's pattern turned %d (INP 40 to %d, THRS 30 to %d), once %d, none as before %d; the store's "
+               "mark %d, kept %d, MONO2K's turned %d\n", old, l7, l2, once, plain, mark, kept, turned);
+        CHECK(old && once && plain && mark && kept && turned,
+              "MONO4K: FX-DYNMX's page is the Monomachine's: MONO2K's patterns and sounds are turned once as they are read, a "
+              "pattern without it packs as before");
+        m2k_init(74);
     }
     /* POLY's voices: a lead takes VOIC tracks from itself, as many as there are (the last none), a track inside a lead's
      * voices waits; keys: a free voice first, past VOIC the oldest note's, a key held keeps its voice, a free one let go

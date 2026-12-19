@@ -205,7 +205,7 @@ static int pat_rvty(const m2k_pattern_t *p) { return (p->glob[G_RVTY] * (SRV_N +
  * one with a track on POLY (pat_poly), as 24 (1.10 reads 22 and before); one that plays the Move's reverb type
  * (pat_rvty, M2K_SPU), as 26 (the browser reads it, the type dropped); one that uses a track past the sixth (a build of
  * eight), as 21, or as 23 with the ADSR's, 25 with POLY, 27 with the type */
-static int pat_pack(const m2k_pattern_t *p, uint8_t *o)
+static int pat_pack_fmt(const m2k_pattern_t *p, uint8_t *o)
 {
     int own = 0, prb = 0;
     for (int t = 0; t < M2K_TRACKS; t++) { own |= p->glob[G_TLEN1 + t]; prb |= p->glob[G_TPRB1 + t]; }
@@ -222,6 +222,17 @@ static int pat_pack(const m2k_pattern_t *p, uint8_t *o)
     if (pat_wide(p)) return pat_pack_v(p, o, poly ? 25 : adsr ? 23 : 21);
 #endif
     return pat_pack_v(p, o, poly ? 24 : adsr ? 22 : prb ? 20 : own ? 19 : 18);
+}
+
+/* MONO4K: a pattern with an FX-DYNMX track says in its format byte (FMT_M4K over the format) that the track's page is
+ * the Monomachine's own: one without the bit is MONO2K's, turned once as it is read (dyn_m4k). MONO2K itself does not
+ * read a format with the bit; a pattern with no FX-DYNMX packs as it always has, byte for byte */
+#define FMT_M4K 0x20
+static int pat_pack(const m2k_pattern_t *p, uint8_t *o)
+{
+    const int n = pat_pack_fmt(p, o);
+    for (int t = 0; n && t < M2K_TRACKS; t++) if (p->machine[t] == M_FXD) o[1] |= FMT_M4K;
+    return n;
 }
 
 static uint8_t tune_v5(int v)
@@ -289,8 +300,9 @@ static void trck_past(m2k_pattern_t *p)
 static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
 {
     int n = 0;
-    if (len < 2 || o[0] != 'P' || o[1] < 1 || o[1] > 27) return 0;
-    int ver = o[1], stride = fmt_kit(ver);    /* before 3 a kit ended before the MOD effect, before 8 before the bank,
+    if (len < 2 || o[0] != 'P' || (o[1] & ~FMT_M4K) < 1 || (o[1] & ~FMT_M4K) > 27) return 0;
+    const int m4k = o[1] & FMT_M4K;    /* (MONO4K's: its FX-DYNMX pages the Monomachine's already) */
+    int ver = o[1] & ~FMT_M4K, stride = fmt_kit(ver);    /* before 3 a kit ended before the MOD effect, before 8 before the bank,
                                                * before 22 before the ADSR's three */
     /* before 15 no speeds, 18 no Grids, 19 no lengths of the tracks' own (0: each the pattern's, as they played), 20
      * no chances (0: every trig), 22 no ADSR (kit_v21: SUS 0, FSUS 0, FREL 32, as they played), 24 no POLY (0: none),
@@ -389,6 +401,7 @@ static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
     if (ver < 16) feel_v15(p);        /* the amp's and the LFOs' laws, the owner's */
     if (ver < 17) fx_v16(p);          /* the bus's effects rebuilt: the reverb, the sends, the glitch */
     if (ver < 18) grids_v17(p);       /* Grids: its map as a pattern starts it, no track following a lane */
+    if (!m4k) dyn_m4k(p);             /* MONO4K: FX-DYNMX took the Monomachine's page */
     pat_clamp(p, nt > M2K_TRACKS6);
 #if M2K_TRACKS > M2K_TRACKS6
     for (int t = nt; t < M2K_TRACKS; t++) track_blank(p, t);   /* (a pattern of six: those past it blank) */
@@ -874,6 +887,14 @@ static int snd_check(uint32_t len)
     return st_get(sh, 2, len) && sh[0] == 'A' && st_at + 3u * sh[1] <= len;
 }
 
+/* MONO4K: a library with an FX-DYNMX sound ends with 'D', 0 after 'A' (written with it then): its FX-DYNMX sounds are
+ * on the Monomachine's page. A store without the mark is MONO2K's: they are turned as it is read (dyn_kit_m4k) */
+static int snd_dyn(const m2k_sound_t *s)
+{
+    for (int i = 0; i < M2K_SOUNDS; i++) if (s[i].name[0] && s[i].machine == M_FXD) return 1;
+    return 0;
+}
+
 /* does a sound of a library (snd, or a copy of it: the Move's saver's) use the ADSR's three (an empty slot's kit is
  * never played) */
 static int snd_adsr(const m2k_sound_t *s)
@@ -1021,11 +1042,13 @@ static int store_pack_nk(int n, int k)
     sh[0] = 'R';                                        /* the notes they were made at */
     st_put(sh, 2);
     st_put(snd_root, sizeof snd_root);
-    if (snd_adsr(snd)) {                                   /* the ADSR's three, when a sound uses them */
+    const int dyn = snd_dyn(snd);
+    if (snd_adsr(snd) || dyn) {                            /* the ADSR's three, when a sound uses them (or 'D' follows) */
         sh[0] = 'A';
         st_put(sh, 2);
         for (int i = 0; i < M2K_SOUNDS; i++) st_put(&snd[i].kit[P_COUNT_V21], 3);
     }
+    if (dyn) { const uint8_t d[2] = {'D', 0}; st_put(d, 2); }   /* (MONO4K: its FX-DYNMX sounds the Monomachine's page) */
     return st_bad ? 0 : (int)st_at;
 }
 
@@ -1071,7 +1094,7 @@ int m2k_store_unpack(int len)
     if (ver >= 3 && st_get(sh, 2, n) && sh[0] == 'S') {   /* the sound library: the slots this build keeps */
         m_set(snd, 0, sizeof snd);
         m_set(snd_cat, 0, sizeof snd_cat);
-        int nr = 0, na = 0;                             /* the notes read; the ADSR's read */
+        int nr = 0, na = 0, nd = 0;                     /* the notes read; the ADSR's read; MONO4K's 'D' seen */
         for (int i = 0; i < sh[1]; i++) {
             m2k_sound_t tmp;
             m_set(&tmp, 0, sizeof tmp);
@@ -1100,9 +1123,11 @@ int m2k_store_unpack(int len)
                         for (int k = 0; k < 3; k++) snd[i].kit[P_COUNT_V21 + k] = a[k] > 127 ? 127 : a[k];
                         na = i + 1;
                     }
+                if (na && st_get(sh, 2, n) && sh[0] == 'D') nd = 1;
             }
         }
         for (int i = na; i < M2K_SOUNDS; i++) if (snd[i].name[0]) kit_v21(snd[i].kit);   /* (an empty slot's never plays) */
+        for (int i = 0; i < M2K_SOUNDS && !nd; i++) if (snd[i].machine == M_FXD) dyn_kit_m4k(snd[i].kit);
         for (int i = 0; i < M2K_SOUNDS; i++) {
             if (snd[i].name[0] && !snd_cat[i]) snd_cat[i] = (uint8_t)sound_guess(snd[i].machine, snd[i].kit, 127, 0);
             if (i >= nr) snd_root[i] = (uint8_t)root_guess(snd_cat[i]);

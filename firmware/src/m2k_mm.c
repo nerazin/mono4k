@@ -531,9 +531,16 @@ static inline mm_acc mm_rnd(mm_acc a)
 static int mm_clb(mm_acc a)
 {
     if (!a) return 0;
-    const uint64_t u = (uint64_t)a << 8, s = u >> 63;
+    uint64_t u = (uint64_t)a << 8;
+    if (u >> 63) u = ~u;               /* (the bits like the sign: leading zeros now, 56 of them at most) */
     int n = 0;
-    while (n < 56 && ((u >> (63 - n)) & 1) == s) n++;
+    uint32_t v = (uint32_t)(u >> 32);
+    if (!v) { v = (uint32_t)u; n = 32; }
+    if (!(v >> 16)) { n += 16; v <<= 16; }
+    if (!(v >> 24)) { n += 8; v <<= 8; }
+    if (!(v >> 28)) { n += 4; v <<= 4; }
+    if (!(v >> 30)) { n += 2; v <<= 2; }
+    if (!(v >> 31)) n += 1;
     return 9 - n;
 }
 static inline mm_acc mm_normf(mm_acc a, int s) { return s >= 0 ? a >> (s > 63 ? 63 : s) : mm_shl(a, -s); }
@@ -1510,10 +1517,9 @@ static void mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t a
  * INP^2 x 4; the louder side's power through a one-pole (RMS); the gain's target 2^-(RAT x (level - THRS)) in log2; the
  * gain after it a sample at a time, with ATK's one-pole, or REL's on a sample where the target has risen; out
  * (1 - MIX) x dry + MIX x (1 + 255 GAIN^2) x gain x dry. From its start the gain rises from 0, as the unit's.
- * NOT CALLED YET: held to the core by host/m2k_mm_test.c, but m2k_dsp.c still plays MONO2K's FX-DYNMX. The unit's
- * knobs mean other things than MONO2K's on the same page (GAIN 64 is +36 dB here, +12 there; INP's unity 64, not 100;
- * another detector), so every FX-DYNMX track saved so far would come out wrong, most much louder: it waits for the
- * owner's word on converting them (a new pattern format) or not (CLAUDE.md, MONO4K) */
+ * Its knobs mean other things than MONO2K's FX-DYNMX's did on the same page (GAIN 64 is +36 dB here, +12 there; INP's
+ * unity 64, not 100; another detector): a pattern or a sound saved before is turned as it is read (m2k_factory.c's
+ * dyn_m4k) */
 typedef struct {
     mm_acc power;                      /* the detector's smoothed power */
     int32_t gain, target;              /* the gain at the end of the last block, and the last sample's target */

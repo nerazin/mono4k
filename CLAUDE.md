@@ -90,12 +90,29 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   (`SAW_TEETH`, `SAW_MASK`) 24, `T_WAVES` 16. What to cut is the owner's to say; nothing was cut. The pool: 338,230 B of
   344,064 (MONO2K 325,940: `ens_mem` at 32 bits took 12,288), .bss 58,818 of 98,304, the platform's own share of
   both not counted.
-- FX-DYNAMIX is ported (`mm_dx_block`, hash-identical to the core's, its two tables too; five of seven planted bugs
-  caught, the two missed one LSB in a constant of the gain's law) but **not called**: the unit's knobs mean other
-  things than MONO2K's FX-DYNMX's on the same page (GAIN 64 +36 dB against +12, INP's unity 64 against 100, another
-  detector, MONO2K's INIT kit 20 60 64 127 64 64 0 100 at full scale at once), so it needs a conversion of the
-  patterns saved so far, a new format, or the owner's word to do without. Wired in a trial (as FX-RING: `tvol`,
-  `RG_IN`, the source's PAN, one side at PAN 64) it ran; the self-test's FX-DYNAMIX cases are MONO2K's laws'.
+- FX-DYNAMIX is the unit's (`mm_dx_block`, hash-identical to the core's, its two tables too; five of seven planted
+  bugs caught, the two missed one LSB in a constant of the gain's law), switched in at the owner's "With a
+  conversion". Its knobs mean other things than MONO2K's FX-DYNMX's did on the same page, so:
+  - **the format**: a pattern with an FX-DYNMX track packs with `FMT_M4K` (0x20) over its format byte (`pat_pack`;
+    `pat_pack_fmt` is MONO2K's choice of 18 .. 27, untouched), and `pat_unpack` turns one without the bit once
+    (`dyn_m4k`, m2k_factory.c: the kit's eight and that track's locks through `MM_DXC_*`, tools/gen_mm.c). MONO2K
+    does not read a format with the bit; a pattern with no FX-DYNMX packs byte for byte as before. A library's
+    FX-DYNMX sounds: the store ends with `'D', 0` after `'A'` (written with it then; move/m2k_move.c's saver too),
+    and a store without it has them turned (`dyn_kit_m4k`). No store version, no FACTORY_REV (bank A and the library
+    have no FX-DYNMX).
+  - **the mapping** (measured on both engines, `build/dbg_conv.c` in the session, not kept): INP and the level out
+    exact (the same within 0.1 dB with no squeeze); THRS 12 dB down for the 24 bits and 3 for the unit's mean power
+    against MONO2K's peak; RAT and GAIN by their laws; ATK and REL by their time constants (the unit's REL stops at
+    150 ms: MONO2K's past 54 all 127); RMS to 64 .. 90 (at 0 the unit's detector follows a bass note's half cycles).
+    A held sine comes out within 2.3 dB of MONO2K's over six settings; a raw SWAV-SAW (all spikes at its resets)
+    12 dB louder under a hard squeeze: the unit's reads the power, MONO2K's read the peaks. Not the same sound.
+  - **its input** is `tout` (after the amp, ahead of VOL and LEV), as MONO2K's FX-DYNMX: a source at VOL 0 is out of
+    the mix and still squeezed, which every FX-DYNMX pattern leans on. The unit's hears the track after its VOL and
+    LEVEL and takes it out of the mix by its routing, which MONO2K has not (FX-RING does read `tvol`).
+  - MACH_DEF and the INIT sound are MONO2K's, turned (27 127 54 127 112 14 64 38). A track costs 602 a sample
+    (MONO2K's 387), 959 with its source panned (`T_MCOST` 505, `C_DYN2`); `mm_clb` is a binary search now (it ran a
+    sample at a time here). The self-test: FX-DYNAMIX's cases on the unit's page through `dyn_knob`, and the
+    conversion's own (pattern, locks, once, the store's mark).
 - FX-CHORUS cannot be the unit's as things are: its two lines are 2 x 2048 words of 24 bits, 16 KB a track, 96 KB
   for six, and the pool has 5.8 KB left (the lines never hold the same, even at WID 0: no sharing).
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),

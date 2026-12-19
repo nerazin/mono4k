@@ -1233,7 +1233,8 @@ static const uint8_t MACH_DEF[M_COUNT][8] = {
     /* SWAV-PUL */ {0, 0, 0, 0, 64, 0, 0, 64},     /* the Monomachine's init: the square alone */
     /* FX-CHORS */ {40, 50, 30, 64, 64, 64, 127, 100}, /* MONO2K's own: a slow chorus, half wet, no feedback */
     /* FX-RING  */ {0, 0, 0, 127, 0, 0, 0, 64},      /* a sine carrier, INP 64 (the Monomachine's init, but all wet: its MIX 0 is dry) */
-    /* FX-DYNMX */ {20, 60, 64, 127, 64, 64, 0, 100}, /* a quick attack, 4:1-ish over -30 dB */
+    /* FX-DYNMX */ {27, 127, 54, 127, 112, 14, 64, 38}, /* a quick attack, 4:1-ish over -30 dB (MONO2K's 20 60 64 127 64 64
+                                                         * 0 100 on the Monomachine's page: dyn_m4k) */
     /* GND-NOIS */ {0, 0, 0, 0, 0, 0, 0, 64},     /* the Monomachine's init: white, in the middle */
     /* DRM-KICK */ {0, 44, 26, 21, 0, 64, 0, 16},  /* the LXR's init kick: a sine swept x4.8 over 38 ms; a little click */
     /* DRM-SNAR */ {40, 81, 14, 127, 61, 64, 0, 6},  /* its snare: a triangle swept x14, noise at 22 kHz, half and half;
@@ -1305,7 +1306,7 @@ static const struct { uint8_t home; const uint8_t *kv; } MACH_INIT[M_COUNT] = {
      * punched and held, turned to metal; at the basses' octave, as they were made */
     [M_FXC] = {48, KV(SB, 60, SD, 127, SF, 127, SG, 100, SH, 127, P_DEC, 127, P_REL, 100, P_GATE, 127, P_LEVL, 127,
                       P_VOL, 127)},
-    [M_FXD] = {48, KV(SA, 70, SB, 30, SC, 50, SE, 120, SF, 100, P_WDTH, 48, P_DEC, 127, P_REL, 100, P_GATE, 127,
+    [M_FXD] = {48, KV(SA, 99, SB, 95, SC, 42, SE, 122, SF, 22, SG, 64, SH, 38, P_WDTH, 48, P_DEC, 127, P_REL, 100, P_GATE, 127,
                       P_LEVL, 127, P_VOL, 78)},
     [M_FXR] = {48, KV(P_PTCH, 70, P_DEC, 127, P_REL, 100, P_GATE, 127, P_LEVL, 127, P_VOL, 82)},
 };

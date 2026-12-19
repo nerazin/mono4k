@@ -413,6 +413,28 @@ static int sid_val(int prm, int v)
  * BRTH to VOIC (the noise's share alike), V-SW off, no consonant, CLEN CVOL TUNE in the middle. A VOWL lock becomes
  * VOC1's, a BRTH lock VOIC's, the others go (their knobs are gone); an LFO on VOWL stays on VOC1, one on BRTH moves to
  * VOIC, one on the rest stops */
+/* MONO4K: FX-DYNMX became the Monomachine's own DYNAMIX (m2k_mm.c), whose knobs mean other things than MONO2K's on the
+ * same page. A kit's eight from MONO2K's laws to the nearest of the unit's (tools/gen_mm.c's MM_DXC_*, a table a knob;
+ * MIX as it is) */
+static uint8_t dyn_knob(int k, int v)
+{
+    static const uint8_t *const T[8] = {MM_DXC_ATK, MM_DXC_REL, MM_DXC_THRS, 0, MM_DXC_RAT, MM_DXC_GAIN, MM_DXC_RMS, MM_DXC_INP};
+    return T[k] ? T[k][v & 127] : (uint8_t)(v & 127);
+}
+static void dyn_kit_m4k(uint8_t *k) { for (int i = 0; i < 8; i++) k[P_SYN + i] = dyn_knob(i, k[P_SYN + i]); }
+/* a pattern saved before (pat_unpack: its format byte without MONO4K's bit): its FX-DYNMX tracks' pages and their locks */
+static void dyn_m4k(m2k_pattern_t *p)
+{
+    for (int t = 0; t < M2K_TRACKS; t++) {
+        if (p->machine[t] != M_FXD) continue;
+        dyn_kit_m4k(p->kit[t]);
+        for (int i = 0; i < M2K_LOCKS; i++) {
+            m2k_lock_t *l = &p->lock[i];
+            if (l->trk == t && l->param >= P_SYN && l->param < P_SYN + 8) l->val = dyn_knob(l->param - P_SYN, l->val);
+        }
+    }
+}
+
 static void vox_v13(m2k_pattern_t *p)
 {
     for (int t = 0; t < M2K_TRACKS6; t++) {
