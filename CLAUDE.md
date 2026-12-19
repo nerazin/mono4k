@@ -29,18 +29,21 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 - `firmware/src/m2k_mm.c` (in the unity build before `m2k_dsp.c`): the Monomachine's arithmetic (`mm_acc`, 24-bit
   words in 56-bit accumulators, `mm_mpy` / `mm_mpysu` out of line as every 64-bit product) and the machines ported so
   far: GND-SIN (`mm_sin`), GND-NOIS (`mm_nois`), FM+STAT / PAR / DYN (`mm_fm_block`), SWAV-SAW / PULS / ENS
-  (`mm_sw_block`, ENS's chorus `mm_chorus`), FX-RINGMOD (`mm_ring_block`). `mach_block` gives them the knobs as block
+  (`mm_sw_block`, ENS's chorus `mm_chorus`), VO-6 (`mm_vo_block`: consonants and V-SW too), FX-RINGMOD
+  (`mm_ring_block`). `mach_block` gives them the knobs as block
   words (`P8 << 8`) and the pitch as the kernel's index (`mm_pitch`: a whole note lands on the unit's own index) and
   hands the chain their 24 bits (`MM_OUT`, `mmo`; a stereo machine's side in `mms`; `mm_machine(m)`: the chain's input
   is then `mul_sh(.., dh, 30)`, GND-SIN's quarter of full scale being blk's 32767). A track's state is `trk_t.mm`;
-  `mm_trig` hands FM+ and SWAV-PULS their trig. They run on through a trig: none arms the `xf` crossfade (DIGI-WAV and
+  `mm_trig` hands FM+, SWAV-PULS and VO-6 their trig. They run on through a trig: none arms the `xf` crossfade (DIGI-WAV and
   SID's PWRS still do).
 - Tables: `tools/gen_mm.c` -> `firmware/gen/m2k_mm_tables.h` (the sine's 48-bit recurrence, the pitch table and its
-  LSB mask, TONE, the decay, SWAVE's leak, DC blocker, detune and intervals).
+  LSB mask, TONE, the decay, SWAVE's leak, DC blocker, detune and intervals; VO-6's formant cosines, its four
+  resonators' input gains (6272 words) and its follower's logarithm: 32 KB).
   `cc -O2 -o build/gen_mm tools/gen_mm.c -lm && build/gen_mm > firmware/gen/m2k_mm_tables.h`. `MM_IMPULSE` is a literal
   in `m2k_mm.c` (copied, above).
 - Proof: `host/m2k_mm_test.c` (check.sh): 40,000 blocks of any block words, pitches and trigs a machine, its output's
-  hash the mono-gnd-clap / -fm- / -swave- / -ringmod-clap core's (`GOLD`; `-DM2K_MM_REF` with those cores on the include
+  hash the mono-gnd-clap / -fm- / -swave- / -ringmod-clap core's, VO-6's the mono-super-clap core's
+  (`cores/mono_vo6.h`; its amp level any, its trigs thick and thin, its tables hashed word by word) (`GOLD`; `-DM2K_MM_REF` with those cores on the include
   path prints it: a new reference needs its `*_tables()` called there). An exact shortcut (one product of a difference
   for two of one coefficient, a shift for x 1/2, a zero gain's product left out, RINGMOD's second side left out while
   it is the first's) is fine while the hashes hold; anything else is an approximation and is said so here.
@@ -51,25 +54,37 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   unit's quarter sine at that track's `tpan`, its EXT the track before that one (the unit's is its audio input), and
   at PAN 64 one side stands for both (the unit's two differ by 1.3 % there); a stereo machine's side is panned as the
   unit pans it (each side by its gain; MONO2K added it alike on both) but through MONO2K's chain; GND-SIN with any of
-  MONO2K's own FOLD .. HARM on is 16-bit.
+  MONO2K's own FOLD .. HARM on is 16-bit. VO-6 reads the amp's envelope: MONO2K's here, as the last block left
+  it (`aprev`), and through an attack over a note still heard no less than that note's level (`afloor`: the unit's
+  attack rises from where it is, MONO2K's falls to silence first, which would start the vowel's 50 ms rise again);
+  it rests with its track (the unit's runs on: `mm_idle` leaves its vowel at 0, as the unit's amp at 0 does); and it
+  starts from a clean memory at SET MACHINE (the unit keeps the last machine's: the 150 ms fade MONO2K measured and
+  modelled at every trig is that, regress.py's vo47 onset; MONO2K's VO_UPT, VO_GL and its compressor are gone).
 - Cost (`m2k_draw --library`, Mac instructions a sample, a sound of each; MONO2K's in brackets): GND-SIN 398 (352),
   GND-NOIS 604 (313), FM+DYN 783 (349), FM+STAT 806 (404), FM+PAR 1040 (449), SWAV-SAW 448 (391), SWAV-PULS 519 (386),
-  SWAV-ENS 252 .. 950 (249 .. 892); FX-RING's machine alone 644, 982 with the track before it panned (MONO2K's ~80).
+  SWAV-ENS 252 .. 950 (249 .. 892), VO-6 975 .. 1150 (615 .. 800; 260 of it the consonant's four resonators, which
+  the unit runs on noise all the time: resting them while no consonant sounds would not be exact); FX-RING's machine
+  alone 644, 982 with the track before it panned (MONO2K's ~80).
   `T_MCOST` holds them. `m2k_draw --cpu`, one core / the wall: A01 2168 / 1298, A02 3786 / 2174, A03 3917 / 2097, A04
   4597 / 2404, DENSE 5875 / 3159 (MONO2K 1.13: 2067 / 1232, 2868 / 1648, 3431 / 1954, 4074 / 2239, 5398 / 2921).
-  Flash +80 KB, RAM +17 KB (armv7m object: 634 -> 714 KB, 2108 -> 2125 KB; `ens_mem` is 32-bit now, +12 KB of pool).
+  Bank A and DENSE have no VO-6: the same with it. Six POLY voices of VO-6 are ~134 % of the FM-1 (`--poly-cpu` P6
+  VO6 7522 / 4081; the guard bench's POLY traces scaled to their stated loads again, 0.86 and 1.42).
+  Flash +124 KB, RAM +16 KB (armv7m object: 634 -> 758 KB, 2108 -> 2124 KB; `ens_mem` is 32-bit now, +12 KB of pool).
 - What cannot be exact on the FM-1, measured the same way (a whole exact track is 1250 .. 2900 a sample with the
   products inline, MONO2K's 300 .. 450; the FM-1 holds about 5000 for all six and the bus): the filter with EQ and DIST
   1002 (mono), the delay 479 and 131 KB a track, SRR 312. They stay MONO2K's measured models. The amp's envelope (80)
   and the pitch glide would fit; they are MONO2K's own laws since format 16 and need a format conversion: not done.
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
-  VO-6 (848), FX-CHORUS (627), FX-DYNAMIX (455), DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
+  FX-CHORUS (627), FX-DYNAMIX (455), DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
 - The fidelity suite on them (`regress.py check`): 835 PASS, 76 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Nineteen
   known gaps closed (FM+ feedback off the note; SWAV-SAW's subs, SWAV-ENS's WAVE 127 and its chorus, SWAV-PULS's PWAD
   sweep, which is the unit's wrap again, not MONO2K's bounce; FX-RING's carrier); three new XFAILs with their reasons
   in `regress.py` (two FM+ cases whose reasons are a reading, not measured: phases that run on, the unit's MIDI
-  latency; one delay band on the new noise sequence).
-- Pitfalls met: a compiler may define `unix`, `near`, `far` (emcc does `unix`); an input array a shortcut skips must
+  latency; one delay band on the new noise sequence). VO-6's group: its formants within 1 Hz (F2 at VOC2 8: 2), its
+  levels within 0.2 dB, its pitch to the hundredth; its onset case stays XFAIL, the gap wider, the reason new (above).
+- Pitfalls met: CONS's names were in another order than the unit's (TJ before TH: `T_VO_CONS`); a machine's cost
+  changed moves the guard bench's traces that name a load (scale them back); a compiler may define `unix`, `near`,
+  `far` (emcc does `unix`); an input array a shortcut skips must
   still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
 - Never built for the FM-1 or run on one (no JieLi toolchain on the machine it was written on): the package, its
   `mul64_check`, the image's size against the 581 KB slot, the RAM against 96 KiB + 336 KiB, and the real CPU load are
@@ -476,6 +491,7 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   where MONO2K's starts at zero as calibrated; run free on legato alone it moved bank A's basses against their kicks
   (A04 0.8 dB louder), so it crossfades too. A fresh note, an ATK 0 hit over a quiet tail and the drums restart as they
   did. FX-DYNMX's compressor and VO-6's gain follow on through such a trig (VO-6's new vowel glides 11.6 ms, `VO_GL`);
+  (MONO4K: VO-6 is the unit's own arithmetic now, `VO_GL` and `VO_UPT` gone: "MONO4K" above)
   a fresh VO-6 note rises 4 x as fast as the Monomachine's fade (`VO_UPT`: a 1/16 at 120 at its level by ~40 ms;
   `vo47_lv_064_064` XFAIL, the owner's departure). An accent coming or going on a sounding note ramps across its block
   (a pre-pass in `track_block` on that block alone: what VOL scales, by acc_i / acc). A silent delay line takes its time

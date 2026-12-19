@@ -7161,10 +7161,10 @@ static int selftest(void)
               "cuts or rests while another can be; a chord keeps its last voice");
     }
     {
-        /* 1.6.2: VO-6 faded in from near silence at every trig, as the Monomachine's (~150 ms to its level at C3): a
-         * legato note was cut and a 1/16 came out quiet. A fresh note now rises 4 x as fast (VO_UPT), so from 50 ms each
-         * 20 ms is within 3 dB of the held level on the vowels and notes that took longest (it was 6 .. 35 dB under);
-         * a legato trig keeps its level (it fell 30 dB) */
+        /* MONO4K: VO-6 is the Monomachine's own arithmetic (m2k_mm.c). A fresh note's vowel rises straight in 50 ms
+         * (its v_atk; the 150 ms fade MONO2K measured is the unit's first note after an assign, regress.py vo47), so
+         * from 50 ms each 20 ms is within 3 dB of the held level; a trig over a note still heard keeps its level (the
+         * amp's fall to silence before MONO2K's attack is not the unit's: VO-6 reads the old note's level through it) */
         static const uint8_t VV[6][3] = {{64, 64, 48}, {64, 64, 60}, {64, 64, 84}, {0, 0, 84}, {127, 127, 84}, {24, 100, 84}};
         const int frames = 3 * M2K_SR / 4 / M2K_SUB * M2K_SUB;
         int16_t *a = malloc((size_t)frames * 4);
@@ -7182,9 +7182,21 @@ static int selftest(void)
         lg_run(M_VOX, KV(P_SYN + 3, 0), 48, 48, 100, 0, -1, at, frames, a);
         double leg = 10 * log10(ms_of(a, at + 441, at + 1323) / ms_of(a, at - 882, at));
         free(a);
+        /* MONO4K: CONS CLEN CVOL reach the machine. S at CVOL 127: its hiss stands in front of the vowel (the high
+         * band's share of the first 70 ms many times the bare vowel's), and the vowel waits for it (CLEN 64: ~90 ms) */
+        double hs[2], lv[2];
+        for (int c = 0; c < 2; c++) {
+            lg_run(M_VOX, KV(P_ATK, 0, P_SYN + 3, 0, P_SYN + 4, c ? 88 : 0, P_SYN + 5, 64, P_SYN + 6, 127), 48, 48, 100, 0,
+                   -1, -1, frames, a);
+            hs[c] = hf_energy(a, M2K_SR / 100, 7 * M2K_SR / 100) / (ms_of(a, M2K_SR / 100, 7 * M2K_SR / 100) + 1e-9);
+            lv[c] = 10 * log10(ms_of(a, 3 * M2K_SR / 100, 7 * M2K_SR / 100) / ms_of(a, M2K_SR / 2, frames) + 1e-12);
+        }
+        printf("     VO-6's S: the high band's share of the first 70 ms %.1f x the bare vowel's; the level there %+.1f dB "
+               "under the vowel's (bare %+.1f)\n", hs[1] / hs[0], lv[1], lv[0]);
+        CHECK(hs[1] > 4 * hs[0] && lv[1] < lv[0] - 6, "VO-6: CONS's consonant sounds in front of the vowel (CLEN, CVOL)");
         printf("     VO-6: a fresh note from 50 ms at most %+.1f dB off its level; legato %+.1f dB\n", low, leg);
         CHECK(fabs(low) < 3.0 && fabs(leg) < 1.5, "VO-6: a fresh 1/16 at 120 reaches its level (from 50 ms); a legato trig "
-                                                   "keeps it, its new vowel gliding in");
+                                                   "keeps it");
     }
     {
         /* 1.6.2: the delay's time glided from the last one even on a silent line; in the slowed clock (a time past the
@@ -7369,7 +7381,7 @@ static int selftest(void)
                 if (k) {
                     trk_t *t = &trk[1];
                     m_set(t->ph, 0, sizeof t->ph); m_set(t->ms, 0, sizeof t->ms); m_set(t->gn, 0, sizeof t->gn);
-                    m_set(t->vo, 0, sizeof t->vo); m_set(&t->vohp, 0, sizeof t->vohp); t->vo_pw = 0; t->vo_g = 0;
+                    m_set(t->vo, 0, sizeof t->vo);
                     m_set(ens_mem[1], 0, sizeof ens_mem[1]);
                     mach_trig(t, b, 0);
                 }

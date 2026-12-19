@@ -395,11 +395,11 @@
 10.5393
 ],
 "vo6:vo47_lv_064_064:vo_onset:{\"at\": [0.02, 0.05, 0.08, 0.11, 0.15]}": [
-17.8194,
-23.3653,
-16.7562,
-10.825,
-0.1705
+29.3075,
+24.6384,
+17.2914,
+10.9452,
+0.0878
 ]
 },
 "note": "MONO2K's error against the reference per known gap (regress.py gaps); differences only"

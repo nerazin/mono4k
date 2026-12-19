@@ -38,7 +38,7 @@ M = [
  ("a cascade: a step's saving not credited", U,
   "    grd.credit += grd_saving(t, dly);",
   "    grd.credit += 0 * grd_saving(t, dly);",
-  ["dense"], "no cascade"),
+  ["dense", "poly6x"], "no cascade"),     # (MONO4K: DENSE's dearer machines no longer step twice at 100 %; poly6x does)
  ("a cascade: no wait after a step", U,
   "#define GRD_SETTLE 4 ",
   "#define GRD_SETTLE 0 ",

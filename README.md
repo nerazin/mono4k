@@ -7,10 +7,10 @@ ported by hand from OS 1.32B's DSP code and proven bit for bit against it (the
 
 | | |
 |---|---|
-| Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS (and its chorus's arithmetic), FX-RINGMOD (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
-| Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; SWAV-ENS's chorus runs before the filter and the amp, not after; FX-RINGMOD hears the track before it out of MONO2K's chain, and its EXT is the track before that one (the FM-1 has no audio input) |
+| Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS (and its chorus's arithmetic), VO-6 (its consonants and V-SW too), FX-RINGMOD (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
+| Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; SWAV-ENS's chorus runs before the filter and the amp, not after; FX-RINGMOD hears the track before it out of MONO2K's chain, and its EXT is the track before that one (the FM-1 has no audio input); VO-6 reads MONO2K's amp envelope where the Monomachine's reads its own, and rests with its track |
 | Still MONO2K's models | the filter, EQ and DIST, the amp's envelope, SRR, the delay, the LFOs: the Monomachine's own cost 3 to 5 times what the FM-1 has for six tracks |
-| Not ported yet | SID-6581, VO-6, DIGI-WAV, FX-CHORUS, FX-DYNAMIX |
+| Not ported yet | SID-6581, DIGI-WAV, FX-CHORUS, FX-DYNAMIX |
 | Copied from the OS | one table, with the owner's OK: the oscillators' 515-word band-limited impulse (no formula gives it) |
 | Not verified | never built for or run on an FM-1 |
 
@@ -123,7 +123,7 @@ cc -O2 -Wall -Wno-unused-function -Ifirmware/src -Ifirmware/gen -o build/host/m2
    Felucca's yardstick on paper), and a store that survives a power cut during a save (two slots in the flash).
 2. **Calibration against the Monomachine**, machine by machine: levels, spectra, the machines' own envelopes. The amp
    envelope, SWAV-SAW, SWAV-PUL, SWAV-ENS, the three FM+, SID-6581, GND-SIN, GND-NOIS, FX-RING, VO-6's voice and the
-   whole track chain are done (below); VO-6's consonants and V-SW's switch are next. Driven hard, all of them meet its
+   whole track chain are done (below); VO-6's consonants and V-SW's switch came with MONO4K's port of the machine. Driven hard, all of them meet its
    ceilings.
 3. More machines (DPRO-BBOX, FX-REVERB and the rest of the FX family) and songs.
 
@@ -230,7 +230,8 @@ Done so far, all measured on OS 1.32B:
   fundamental at 127): harmonics past the 15th. A ring saved at INP 100 drives its input harder than before. DYNAMIX (ATK REL THRS MIX | RAT GAIN RMS INP): a compressor on each block's peak and RMS (RMS the blend),
   followed in log2, over a threshold of −60..0 dB by a ratio of 1:1..20:1 (a limiter at 127), made up by up to 24 dB,
   MIX parallel. The self-test holds what each does.
-- **VOX-6** on VO-6's page (`tools/ref/chain_vo47.spec`, group `vo6`; VOC1 VOC2 V-SW VOIC | CONS CLEN CVOL TUNE,
+- **VOX-6** (MONO4K: the Monomachine's own arithmetic now, consonants and all; what follows is how MONO2K had
+  modelled it) on VO-6's page (`tools/ref/chain_vo47.spec`, group `vo6`; VOC1 VOC2 V-SW VOIC | CONS CLEN CVOL TUNE,
   format 14, `vox_v13`), measured on the OS as a cascade formant voice: an impulse a period (a flat spectrum) and white
   noise crossfaded by VOIC (measured every 4), a 188 Hz high-pass, four resonators in series, F1 on VOC1 (187 .. 705
   Hz), F2 on VOC2 (451 .. 2757 Hz), F3 2495 and F4 3527 Hz fixed, widths 101 63 127 246 Hz (its spectra within 1.7 dB);

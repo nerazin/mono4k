@@ -187,9 +187,11 @@ static const trace_t TR[] = {
     {"dense110", "DENSE at 110 %: over", 4, .from = 1.1, .to = 1.1},
     {"rest-t3", "DENSE at 110 %, REST T3", 4, .from = 1.1, .to = 1.1, .rest = 3},
     {"rest-none", "DENSE at 110 %, REST NONE", 4, .from = 1.1, .to = 1.1, .rest = 7},
-    {"poly6", "a POLY lead of six VO-6 voices, its chords from the steps (a beat each), at ~115 %", 5, .from = 1.15, .to = 1.15},
-    {"poly6keys", "the same six held on the keys, at ~115 %", 6, .from = 1.15, .to = 1.15},
-    {"poly6x", "the six from the steps at ~190 %: more than voices can save", 5, .from = 1.9, .to = 1.9},
+    /* (MONO4K: VO-6 is the Monomachine's own, dearer: six of its voices are ~134 % of the FM-1 as they are, the same
+     * loads as before by a smaller scale) */
+    {"poly6", "a POLY lead of six VO-6 voices, its chords from the steps (a beat each), at ~115 %", 5, .from = 0.86, .to = 0.86},
+    {"poly6keys", "the same six held on the keys, at ~115 %", 6, .from = 0.86, .to = 0.86},
+    {"poly6x", "the six from the steps at ~190 %: more than voices can save", 5, .from = 1.42, .to = 1.42},
 };
 #define NTR ((int)(sizeof TR / sizeof TR[0]))
 

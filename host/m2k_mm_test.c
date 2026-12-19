@@ -7,10 +7,14 @@
  * stimulus (GOLD: from those cores, which are proven sample for sample against the Monomachine's OS 1.32B in an
  * emulator). SWAV-ENS's goes on through its chorus, at PAN 64, both sides hashed; FX-RINGMOD hears noise at any level,
  * another on each side, or for stretches of 256 blocks the same on both (MONO4K then works out one side, once the two
- * sides' memories are alike), both sides hashed. M2K_MM_REF builds the other side, with the cores' folders on the
+ * sides' memories are alike), both sides hashed. VO-6 reads the track's amp envelope: full, silent, any level, or one
+ * under its 1/256 (where the vowel's level follows it), a new one every eighth block; its trigs come thick for 2048
+ * blocks, then one in 512 for 2048, so that every consonant also plays out; and its three tables are hashed entry by
+ * entry (one LSB in one of 6272 gains is seldom heard in a random run). M2K_MM_REF builds the other side, with the cores' folders on the
  * include path, and prints GOLD:
  *   cc -O2 -w -DM2K_MM_REF -DGOLD_HERE=0 -I ../mono-fm-clap/source -I ../mono-gnd-clap/source \
- *      -I ../mono-swave-clap/source -I ../mono-ringmod-clap/source -o build/mm_ref host/m2k_mm_test.c -lm
+ *      -I ../mono-swave-clap/source -I ../mono-ringmod-clap/source -I ../mono-super-clap/source/cores \
+ *      -o build/mm_ref host/m2k_mm_test.c -lm
  * Exit 1 on a difference. */
 #include <stdint.h>
 #include <stdio.h>
@@ -19,15 +23,17 @@
 #include "mono_fm.h"
 #include "mono_swave.h"
 #include "mono_ringmod.h"
+#include "mono_vo6.h"
 #else
 #include "m2k_core.c"
 #endif
 
 #define BLOCKS 40000
 #ifndef GOLD_HERE
-#define GOLD_HERE 0xfc2b0cd0, 0xab8de6fa, 0x1380c0be, 0x5e2db3aa, 0xd1828d89, 0x36351a03, 0x04666dd0, 0x69f4ab15, 0xf7abfc48
+#define GOLD_HERE 0xfc2b0cd0, 0xab8de6fa, 0x1380c0be, 0x5e2db3aa, 0xd1828d89, 0x36351a03, 0x04666dd0, 0x69f4ab15, 0xf7abfc48, \
+    0xfebfff00, 0x299b6b0e
 #endif
-#define NM 9
+#define NM 11
 static const uint32_t GOLD[NM] = {GOLD_HERE};
 
 static uint32_t rs;
@@ -39,20 +45,35 @@ static void hash(const int32_t *x, int n)
         for (int b = 0; b < 3; b++) h = (h ^ (((uint32_t)x[i] >> (8 * b)) & 255u)) * 16777619u;
 }
 
-/* machine k: 0 GND-SIN, 1 GND-NOIS, 2 FM+STAT, 3 FM+PAR, 4 FM+DYN, 5 SWAV-SAW, 6 SWAV-PULS, 7 SWAV-ENS, 8 FX-RINGMOD */
+/* machine k: 0 GND-SIN, 1 GND-NOIS, 2 FM+STAT, 3 FM+PAR, 4 FM+DYN, 5 SWAV-SAW, 6 SWAV-PULS, 7 SWAV-ENS, 8 FX-RINGMOD,
+ * 9 VO-6 */
 static uint32_t run(int k)
 {
-    int32_t syn[8], pitch = 0x2800, x[2][16];
+    int32_t syn[8], pitch = 0x2800, x[2][16], amp = 0x7fffff;
     rs = 1234567u + (uint32_t)k;
     h = 2166136261u;
+    if (k == 10) {                     /* VO-6's tables */
+#ifdef M2K_MM_REF
+        hash(mc_cos + 139, 1556);
+        for (int i = 0; i < 4; i++) hash(mv_gain[i], 1568);
+        hash(mv_log, 256);
+#else
+        hash(MM_VCOS, 1556);
+        hash(MM_VGAIN, 4 * 1568);
+        hash(MM_VLOG, 256);
+#endif
+        return h;
+    }
     for (int i = 0; i < 8; i++) syn[i] = 0x400000;
 #ifdef M2K_MM_REF
-    MonoGnd g; MonoFm f; static MonoSwave w; static MonoRingmod q;
+    MonoGnd g; MonoFm f; static MonoSwave w; static MonoRingmod q; static MonoVo6 vo;
+    mv_init(&vo, syn);
     int32_t pan[2];
     mq_reset(&q);
     mg_init(&g, k == 1); mf_init(&f, k < 2 || k > 4 ? 0 : k - 2); ms_init(&w, k < 5 || k > 7 ? 0 : k - 5); ms_pan(0x400000, pan);
 #else
-    mm_gnd_t g; mm_fm_t f; mm_sw_t w; mm_ring_t q;
+    mm_gnd_t g; mm_fm_t f; mm_sw_t w; mm_ring_t q; mm_vo_t vo;
+    mm_vo_init(&vo, syn);
     mm_ring_init(&q);
     static int32_t line[1024];
     const int32_t pan[2] = MM_PAN_MID;
@@ -66,7 +87,8 @@ static uint32_t run(int k)
             syn[i] = (int32_t)(b < BLOCKS / 3 ? v & 0x7f0000 : v);
         }
         if (!(rnd() & 15)) pitch = (int32_t)(rnd() % (0x5800 + 1));
-        const int trig = !(rnd() & 63);
+        int trig = !(rnd() & 63);
+        if (k == 9 && (b & 2048)) trig = (b & 511) == 100;
         int32_t in[2][16], ext[2][16];
         if (k == 8) {                  /* (noise in and at EXT, each block at its own level, an eighth of them silent) */
             const int sa = (int)(rnd() & 7), sb = (int)(rnd() & 7), sc = (int)(rnd() & 7);
@@ -77,34 +99,38 @@ static uint32_t run(int k)
                 ext[0][i] = ext[1][i] = sb == 7 ? 0 : ((int32_t)(rnd() << 8) >> 8) >> sb;
             }
         }
+        if (k == 9 && !(rnd() & 7)) {
+            const uint32_t v = rnd(), w4 = rnd() & 3;
+            amp = w4 == 0 ? 0x7fffff : w4 == 1 ? 0 : w4 == 2 ? (int32_t)(v & 0x7fffff) : (int32_t)(v & 0xffff);
+        }
 #ifdef M2K_MM_REF
         if (k < 2) mg_block(&g, syn, pitch, x);
         else if (k < 5) mf_block(&f, syn, pitch, trig, x[0]);
         else if (k < 8) ms_block(&w, syn, pitch, trig, x[0]);
-        else {
-            mq_block(&q, syn, pitch, in, ext, x);
-        }
+        else if (k == 8) mq_block(&q, syn, pitch, in, ext, x);
+        else mv_block(&vo, syn, ms_freq(pitch), amp, trig, x[0]);
         if (k == 7) { for (int i = 0; i < 16; i++) x[1][i] = x[0][i]; ms_chorus(&w, syn, pan, x); }
 #else
         if (k == 0) mm_sin(&g, mm_freq(pitch), x[0], 0);
         else if (k == 1) mm_nois(&g, syn, x);
         else if (k < 5) mm_fm_block(&f, k - 2, syn, pitch, trig, x[0]);
         else if (k < 8) mm_sw_block(&w, k - 5, syn, pitch, trig, x[0]);
-        else mm_ring_block(&q, syn, pitch, in, ext[0], (b & 256) != 0, x);
+        else if (k == 8) mm_ring_block(&q, syn, pitch, in, ext[0], (b & 256) != 0, x);
+        else mm_vo_block(&vo, syn, pitch, amp, trig, x[0]);
         if (k == 7) { for (int i = 0; i < 16; i++) x[1][i] = x[0][i]; mm_chorus(&w, syn, pan, line, x); }
 #endif
         hash(x[0], 16);
-        if (k == 1 || k >= 7) hash(x[1], 16);
+        if (k == 1 || k == 7 || k == 8) hash(x[1], 16);
     }
     return h;
 }
 
 int main(void)
 {
-    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD"};
+    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs"};
     int bad = 0;
 #ifdef M2K_MM_REF
-    mg_tables(); mf_tables(); ms_tables(); mq_tables();
+    mg_tables(); mf_tables(); ms_tables(); mq_tables(); mv_tables();
     for (int k = 0; k < NM; k++) printf("0x%08x%s", run(k), k < NM - 1 ? ", " : "\n");
 #else
     for (int k = 0; k < NM; k++) {

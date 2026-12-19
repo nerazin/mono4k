@@ -121,12 +121,7 @@ typedef struct {
     uint32_t menv[3];                  /* Q30 envelopes owned by the machine */
     uint32_t lfsr, lfsr2;              /* the noise; GND-NOIS's second (ST) */
     zop_t gn[2][4];                    /* GND-NOIS: each noise's pink one-poles and the brown's top */
-    zsvf_t vo[4];                      /* VO-6's formants, F1 .. F4 in series */
-    zop_t vohp;                        /* and its source's high-pass */
-    int64_t vo_pw;                     /* and its compressor: the cascade's mean square, followed */
-    int32_t vo_g;                      /* its gain (Q12 log2) */
-    int32_t vo_v[2], vo_f[2];          /* its vowel the last block (VOC1 VOC2, Q8), and where a legato trig's glides from */
-    uint8_t vo_in, vo_gl;              /* fading in from a fresh trig; blocks left of a legato trig's vowel glide */
+    zsvf_t vo[1];                      /* DRUM-SNR's noise filter (VO-6's formants were here: m2k_mm.c's now) */
     /* a trig over a sounding note: the old oscillators' state, played on and crossfaded into the restarted ones */
     uint8_t xf;                        /* blocks left of it (XF_N .. 1), 0 none */
     uint32_t xph[8], xmenv[3];
@@ -183,8 +178,12 @@ typedef struct {
     uint8_t mach;                      /* the machine its state is for */
     uint16_t ccost;                    /* its machine and chain's cost, the last block it sounded (T_MCOST) */
     uint32_t drng;                     /* SWAV-SAW's drift: its own generator (either core, in any order) */
-    union { mm_gnd_t g; mm_fm_t f; mm_sw_t s; mm_ring_t r; } mm;   /* the Monomachine's own machine (m2k_mm.c) */
+    union { mm_gnd_t g; mm_fm_t f; mm_sw_t s; mm_ring_t r; mm_vo_t v; } mm;   /* the Monomachine's own machine (m2k_mm.c) */
     uint8_t mm_trig;                   /* a trig for it, taken with its next block */
+    uint8_t mm_idle;                   /* the track rested since its last block (VO-6: its vowel's level fell to 0) */
+    uint32_t aprev;                    /* the amp as the last block left it (Q30): VO-6 reads it, as the Monomachine's */
+    uint32_t afloor;                   /* and where it was at a trig over a note still heard: the Monomachine's attack
+                                        * rises from there, MONO2K's from silence, so VO-6 reads no less through it */
 } trk_t;
 
 static trk_t trk[M2K_TRACKS];
@@ -222,7 +221,7 @@ static int32_t tpan[M2K_TRACKS];              /* each track's PAN as its last bl
 static inline int mm_machine(int m)
 {
     return m == M_GSIN || m == M_GNOI || m == M_FMS || m == M_FMD || m == M_FMP || m == M_SAW || m == M_PUL || m == M_ENS ||
-           m == M_FXR;
+           m == M_FXR || m == M_VOX;
 }
 static int16_t bside[M2K_TRACKS][M2K_SUB];    /* FX-CHORUS's side (its width), added after the pan */
 
@@ -297,18 +296,6 @@ static inline int32_t fold16(int32_t y)
 static inline uint32_t noise_step(uint32_t *s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; *s = x; return x; }
 
 #define HOLD_K (M2K_SR * 60u * 8u / M2K_SUB)   /* HOLD's control blocks a step at 1 BPM, Q8 (a step is 1 / 32 beat) */
-#define VO_INC_Q16 6382652533ULL      /* VO-6: a phase increment a hertz, Q16 (2^48 / 44100) */
-#define VO_R 10                        /* its compressor: the ratio */
-#define VO_T 3143                      /* its level where the gain is unity (Q8 log2 of the cascade's rms; tuned) */
-#define VO_UP 57                       /* its gain up at most 0.23 dB a ms: Q12 log2 a block */
-#define VO_DET 475                     /* its detector, a one-pole on the mean square a block, Q15 (25 ms) */
-#define VO_G0 (-16806)                 /* its gain at a trig, Q12 log2 (-24.7 dB: 34.8 under its target at C3 on VOC 64 / 64) */
-#define VO_UPT 228                     /* and up from there at a fresh trig 4 x as fast, to its level (the owner's, 1.6.2:
-                                        * the Monomachine's 0.23 dB a ms left a 1/16 at 120 quiet; at C3 its level in
-                                        * ~40 ms, not ~150) */
-#define VO_GL 32                       /* a legato trig's vowel glide: 11.6 ms, blocks (a power of two) */
-#define VO_GLS 5
-#define VO_NZ 1023                     /* its noise against its voice, Q12 (tuned: alike at VOC 64 / 64) */
 #define SID_A 24950                    /* SID-6581's peak: a square 2.3 dB under full scale (measured) */
 #define SID_MIX0 1024                  /* the triangle AND the saw: its mean over a cycle, of 4096 */
 #define SID_MIXA (SID_A * 15 / 32)   /* MIX 9 dB under the triangle */
@@ -388,7 +375,7 @@ static inline int32_t drm_wave(int w, uint32_t ph, uint32_t inc, uint32_t inv, t
 static int xf_machine(const trk_t *t, int m)
 {
     switch (m) {
-    case M_WAV: return 1;              /* (GND-SIN, the FM+ and the SWAVEs are the Monomachine's, m2k_mm.c: they run on) */
+    case M_WAV: return 1;              /* (GND-SIN, the FM+, the SWAVEs and VO-6 are the Monomachine's, m2k_mm.c: they run on) */
     case M_SID: return t->eff[P_SYN + 2] >= 64 && t->ms[4];
     default: return 0;
     }
@@ -408,9 +395,9 @@ static void mach_trig(trk_t *t, int m, int legato)
     }
     t->menv[0] = t->menv[1] = t->menv[2] = 1u << 30;
     switch (m) {
-    case M_FMS: case M_FMD: case M_FMP: case M_SAW: case M_PUL: case M_ENS:
-        /* the Monomachine's: the FM+ envelopes and SWAV-PULS's PW sweep (PWRS) start again with the next block, every
-         * phase runs on (GND-SIN's too: no trig restarts it) */
+    case M_FMS: case M_FMD: case M_FMP: case M_SAW: case M_PUL: case M_ENS: case M_VOX:
+        /* the Monomachine's: the FM+ envelopes, SWAV-PULS's PW sweep (PWRS) and VO-6's consonant and vowel start again
+         * with the next block, every phase runs on (GND-SIN's too: no trig restarts it) */
         t->mm_trig = 1;
         break;
     case M_WAV:                        /* (legato: the sync's master too, so it does not jump the new a cycle on) */
@@ -422,18 +409,6 @@ static void mach_trig(trk_t *t, int m, int legato)
         break;
     case M_FXD:                        /* the compressor from rest; legato, it follows on (its own re-attack stepped) */
         if (!legato) t->ms[2] = t->ms[3] = 0;
-        break;
-    case M_VOX:                        /* a fresh trig: the compressor's gain from near silence, the fade-in; a legato one
-                                        * keeps its level, the new vowel gliding in from the last */
-        if (legato) {
-            t->vo_f[0] = t->vo_v[0];
-            t->vo_f[1] = t->vo_v[1];
-            t->vo_gl = VO_GL;
-        } else {
-            t->vo_g = VO_G0;
-            t->vo_in = 1;
-            t->vo_gl = 0;
-        }
         break;
     case M_DKIK:                       /* the phases from the sine's rising zero crossing; the snap and the click */
         t->ph[0] = t->ph[1] = 0;
@@ -466,13 +441,14 @@ static void machine_reset(int ti, int m)
     m_set(t->ms, 0, sizeof t->ms);
     m_set(t->gn, 0, sizeof t->gn);
     m_set(t->vo, 0, sizeof t->vo);
-    m_set(&t->vohp, 0, sizeof t->vohp);
-    t->vo_pw = 0;
-    t->vo_g = 0;
     if (m == M_GSIN || m == M_GNOI) mm_gnd_init(&t->mm.g);
     else if (m == M_FMS || m == M_FMD || m == M_FMP) mm_fm_init(&t->mm.f);
     else if (m == M_SAW || m == M_PUL || m == M_ENS) mm_sw_init(&t->mm.s, m == M_SAW ? MM_SAW : m == M_PUL ? MM_PULS : MM_ENS);
     else if (m == M_FXR) mm_ring_init(&t->mm.r);
+    else if (m == M_VOX) {
+        const int32_t voc[2] = {P8(t, P_SYN) << 8, P8(t, P_SYN + 1) << 8};      /* (its init reads VOC1 and VOC2) */
+        mm_vo_init(&t->mm.v, voc);
+    }
     if (m == M_ENS || m == M_FXC) m_set(ens_mem[ti], 0, sizeof ens_mem[ti]);   /* their line: not the last one's */
     mach_trig(t, m, 0);
     t->mach = (uint8_t)m;
@@ -959,59 +935,22 @@ static void mach_block(int ti, int m, int32_t pitch)
         break;
     }
     case M_VOX: {                      /* VOC1 VOC2 V-SW VOIC CONS CLEN CVOL TUNE */
-        /* after the Monomachine's VO-6, measured on its OS (gen_tables VO_*): a cascade formant voice. An impulse a
-         * period (the first difference of a band-limited saw: a flat spectrum, its level the same at any pitch) and
-         * white noise, crossfaded by VOIC; a 188 Hz high-pass; four resonators in series, two-pole low-passes unity at
-         * DC: F1 on VOC1, F2 on VOC2, F3 2495 Hz, F4 3527 Hz. Its pitch in whole hertz, rounded down, as the
-         * Monomachine's (TUNE +-2 semitones). Then a compressor, as the Monomachine's level says (its loudness over 117
-         * vowels is the cascade's at a tenth of the dB, 10:1, residual 0.9 dB): the cascade's mean square followed
-         * (25 ms), the gain down at once and up at most 0.23 dB a ms, from the same low gain at a fresh trig (the
-         * Monomachine's fade-in, straight in dB, 35 dB at C3 and longer where its gain is higher), MONO2K's 4 x as fast
-         * (VO_UPT); a legato trig keeps the gain, its vowel gliding (VO_GL). CONS CLEN CVOL and V-SW's switch: still to
-         * come (their knobs kept) */
-        uint32_t hz = mulu_hi(inc_of(pitch + (PB8(t, P_SYN + 7) >> 7)), M2K_SR, 32);
-        if (hz < 8) hz = 8;
-        uint32_t inc = (uint32_t)mul64_sh((int64_t)VO_INC_Q16, (int32_t)hz, 16), inv = 0xFFFFFFFFu / inc;
-        int32_t sg = (int32_t)iexp2_q16((ilog2_q8(130) - ilog2_q8(hz)) >> 1);      /* Q16: sqrt(130 / hz) */
-        int32_t v1 = P8(t, P_SYN + 0), v2 = P8(t, P_SYN + 1), vc = P8(t, P_SYN + 3);   /* Q8: the vowels glide */
-        if (t->vo_gl) {                /* a legato trig: from the last vowel to this one, straight */
-            int32_t k = VO_GL + 1 - t->vo_gl--;
-            v1 = t->vo_f[0] + (((v1 - t->vo_f[0]) * k) >> VO_GLS);          /* 2^15 by 2^5 */
-            v2 = t->vo_f[1] + (((v2 - t->vo_f[1]) * k) >> VO_GLS);
-        }
-        t->vo_v[0] = v1;
-        t->vo_v[1] = v2;
-        zsvf_set(&t->vo[0], tq_u32(T_VO_G1, v1), tq_u32(T_VO_K1, v1));
-        zsvf_set(&t->vo[1], tq_u32(T_VO_G2, v2), tq_u32(T_VO_K2, v2));
-        zsvf_set(&t->vo[2], T_VO_GK34[0], T_VO_GK34[1]);
-        zsvf_set(&t->vo[3], T_VO_GK34[2], T_VO_GK34[3]);
-        t->vohp.G = VO_HP_G;
-        int32_t gv = (int32_t)mul_sh(tq_u16(T_VO_GV, vc), sg, 16), gn = (tq_u16(T_VO_GN, vc) * VO_NZ) >> 12;
-        /* the compressor: its target from the cascade's level so far, the gain to it at once down, slewed up */
-        int32_t lv = (ilog2_q8((uint32_t)((t->vo_pw >> 16) | 1)) + 16 * 256) >> 1;  /* the rms, Q8 log2 */
-        int32_t gt = ((VO_T - lv) * (VO_R - 1) * 16) / VO_R;                       /* Q12, 10:1 over everything */
-        int32_t up = t->vo_in ? VO_UPT : VO_UP;
-        t->vo_g = gt < t->vo_g ? gt : t->vo_g + up < gt ? t->vo_g + up : gt;
-        if (t->vo_g == gt) t->vo_in = 0;   /* its level reached: the compressor's own pace from here */
-        uint32_t cg = iexp2_q16(t->vo_g >> 4);                                     /* Q16 */
-        int64_t pw = 0;
-        for (int i = 0; i < M2K_SUB; i++) {
-            int32_t sw = blep_saw(t->ph[0], inc, inv);
-            t->ph[0] += inc;
-            int32_t im = sw - t->ms[0];                /* an impulse a period, band-limited */
-            t->ms[0] = sw;
-            int32_t nz = (int32_t)noise_step(&t->lfsr) >> 16;
-            int32_t x = (int32_t)mul_sh(im, gv, 15) + ((nz * gn) >> 15);   /* the noise 16-bit, gn under 2^13 */
-            x -= zop_lp(&t->vohp, x);
-            int32_t y;
-            zsvf_tick(&t->vo[0], x, &y, 0, 0);
-            zsvf_tick(&t->vo[1], y, &y, 0, 0);
-            zsvf_tick(&t->vo[2], y, &y, 0, 0);
-            zsvf_tick(&t->vo[3], y, &y, 0, 0);
-            pw += mul_sh(y, y, 0);
-            o[i] = (int16_t)sat16((int32_t)mul_sh(y, (int32_t)cg, 16));
-        }
-        t->vo_pw = t->vo_pw ? t->vo_pw + mul64_sh((pw >> 4) - t->vo_pw, VO_DET, 15) : (pw >> 4) | 1;   /* followed */
+        /* the Monomachine's VO-6, bit for bit (m2k_mm.c): a pulse a period and noise by VOIC through four formants in
+         * series (F1 on VOC1, F2 on VOC2), CONS's consonant beside them (CLEN its length, CVOL its level, V-SW the
+         * vowel's cut after it), the gain that evens its level out. It reads the amp's envelope as the last block left
+         * it: MONO2K's envelope here, 24 bits of it, and through an attack over a note still heard no less than that
+         * note's level (afloor). A track that rested left its vowel at 0, as the Monomachine's amp at 0 does within a
+         * block (the machine itself rests with the track here: there it runs on) */
+        int32_t syn[7], x[M2K_SUB];
+        for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
+        if (t->mm_idle) { t->mm.v.v_level = t->mm.v.g_last = 0; t->mm_idle = 0; }
+        uint32_t av = t->aprev;
+        if (t->astage != 1) t->afloor = 0;
+        else if (av < t->afloor) av = t->afloor;
+        mm_vo_block(&t->mm.v, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), (int32_t)(av >> 7 > MM_ONE ? MM_ONE : av >> 7),
+                    t->mm_trig, x);
+        t->mm_trig = 0;
+        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
         break;
     }
     default:
@@ -1427,6 +1366,7 @@ static void voice_trig(int ti, int note, int vel, int slide, unsigned skip)
          * the hit's edge, as bank A's drums have it; a slower attack over a note still heard first lets that note fall
          * to silence, straight, in XF_N blocks (2.9 ms, while the machine crossfades): no step */
         t->aph = 0;
+        t->afloor = legato ? t->aenv : 0;
         t->dip = (uint8_t)(t->eff[P_ATK] && legato ? XF_N : 0);
         t->park = 0;                   /* a tail's fade (the guard's) gives way to the note: it plays as ever */
         mach_trig(t, PAT(cur_pat)->machine[pv.lead[ti]], legato);
@@ -1555,11 +1495,11 @@ static void chain_filter(int32_t *x, int eq_on, int32_t eqc, int32_t ceil, zsvf_
 /* what a sounding track costs, Mac instructions a sample counted as the FM-1's budget is (CLAUDE.md): its machine and
  * the chain on the kit's defaults (one track held, less the idle render), then the machine's dearer settings and each
  * stage it has on; the two cores' split weighs them (m2k_fx.c, par_split) */
-/* (MONO4K: GND-SIN, GND-NOIS, the FM+, the SWAVEs and FX-RING are the Monomachine's own arithmetic, m2k_mm.c:
+/* (MONO4K: GND-SIN, GND-NOIS, the FM+, the SWAVEs, VO-6 and FX-RING are the Monomachine's own arithmetic, m2k_mm.c:
  * m2k_draw --library's cost of a sound of each, less what it was; FX-RING's counted on its own) */
 static const uint16_t T_MCOST[M_COUNT] = {
     /* GSIN GPRC SID  FMS  FMD  SAW  ENS  WAV  VOX  FMP  PUL  FXC  FXR  FXD  GNOI DKIK DSNR DHAT DCYM */
-       325, 275, 275, 750, 720, 365, 330, 290, 450, 915, 445, 350, 845, 290, 540, 290, 300, 320, 285
+       325, 275, 275, 750, 720, 365, 330, 290, 805, 915, 445, 350, 845, 290, 540, 290, 300, 320, 285
 };
 #define C_UNI_SAW 140                  /* SWAV-SAW's unison */
 #define C_UNI_PUL 10                   /* SWAV-PULS's */
@@ -1581,6 +1521,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     int m = rmach[ti];                                 /* (a POLY voice plays its lead's) */
     if (t->gate_left > 0 && --t->gate_left == 0) { t->gate = 0; t->gate_left = -1; mx_gate_end(ti); }   /* the step's gate:
                                                           * hold and decay go on; its note out marked, sent after */
+    t->aprev = t->aenv;
     env_block(t);
     /* an FX machine hears this track (the next one; FX-RING two on, its EXT): only then its tout and tvol are kept (no
      * one else reads them; the FX machine is with it on its core, after it) */
@@ -1594,6 +1535,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     if (!t->sounding && t->astage == 0) {
         t->amp0 = t->amp1 = 0;
         t->peak = 0;
+        t->mm_idle = 1;
         mon.aenv[ti] = 0;
         mon.astage[ti] = 0;
         PROF(2);

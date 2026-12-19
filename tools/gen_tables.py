@@ -714,7 +714,7 @@ out.append("static const uint8_t T_VOX14[128][2] = {%s};   /* old VOWL -> VOC1, 
     "{%d, %d}" % (vo_near(VO_F1C, old_vowel(v)[0]), vo_near(VO_F2C, old_vowel(v)[1])) for v in range(128)))
 out.append(arr("T_VOX14_BR", "uint8_t", [min(range(128), key=lambda w: abs(vo_lin(VO_GN, w) - (v / 127.0) ** 2)) for v in range(128)], 16))
 out.append("static const char *const T_VO_CONS[21] = {%s};\n" % ", ".join('"%s"' % n for n in
-           "- B D F G H J K L M N P R RR S SJ T TH TJ V Z".split()))
+           "- B D F G H J K L M N P R RR S SJ T TJ TH V Z".split()))
 
 # single-cycle waves for WAV-PRO: 32 x 256, int16. Additive spectra, some digital
 rnd = random.Random(2000)

@@ -812,8 +812,10 @@ def cases():
     for t in (0, 40, 127):
         add("vo6", "chain_vo47", f"vo47_tn_{t:03d}", "vo_f0", {"note": 48}, 1.0)
     add("vo6", "chain_vo47", "vo47_lv_064_064", "vo_onset", {"at": [0.02, 0.05, 0.08, 0.11, 0.15]}, 3.0,
-        xfail="the owner's departure (1.6.2): a fresh note fades in 4 x as fast (VO_UPT), its level by ~40 ms at C3, so"
-              " a 1/16 at 120 is heard; the Monomachine's takes ~150 ms (-23 dB at 50 ms)")
+        xfail="MONO4K: VO-6 is the Monomachine's own arithmetic, from a clean memory: its vowel rises in 50 ms. The"
+              " reference's 150 ms fade is the unit's first note after VO-6 was assigned over another machine, whose"
+              " memory it keeps (mm_ref assigns before every line): the same core, its level follower's second word"
+              " left at -0.5, gives -36.1 -23.9 -17.4 -11.6 -0.6 here. A reading from that fit, not measured on the unit")
     # (MONO4K: FX-RING is the Monomachine's own arithmetic, its carrier too: WAVE 96's peak is the unit's now)
     peak = ("FX-RING at WAVE 127: its peak 0.85 dB further over the fundamental than the reference's; the carrier is the"
             " Monomachine's own, the chain after it (its phases) MONO2K's")
