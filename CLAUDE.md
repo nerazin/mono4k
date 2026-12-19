@@ -74,8 +74,26 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   products inline, MONO2K's 300 .. 450; the FM-1 holds about 5000 for all six and the bus): the filter with EQ and DIST
   1002 (mono), the delay 479 and 131 KB a track, SRR 312. They stay MONO2K's measured models. The amp's envelope (80)
   and the pitch glide would fit; they are MONO2K's own laws since format 16 and need a format conversion: not done.
+- **IT DOES NOT FIT THE FM-1's FLASH** (found 2026-12-19, with the FM-1's own settings on the armv7m stand-in:
+  `tools/check.sh`'s device rules print it and fail). MONO2K 1.13's image is 555,604 B of the 581,564 B slot (its
+  package decoded: 25,960 B free). Built the same way, MONO4K's code and tables are 106,728 B over MONO2K's: tables
+  +72,132 (the device's bytes too), code +34,596 (thumb2's; the device's compiler is another), so about 80 KB over
+  the slot. The tables: `MM_SINE` 32 KB, `MM_VGAIN` 25, `MM_EXP` 8, `MM_DC` 6.4, `MM_VCOS` 6.2, the rest 10 (the
+  sine is not symmetric to the bit, 362 of its first half's mirror and nearly all its second half: no folding).
+  MONO2K's largest: `ICON_BITS` 114 KB (19 machines' marks, 12 frames each), `T_WAVES64` 32, SWAV-SAW's teeth
+  (`SAW_TEETH`, `SAW_MASK`) 24, `T_WAVES` 16. What to cut is the owner's to say; nothing was cut. The pool: 338,230 B of
+  344,064 (MONO2K 325,940: `ens_mem` at 32 bits took 12,288), .bss 58,818 of 98,304, the platform's own share of
+  both not counted.
+- FX-DYNAMIX is ported (`mm_dx_block`, hash-identical to the core's, its two tables too; five of seven planted bugs
+  caught, the two missed one LSB in a constant of the gain's law) but **not called**: the unit's knobs mean other
+  things than MONO2K's FX-DYNMX's on the same page (GAIN 64 +36 dB against +12, INP's unity 64 against 100, another
+  detector, MONO2K's INIT kit 20 60 64 127 64 64 0 100 at full scale at once), so it needs a conversion of the
+  patterns saved so far, a new format, or the owner's word to do without. Wired in a trial (as FX-RING: `tvol`,
+  `RG_IN`, the source's PAN, one side at PAN 64) it ran; the self-test's FX-DYNAMIX cases are MONO2K's laws'.
+- FX-CHORUS cannot be the unit's as things are: its two lines are 2 x 2048 words of 24 bits, 16 KB a track, 96 KB
+  for six, and the pool has 5.8 KB left (the lines never hold the same, even at WID 0: no sharing).
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
-  FX-CHORUS (627), FX-DYNAMIX (455), DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
+  DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
 - The fidelity suite on them (`regress.py check`): 835 PASS, 76 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Nineteen
   known gaps closed (FM+ feedback off the note; SWAV-SAW's subs, SWAV-ENS's WAVE 127 and its chorus, SWAV-PULS's PWAD
   sweep, which is the unit's wrap again, not MONO2K's bounce; FX-RING's carrier); three new XFAILs with their reasons
@@ -87,8 +105,7 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   `far` (emcc does `unix`); an input array a shortcut skips must
   still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
 - Never built for the FM-1 or run on one (no JieLi toolchain on the machine it was written on): the package, its
-  `mul64_check`, the image's size against the 581 KB slot, the RAM against 96 KiB + 336 KiB, and the real CPU load are
-  all still to do.
+  `mul64_check`, and the real CPU load are all still to do; the image's size and the RAM are estimated above.
 
 ## Build, test
 

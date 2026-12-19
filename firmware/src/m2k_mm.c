@@ -1498,3 +1498,69 @@ static void mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t a
     static const int32_t shape[5] = {0x3fffd6, 0x941206 - 0x1000000, 0x2e6f69, 0x8b8d50 - 0x1000000, 0x372839};
     mm_vbiquad(shape, v->of_x, v->of_y, a, out);
 }
+
+/* ------------------------------------------------------------------------------------------------ DYNAMIX */
+/* The Monomachine's FX-DYNAMIX, a compressor (its audio routine P:$1477e6; the owner's mono_dynamix.h): the input x
+ * INP^2 x 4; the louder side's power through a one-pole (RMS); the gain's target 2^-(RAT x (level - THRS)) in log2; the
+ * gain after it a sample at a time, with ATK's one-pole, or REL's on a sample where the target has risen; out
+ * (1 - MIX) x dry + MIX x (1 + 255 GAIN^2) x gain x dry. From its start the gain rises from 0, as the unit's.
+ * NOT CALLED YET: held to the core by host/m2k_mm_test.c, but m2k_dsp.c still plays MONO2K's FX-DYNMX. The unit's
+ * knobs mean other things than MONO2K's on the same page (GAIN 64 is +36 dB here, +12 there; INP's unity 64, not 100;
+ * another detector), so every FX-DYNMX track saved so far would come out wrong, most much louder: it waits for the
+ * owner's word on converting them (a new pattern format) or not (CLAUDE.md, MONO4K) */
+typedef struct {
+    mm_acc power;                      /* the detector's smoothed power */
+    int32_t gain, target;              /* the gain at the end of the last block, and the last sample's target */
+} mm_dx_t;
+
+static void mm_dx_init(mm_dx_t *x) { m_set(x, 0, sizeof *x); }
+
+static inline int mm_dx_index(int32_t ctl) { return mm_sat(mm_mpy(ctl, 0x80)); }      /* a knob's word: 0 .. 127 */
+
+/* one block. ctl: the block words of ATK REL THRS MIX RAT GAIN RMS INP. alike: both sides hear the same (in[1] not
+ * read): the machine has no memory of its own for a side, so one is worked out, the other its copy */
+static void mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], int alike, int32_t out[2][M2K_SUB])
+{
+    int32_t dry[2][M2K_SUB], gain[M2K_SUB];
+    const int sides = alike ? 1 : 2;
+    const int32_t g_in = mm_sat(mm_mpy(ctl[7], ctl[7]));
+    for (int c = 0; c < sides; c++)
+        for (int i = 0; i < M2K_SUB; i++) dry[c][i] = mm_sat(mm_shl(mm_mpy(in[c][i], g_in), 2));
+
+    const int32_t avg = MM_FAST[mm_dx_index(ctl[6])];
+    const mm_acc thr = mm_mpy(ctl[2], -0x300000) + mm_w(0x320000);
+    const int32_t slope = mm_sat(mm_shl(mm_w(0x400000) + mm_mpy(ctl[4], -0x3fc000), 1));   /* 1 / the ratio */
+    const int32_t atk = MM_FAST[mm_dx_index(ctl[0])], rel = MM_SLOW[mm_dx_index(ctl[1])];
+    mm_acc g = mm_w(x->gain);
+    for (int i = 0; i < M2K_SUB; i++) {
+        /* the detector: the louder side's power */
+        mm_acc l = mm_mpy(dry[0][i], dry[0][i]);
+        if (!alike) { const mm_acc r = mm_mpy(dry[1][i], dry[1][i]); if (r > l) l = r; }
+        x->power += mm_mpy(avg, mm_sat(l) - mm_sat(x->power));
+        /* its log2 as the unit has it (normalised, the mantissa's from the table), and the cut in 1 / 2048 octaves */
+        mm_acc a = x->power | ((mm_acc)1 << 24);
+        const int t = mm_clb(a);
+        a = mm_normf(a, t);
+        const mm_acc lg = mm_shl(mm_w(-t) | MM_VLOG[mm_sat(mm_mpy(mm_hi(a), 0x200)) - 256], 17);
+        mm_acc cut = mm_mpy(slope, mm_sat(lg - thr)) + mm_w(mm_sat(thr)) - mm_w(mm_sat(lg));
+        if (cut < 0) cut = 0;
+        const int32_t r = mm_hi(mm_rnd(cut >> 7));
+        const int32_t target = mm_hi(mm_w(MM_EXP[2047 - (r & 0x7ff)]) >> ((r >> 11) & 0x3f));
+        /* the gain after the target */
+        const int32_t c = x->target >= target ? atk : rel;
+        x->target = target;
+        g += mm_mpy(c, target - mm_sat(g));
+        gain[i] = mm_sat(g);
+    }
+    x->gain = mm_sat(g);
+
+    const int32_t keep = mm_sat(mm_w(MM_ONE) - mm_w(ctl[3]));
+    const int32_t makeup = mm_sat(mm_mpy(mm_sat(mm_mpy(ctl[5], ctl[5])), 0x7f8000) + mm_w(0x8000));
+    const int32_t wet = mm_sat(mm_mpy(ctl[3], makeup));
+    for (int c = 0; c < sides; c++)
+        for (int i = 0; i < M2K_SUB; i++) {
+            const int32_t squeezed = mm_sat(mm_mpy(dry[c][i], gain[i]));
+            out[c][i] = mm_sat(mm_s56(mm_shl(mm_mpy(squeezed, wet), 8) + mm_mpy(keep, dry[c][i])));
+        }
+    if (alike) m_cpy(out[1], out[0], sizeof out[0]);
+}

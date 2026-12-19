@@ -10,8 +10,9 @@ ported by hand from OS 1.32B's DSP code and proven bit for bit against it (the
 | Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS (and its chorus's arithmetic), VO-6 (its consonants and V-SW too), FX-RINGMOD (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
 | Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; SWAV-ENS's chorus runs before the filter and the amp, not after; FX-RINGMOD hears the track before it out of MONO2K's chain, and its EXT is the track before that one (the FM-1 has no audio input); VO-6 reads MONO2K's amp envelope where the Monomachine's reads its own, and rests with its track |
 | Still MONO2K's models | the filter, EQ and DIST, the amp's envelope, SRR, the delay, the LFOs: the Monomachine's own cost 3 to 5 times what the FM-1 has for six tracks |
-| Not ported yet | SID-6581, DIGI-WAV, FX-CHORUS, FX-DYNAMIX |
+| Not ported yet | SID-6581, DIGI-WAV; FX-DYNAMIX is ported and proven but not switched in (its knobs mean other things than MONO2K's on the same page: saved patterns would need converting); FX-CHORUS needs 16 KB of RAM a track that the FM-1 has not |
 | Copied from the OS | one table, with the owner's OK: the oscillators' 515-word band-limited impulse (no formula gives it) |
+| **Does not fit yet** | by an estimate on a stand-in compiler MONO4K's image is about 80 KB over the FM-1's 581 KB slot (MONO2K 1.13 leaves 26 KB of it; the new tables alone are 72 KB): something has to go before it can be installed |
 | Not verified | never built for or run on an FM-1 |
 
 # MONO2K
