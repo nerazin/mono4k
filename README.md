@@ -7,10 +7,11 @@ ported by hand from OS 1.32B's DSP code and proven bit for bit against it (the
 
 | | |
 |---|---|
-| Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
-| Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; the machine's 24 bits go into the chain as 16 |
+| Bit for bit out of the machine | GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS (and its chorus's arithmetic), FX-RINGMOD (`firmware/src/m2k_mm.c`, held to the cores by `host/m2k_mm_test.c`) |
+| Simplified around them | a knob reaches the machine at once (the Monomachine's main CPU slews it over a few milliseconds); the pitch glide and PTCH are MONO2K's, turned into the Monomachine's pitch index each block; SWAV-ENS's chorus runs before the filter and the amp, not after; FX-RINGMOD hears the track before it out of MONO2K's chain, and its EXT is the track before that one (the FM-1 has no audio input) |
 | Still MONO2K's models | the filter, EQ and DIST, the amp's envelope, SRR, the delay, the LFOs: the Monomachine's own cost 3 to 5 times what the FM-1 has for six tracks |
-| Not ported yet | SWAV-SAW, SWAV-PULS, SWAV-ENS, SID-6581, VO-6, FX-CHORUS, FX-RINGMOD, FX-DYNAMIX |
+| Not ported yet | SID-6581, VO-6, DIGI-WAV, FX-CHORUS, FX-DYNAMIX |
+| Copied from the OS | one table, with the owner's OK: the oscillators' 515-word band-limited impulse (no formula gives it) |
 | Not verified | never built for or run on an FM-1 |
 
 # MONO2K

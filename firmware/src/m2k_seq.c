@@ -1448,6 +1448,7 @@ void m2k_init(uint32_t seed)
     ext_bpm = 0;
     m_set(dl_mem, 0x7F, sizeof dl_mem);          /* mu-law silence: 0xFF and 0x7F both decode to ~0 */
     m_set(ens_mem, 0, sizeof ens_mem);
+    for (int t = 0; t < M2K_TRACKS; t++) tpan[t] = 64 * 256;
     m_set(mod_mem, 0, sizeof mod_mem);           /* the MOD effect's lines too: a reset hears no old chorus */
     m_set(gl_buf, 0, sizeof gl_buf);
     m_set(tp_buf, 0, sizeof tp_buf);

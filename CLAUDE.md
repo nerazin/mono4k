@@ -19,7 +19,8 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 - MONO4K (this fork, nerazin/mono4k; upstream is MONO2K): as close to the Monomachine as the FM-1 allows. A machine
   or stage named as the Monomachine's is replaced by the owner's bit-exact port of it (the mono-*-clap cores, each
   proven against OS 1.32B in an emulator) wherever it fits the CPU: see "MONO4K" below. No file of the OS, and no table
-  copied from it without the owner's OK for that table (tables come from formulas, `tools/gen_mm.c`). What is not
+  copied from it without the owner's OK for that table (tables come from formulas, `tools/gen_mm.c`; the one copied is
+  the oscillators' 515-word band-limited impulse, `MM_IMPULSE`, OK'd 2026-12-19 for the SWAVEs and RINGMOD). What is not
   ported yet stays MONO2K's clean-room design. No Elektron or M-VAVE marks in the product name.
 - The browser runs the same core: after any change to `firmware/src`, rebuild with `sh web/build.sh`.
 
@@ -27,30 +28,52 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 
 - `firmware/src/m2k_mm.c` (in the unity build before `m2k_dsp.c`): the Monomachine's arithmetic (`mm_acc`, 24-bit
   words in 56-bit accumulators, `mm_mpy` / `mm_mpysu` out of line as every 64-bit product) and the machines ported so
-  far: GND-SIN (`mm_sin`), GND-NOIS (`mm_nois`), FM+STAT / PAR / DYN (`mm_fm_block`). `mach_block` gives them the knobs
-  as block words (`P8 << 8`) and the pitch as the kernel's index (`mm_pitch`), and takes their 24 bits into the chain's
-  16 (`>> 6`: GND-SIN's quarter of full scale is 32767; GND-NOIS 12 dB under, `GN_HR`, its left and right as middle and
-  side). A track's state is `trk_t.mm`; `mm_trig` hands FM+ its trig. They run on through a trig (no `xf` crossfade).
+  far: GND-SIN (`mm_sin`), GND-NOIS (`mm_nois`), FM+STAT / PAR / DYN (`mm_fm_block`), SWAV-SAW / PULS / ENS
+  (`mm_sw_block`, ENS's chorus `mm_chorus`), FX-RINGMOD (`mm_ring_block`). `mach_block` gives them the knobs as block
+  words (`P8 << 8`) and the pitch as the kernel's index (`mm_pitch`: a whole note lands on the unit's own index) and
+  hands the chain their 24 bits (`MM_OUT`, `mmo`; a stereo machine's side in `mms`; `mm_machine(m)`: the chain's input
+  is then `mul_sh(.., dh, 30)`, GND-SIN's quarter of full scale being blk's 32767). A track's state is `trk_t.mm`;
+  `mm_trig` hands FM+ and SWAV-PULS their trig. They run on through a trig: none arms the `xf` crossfade (DIGI-WAV and
+  SID's PWRS still do).
 - Tables: `tools/gen_mm.c` -> `firmware/gen/m2k_mm_tables.h` (the sine's 48-bit recurrence, the pitch table and its
-  LSB mask, TONE, the decay). `cc -O2 -o build/gen_mm tools/gen_mm.c -lm && build/gen_mm > firmware/gen/m2k_mm_tables.h`.
+  LSB mask, TONE, the decay, SWAVE's leak, DC blocker, detune and intervals).
+  `cc -O2 -o build/gen_mm tools/gen_mm.c -lm && build/gen_mm > firmware/gen/m2k_mm_tables.h`. `MM_IMPULSE` is a literal
+  in `m2k_mm.c` (copied, above).
 - Proof: `host/m2k_mm_test.c` (check.sh): 40,000 blocks of any block words, pitches and trigs a machine, its output's
-  hash the mono-gnd-clap / mono-fm-clap core's (`GOLD`; `-DM2K_MM_REF` with those cores on the include path prints
-  it). An exact shortcut (one product of a difference for two of one coefficient, a shift for x 1/2, a zero gain left
-  out) is fine while the hashes hold; anything else is an approximation and is said so here.
-- Cost (`m2k_draw --library`, Mac instructions a sample, a sound of each): GND-SIN 392 (352 as MONO2K's), GND-NOIS 592
-  (313), FM+DYN 771 (349), FM+STAT 829 (400), FM+PAR 1030 (449); `T_MCOST` holds them. `m2k_draw --cpu`, one core /
-  the wall: A01 2099 / 1229, A02 3703 / 2085, A03 3869 / 2109, A04 4543 / 2352, DENSE 5871 / 3150 (MONO2K 1.13: 2067 /
-  1232, 2868 / 1648, 3431 / 1954, 4074 / 2239, 5398 / 2921). Flash +56 KB (armv7m: 634 -> 690 KB).
+  hash the mono-gnd-clap / -fm- / -swave- / -ringmod-clap core's (`GOLD`; `-DM2K_MM_REF` with those cores on the include
+  path prints it: a new reference needs its `*_tables()` called there). An exact shortcut (one product of a difference
+  for two of one coefficient, a shift for x 1/2, a zero gain's product left out, RINGMOD's second side left out while
+  it is the first's) is fine while the hashes hold; anything else is an approximation and is said so here.
+- What is NOT the Monomachine's around them (the approximations): a knob reaches the machine at once (the unit's main
+  CPU slews it); the glide and PTCH are MONO2K's, turned into the pitch index a block; SWAV-ENS's chorus runs ahead of
+  the chain at PAN 64's gains (the unit's runs after the amp and SRR, on the panned sound); FX-RING hears the track
+  before from `tvol` (16 bits, `RG_IN` 256: full scale to full scale, held by ring45's clipped cases) panned by the
+  unit's quarter sine at that track's `tpan`, its EXT the track before that one (the unit's is its audio input), and
+  at PAN 64 one side stands for both (the unit's two differ by 1.3 % there); a stereo machine's side is panned as the
+  unit pans it (each side by its gain; MONO2K added it alike on both) but through MONO2K's chain; GND-SIN with any of
+  MONO2K's own FOLD .. HARM on is 16-bit.
+- Cost (`m2k_draw --library`, Mac instructions a sample, a sound of each; MONO2K's in brackets): GND-SIN 398 (352),
+  GND-NOIS 604 (313), FM+DYN 783 (349), FM+STAT 806 (404), FM+PAR 1040 (449), SWAV-SAW 448 (391), SWAV-PULS 519 (386),
+  SWAV-ENS 252 .. 950 (249 .. 892); FX-RING's machine alone 644, 982 with the track before it panned (MONO2K's ~80).
+  `T_MCOST` holds them. `m2k_draw --cpu`, one core / the wall: A01 2168 / 1298, A02 3786 / 2174, A03 3917 / 2097, A04
+  4597 / 2404, DENSE 5875 / 3159 (MONO2K 1.13: 2067 / 1232, 2868 / 1648, 3431 / 1954, 4074 / 2239, 5398 / 2921).
+  Flash +80 KB, RAM +17 KB (armv7m object: 634 -> 714 KB, 2108 -> 2125 KB; `ens_mem` is 32-bit now, +12 KB of pool).
 - What cannot be exact on the FM-1, measured the same way (a whole exact track is 1250 .. 2900 a sample with the
   products inline, MONO2K's 300 .. 450; the FM-1 holds about 5000 for all six and the bus): the filter with EQ and DIST
   1002 (mono), the delay 479 and 131 KB a track, SRR 312. They stay MONO2K's measured models. The amp's envelope (80)
   and the pitch glide would fit; they are MONO2K's own laws since format 16 and need a format conversion: not done.
-- Not ported yet: SWAV-SAW / PULS / ENS and FX-RINGMOD (their impulse table is copied from the OS in the cores: the
-  owner's OK first), SID-6581 (its MIXED table likewise; 1684 a sample), VO-6 (848), FX-CHORUS (627), FX-DYNAMIX (455).
-- The fidelity suite on them (`regress.py check`): 822 PASS, 89 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Six known
-  gaps closed (FM+ feedback off the note, as the original); three new XFAILs with their reasons in `regress.py`.
+- Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
+  VO-6 (848), FX-CHORUS (627), FX-DYNAMIX (455), DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
+- The fidelity suite on them (`regress.py check`): 835 PASS, 76 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Nineteen
+  known gaps closed (FM+ feedback off the note; SWAV-SAW's subs, SWAV-ENS's WAVE 127 and its chorus, SWAV-PULS's PWAD
+  sweep, which is the unit's wrap again, not MONO2K's bounce; FX-RING's carrier); three new XFAILs with their reasons
+  in `regress.py` (two FM+ cases whose reasons are a reading, not measured: phases that run on, the unit's MIDI
+  latency; one delay band on the new noise sequence).
+- Pitfalls met: a compiler may define `unix`, `near`, `far` (emcc does `unix`); an input array a shortcut skips must
+  still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
 - Never built for the FM-1 or run on one (no JieLi toolchain on the machine it was written on): the package, its
-  `mul64_check`, the image's size against the 581 KB slot and the real CPU load are all still to do.
+  `mul64_check`, the image's size against the 581 KB slot, the RAM against 96 KiB + 336 KiB, and the real CPU load are
+  all still to do.
 
 ## Build, test
 

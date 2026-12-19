@@ -550,9 +550,10 @@ def cases():
     # calibration still to do (README, the next steps), each gap held at its size
     for sig in ("sin", "saw", "saw_s1_040", "saw_s1_080", "saw_uni", "ens1", "ens4"):
         add("machine_level", "chain_dist21", f"d21_{sig}_d064", "rms", {"t": (0.3, 0.95)}, 1.0)
-    sub = "SWAV-SAW's sine sub at C1 (33 Hz) at SUB1 127: MONO2K 1.1-1.2 dB under (0.6 at SUB1 80)"
+    # (MONO4K: the SWAVE machines are the Monomachine's own arithmetic, firmware/src/m2k_mm.c: the gaps MONO2K's had here,
+    # in SWAV-ENS's WAVE 127 residue and chorus, and in SWAV-PULS's PWAD sweep, are closed)
     for sig in ("saw_s1_127", "saw_subs"):
-        add("machine_level", "chain_dist21", f"d21_{sig}_d064", "rms", {"t": (0.3, 0.95)}, 1.0, xfail=sub)
+        add("machine_level", "chain_dist21", f"d21_{sig}_d064", "rms", {"t": (0.3, 0.95)}, 1.0)
     add("machine_level", "chain_dist21", "d21_nois_d064", "rms", {"t": (0.3, 0.95)}, 1.0)   # GND-NOIS on its page: its level
     for sig in ("sid", "sid48"):                   # on SID-6581's page
         add("machine_level", "chain_dist21", f"d21m_{sig}_d064", "rms", {"t": (0.3, 0.95)}, 1.0)
@@ -639,9 +640,7 @@ def cases():
         add("ens", "chain_ens20", f"e20_pch2_{v:03d}", "ens_voice", {"ref": "e20_pch2_061"}, 1.0)
     for w in (0, 32, 64, 96, 127):                                  # WAVE x PW: the level and C3's partials
         for p in (0, 16, 32, 48, 64, 96, 127):
-            add("ens", "chain_ens20", f"e20_w{w:03d}_p{p:03d}", "c3_partials", {}, [1.5] + [3.0] * 6,
-                xfail="WAVE 127 at PW 0 / 127: the reference keeps a residue -66 / -63 dB where the two saws cancel"
-                if w == 127 and p in (0, 127) else None)
+            add("ens", "chain_ens20", f"e20_w{w:03d}_p{p:03d}", "c3_partials", {}, [1.5] + [3.0] * 6)
     for v in (0, 32, 63, 64, 65, 96, 127):
         add("ens", "chain_ens20", f"e20_tune_{v:03d}", "pitch_c", {"note": 60}, 1.0)
     for n in ("e20_v2", "e20_v3", "e20_v4"):                        # no level shared between the voices
@@ -649,17 +648,13 @@ def cases():
     for v in (0, 16, 32, 64, 96, 127):                              # the chorus, mono here: its mix by CHRL
         add("ens", "chain_ens20", f"e20_chrl_{v:03d}", "chorus_mix", {}, 1.5)
     for v in (0, 64, 127):                                           # CHRW: the mix holds; the stereo is the gap
-        add("ens", "chain_ens20", f"e20_chrw_{v:03d}", "chorus_mix", {}, 1.5,
-            xfail="CHRW 0: the reference's copy moves faster (~0.66 Hz) and stands 2 dB further off the dry line" if v == 0 else None)
+        add("ens", "chain_ens20", f"e20_chrw_{v:03d}", "chorus_mix", {}, 1.5)
         add("ens", "chain_ens20", f"e20_chrw_{v:03d}", "lr_corr", {}, 0.02)
     # its chorus across the stereo, held 12 s (chain_ens41): one LFO, 0.2 Hz and +-16.8 c whatever CHRW, two copies a
     # quarter turn apart, CHRW setting them apart (L/R correlation, the copy's side against its mid); the channels' phase
     # on each other from CHRW 64. Below it the reference's channels already swing a quarter turn apart, MONO2K's less
-    apart = ("CHRW 32: the reference's channels swing a quarter turn apart (+-16.7 c each) while 0.99 alike; MONO2K's"
-             " blend of the two copies keeps them closer (28 degrees, +-11.6 c); their correlation and width match")
     for w in (0, 32, 64, 96, 127):
-        add("ens_stereo", "chain_ens41", f"e41_l127_w{w:03d}", "chorus_stereo", {}, [0.02, 3.0, 20.0, 0.02, 1.5],
-            xfail=apart if w == 32 else None)
+        add("ens_stereo", "chain_ens41", f"e41_l127_w{w:03d}", "chorus_stereo", {}, [0.02, 3.0, 20.0, 0.02, 1.5])
     add("ens_stereo", "chain_ens41", "e41_l064_w127", "lr_corr", {}, 0.05)
     # SWAV-ENS's acceptance: bank A's eight parts (ea69d53, converted to format 7), each voice against the
     # Monomachine's, held and as the part's own trig; a stab of ~0.1 s cannot resolve a cluster's voices: INFO
@@ -819,10 +814,11 @@ def cases():
     add("vo6", "chain_vo47", "vo47_lv_064_064", "vo_onset", {"at": [0.02, 0.05, 0.08, 0.11, 0.15]}, 3.0,
         xfail="the owner's departure (1.6.2): a fresh note fades in 4 x as fast (VO_UPT), its level by ~40 ms at C3, so"
               " a 1/16 at 120 is heard; the Monomachine's takes ~150 ms (-23 dB at 50 ms)")
-    peak = ("FX-RING's carrier: the Monomachine's is peakier above WAVE 96 (its peak 4.4 dB further over the fundamental"
-            " at 127): harmonics past the 15th, which T_RINGW has not")
+    # (MONO4K: FX-RING is the Monomachine's own arithmetic, its carrier too: WAVE 96's peak is the unit's now)
+    peak = ("FX-RING at WAVE 127: its peak 0.85 dB further over the fundamental than the reference's; the carrier is the"
+            " Monomachine's own, the chain after it (its phases) MONO2K's")
     for n in ("wav096", "wav127"):
-        add("ring", "ring45", f"r45_{n}", "ring", {"hz": [up], "pk": 1}, [0.5, 0.7], xfail=peak)
+        add("ring", "ring45", f"r45_{n}", "ring", {"hz": [up], "pk": 1}, [0.5, 0.7], xfail=peak if n == "wav127" else None)
     # SID-6581 on the Monomachine's page (chain_sid36)
     mix = "SID's MIX: MONO2K's is the chip's triangle AND saw; the Monomachine's combines them otherwise (its level matches)"
     top = ("SID's top: the Monomachine's dips ~2.5 dB around 4-5 kHz and stops at 15 kHz (its noise quieter as it"
@@ -886,12 +882,9 @@ def cases():
         add("pul", "chain_pul38", f"p38_pw_{v:03d}", "rms", {}, 0.5 if v > 8 else 1.5)
         add("pul", "chain_pul38", f"p38_pw_{v:03d}", "fm_side", {"hz": [fc * k for k in range(1, 9)], "floor": -30.0}, 2.0)   # its
                                                    # zeros (the duty's) are sharp: floored
-    bounce = ("the owner's PWAD sweep bounces between 4 % and 96 %, where the reference's wraps round through the silent "
-              "ends (a dropout every turn, the owner's report): the level at a moment is another")
-    for v in (16, 64):
+    for v in (16, 64):                             # (PWAD's sweep is the Monomachine's again, MONO4K: the owner's bounce gone)
         for a in (0.1, 0.4, 0.7, 1.0, 1.3):
-            add("pul", "chain_pul38", f"p38_pwad_{v:03d}", "rms", {"t": (a, a + 0.06)}, 1.5,
-                xfail=bounce if (v, a) in ((16, 0.1), (16, 0.7), (16, 1.0), (64, 0.1), (64, 0.7), (64, 1.3)) else None)
+            add("pul", "chain_pul38", f"p38_pwad_{v:03d}", "rms", {"t": (a, a + 0.06)}, 1.5)
     for l, w in ((64, 64), (127, 16), (127, 127)):
         add("pul", "chain_pul38", f"p38_uni_l{l:03d}_w{w:03d}", "rms", {}, 0.5)
     for k in (1, 2):

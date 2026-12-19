@@ -7,12 +7,14 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
-    date: "2026-12-19", title: "MONO4K: the Monomachine's own GND-SIN, GND-NOIS and FM+",
+    date: "2026-12-19", title: "MONO4K: the Monomachine's own GND, FM+, SWAVE and RINGMOD machines",
     items: [
-      ["machines", "GND-SIN's sine, GND-NOIS and FM+STAT, FM+PAR and FM+DYN are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The filter, the amp, SRR and the delay after them are still MONO2K's."],
-      ["sound", "These five run on through a trig as the Monomachine's do: a new note does not restart GND-SIN's sine or an FM+ operator, only FM+'s envelopes. FM+ feedback turned up goes off the note and into noise as the original does."],
-      ["sound", "They cost more: an FM+ track about twice what it did, GND-NOIS nearly twice. A pattern full of them fills the CPU sooner, and the guard then rests a track."],
-      ["patterns", "Nothing to convert. Patterns and sounds on these machines sound a little different: A02, A03 and A04 use them."],
+      ["machines", "GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS and FX-RINGMOD are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The filter, the amp, SRR and the delay after them are still MONO2K's."],
+      ["sound", "They run on through a trig as the Monomachine's do: a new note does not restart an oscillator, only FM+'s envelopes and SWAV-PULS's PW sweep with PWRS on. FM+ feedback turned up goes off the note and into noise as the original does."],
+      ["sound", "SWAV-PULS's PWAD sweeps round through the silent ends again, as the Monomachine's (MONO2K's bounced between 4 % and 96 %)."],
+      ["sound", "FX-RINGMOD is the Monomachine's two-sided ring: it hears the track before it as it is panned, and its INP is unity near 48 (it was 45). SWAV-ENS's chorus, GND-NOIS's stereo and FX-RINGMOD's two sides follow the track's PAN side by side."],
+      ["sound", "They cost more: an FM+ track about twice what it did, GND-NOIS nearly twice, FX-RINGMOD three to four times, the SWAVEs a little more. A pattern full of them fills the CPU sooner, and the guard then rests a track."],
+      ["patterns", "Nothing to convert. Patterns and sounds on these machines sound a little different: all of bank A uses them."],
     ],
   },
   {

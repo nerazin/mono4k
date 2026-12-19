@@ -2092,16 +2092,16 @@ static int selftest(void)
             printf("     FX-CHORUS ring, 80-250 ms against the hit: FB 64 %.1f dB, FB 127 %.1f dB\n", fbring[0], fbring[1]);
             CHECK(fbring[1] > fbring[0] + 10, "FX-CHORUS: its feedback rings (+0.9 at FB 127)");
             /* FX-RING hears the track before after its VOL and its LEV, as the Monomachine's RINGMOD: the source
-             * panned left, the FX right (its VOL 96 and LEV 127 unity); at MIX 0 and INP 45 (unity) the FX's side is the
-             * source's, at MIX 127 it is
-             * rung, and at the source's LEV 0 silent */
+             * panned left, the FX right (its VOL 96 and LEV 127 unity); at MIX 0 and INP 48 (unity: MONO4K's FX-RING is
+             * the Monomachine's own, half the hard-panned side's allpass half at INP^2 / 64^2; ring45's mix000 holds its
+             * level to the unit's) the FX's side is the source's, at MIX 127 it is rung, and at the source's LEV 0 silent */
             double rl[3], rr[3];
             for (int c = 0; c < 3; c++) {
                 FXPAT(M_FXR, M_GSIN, 0);
                 pat[fp].kit[0][P_VOL] = 64; pat[fp].kit[0][P_PAN] = 0; pat[fp].kit[1][P_PAN] = 127;
                 pat[fp].kit[0][P_LEVL] = pat[fp].kit[1][P_LEVL] = 127; pat[fp].kit[1][P_VOL] = 96;   /* the FX's own at unity */
                 pat[fp].kit[0][P_HOLD] = 127; pat[fp].kit[0][P_GATE] = pat[fp].kit[1][P_GATE] = 127;  /* both held: steady */
-                pat[fp].kit[1][P_SYN + 7] = 45; pat[fp].kit[1][P_SYN + 3] = (uint8_t)(c ? 127 : 0);
+                pat[fp].kit[1][P_SYN + 7] = 48; pat[fp].kit[1][P_SYN + 3] = (uint8_t)(c ? 127 : 0);
                 if (c == 2) pat[fp].kit[0][P_LEVL] = 0;
                 fx_measure(fp, 0x3F, 1.0, kb, &pk, &rm);
                 double sl = 0, sr = 0;
@@ -2111,7 +2111,7 @@ static int selftest(void)
             printf("     FX-RING, its side against the source's: MIX 0 %+.2f dB, MIX 127 %+.2f dB; the source at LEV 0 %.0f dB\n",
                    rr[0] - rl[0], rr[1] - rl[1], rr[2] - rr[1]);
             CHECK(fabs(rr[0] - rl[0]) < 1.0 && fabs(rr[1] - rr[0]) > 1.0 && rr[2] - rr[1] < -60,
-                  "FX-RING: the source as it is at MIX 0 (INP 45), rung at 127, silent at the source's LEV 0");
+                  "FX-RING: the source as it is at MIX 0 (INP 48), rung at 127, silent at the source's LEV 0");
             double spread[2];
             for (int c = 0; c < 2; c++) {
                 FXPAT(M_FXD, M_GSIN, 0);
@@ -2145,9 +2145,11 @@ static int selftest(void)
                 fx_measure(fp, 0x3F, 0.25, kb, &pk, &rm);
                 double per = M2K_SR / (440.0 * pow(2, (DN[c] - 69) / 12.0));
                 int rs[2] = {0, 0};
-                for (int k = 0; k < 2; k++) {                           /* the reset's peak, within half a ms */
-                    int at = (int)((k + 1) * per);
-                    for (int i = at - 22; i < at + 22; i++) if (abs(kb[2 * i]) > rs[k]) rs[k] = abs(kb[2 * i]);
+                for (int k = 0; k < 2; k++) {                           /* a period's peak (MONO4K: the saw is the
+                                                                         * Monomachine's, running on: its reset anywhere
+                                                                         * in it), the first period and the second */
+                    int at = (int)((k + 0.5) * per), to = (int)((k + 1.5) * per);
+                    for (int i = at; i < to; i++) if (abs(kb[2 * i]) > rs[k]) rs[k] = abs(kb[2 * i]);
                 }
                 double d = 20 * log10((rs[0] + 1.0) / (rs[1] + 1.0));
                 if (d > first) first = d;
