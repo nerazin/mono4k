@@ -1450,7 +1450,7 @@ void m2k_init(uint32_t seed)
     m_set(mx.on, 0xFF, sizeof mx.on);
     mx.last = 0u - M2K_SR;                       /* no pulse in yet: the first only starts the timing */
     ext_bpm = 0;
-    m_set(dl_mem, 0x7F, sizeof dl_mem);          /* mu-law silence: 0xFF and 0x7F both decode to ~0 */
+    m_set(dl_mem, 0, sizeof dl_mem);
     for (int t = 0; t < M2K_TRACKS; t++) m_set(ens_line(t), 0, sizeof ens_first);
     for (int t = 0; t < M2K_TRACKS; t++) tpan[t] = 64 * 256;
     m_set(mod_mem, 0, sizeof mod_mem);           /* the MOD effect's lines too: a reset hears no old chorus */

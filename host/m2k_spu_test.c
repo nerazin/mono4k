@@ -204,6 +204,14 @@ static int spu_ir(int t, int dc, int dm, double *l, double *r, int frames)
     }
     return slept;
 }
+/* The chip comparisons all use 16-bit mixer units. */
+static void fdn_pcm(int dc, int dm, const int32_t *rs, int32_t *L, int32_t *R, int32_t shim)
+{
+    int32_t send[M2K_SUB];
+    for (int i = 0; i < M2K_SUB; i++) send[i] = rs[i] * SEND_ONE;
+    reverb_block(dc, dm, send, L, R, shim);
+}
+
 /* the FDN's (m2k_fx.c's reverb_block, from a fresh bus), the same impulse */
 static void fdn_ir(int dc, int dm, double *l, double *r, int frames)
 {
@@ -212,7 +220,7 @@ static void fdn_ir(int dc, int dm, double *l, double *r, int frames)
     for (int f = 0; f + M2K_SUB <= frames; f += M2K_SUB) {
         m_set(rs, 0, sizeof rs); m_set(L, 0, sizeof L); m_set(R, 0, sizeof R);
         if (!f) rs[0] = 16384;
-        reverb_block(dc, dm, rs, L, R, 0);
+        fdn_pcm(dc, dm, rs, L, R, 0);
         for (int i = 0; i < M2K_SUB; i++) { l[f + i] = L[i]; r[f + i] = R[i]; }
     }
 }
@@ -246,7 +254,8 @@ static void render(int p, int t, int dc, int dm, int g, int sends, int16_t *out,
         const int on = g >= 0 && gon(f);
         if (g >= 0 && on != held) { bus_perform(PF_GRIT, on); held = on; }
         m2k_render(out + 2 * f, M2K_SUB);
-        if (rs_out) m_cpy(rs_out + f, brec[bcur ^ 1].rs, sizeof brec[0].rs);
+        if (rs_out) for (int i = 0; i < M2K_SUB; i++)
+            rs_out[f + i] = (brec[bcur ^ 1].rs[i] + SEND_ONE / 2) >> SEND_FRAC;
     }
     if (held) bus_perform(PF_GRIT, 0);
     spu_grit_chr = 0;
@@ -729,7 +738,7 @@ static double fdn_energy(const int32_t *rs, int n, int dc, int dm)
     m2k_init(2000);
     for (int f = 0; f < n; f += M2K_SUB) {
         m_set(L, 0, sizeof L); m_set(R, 0, sizeof R);
-        reverb_block(dc, dm, rs + f, L, R, 0);
+        fdn_pcm(dc, dm, rs + f, L, R, 0);
         for (int i = 0; i < M2K_SUB; i++) e += (double)L[i] * L[i] + (double)R[i] * R[i];
     }
     return e;
@@ -912,7 +921,7 @@ static int bench_mode(void)
         const int dc = PAT(2)->glob[G_VERB], dm = PAT(2)->glob[G_DAMP];
         for (int f = 0; f < n; f += M2K_SUB) {
             m_set(L, 0, sizeof L); m_set(R, 0, sizeof R);
-            uint64_t a = instr(); reverb_block(dc, dm, rsk + f, L, R, 0); tot += instr() - a - base;
+            uint64_t a = instr(); fdn_pcm(dc, dm, rsk + f, L, R, 0); tot += instr() - a - base;
         }
         printf("  the FDN, A03's DCAY %d DAMP %d  %6.1f   (A03's sends, for scale)\n", dc, dm, (double)tot / n);
     }

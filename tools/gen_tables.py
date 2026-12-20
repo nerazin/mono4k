@@ -573,17 +573,6 @@ out.append(arr("T_DYN_R", "uint16_t", [blk_coef(0.005 * (600 ** (v / 127))) for 
 # its ratio, 1:1 .. 20:1 and on to a limiter at 127, as 1 - 1 / ratio (Q8)
 out.append(arr("T_DYN_K", "uint16_t", [256 if v == 127 else round(256 * (1 - 1 / (1 + 19 * (v / 126) ** 1.5))) for v in range(128)], 16))
 
-# mu-law (8 bit) decoder, for the delay lines
-def mulaw_dec(b):
-    b = ~b & 0xFF
-    sign = b & 0x80
-    exp = (b >> 4) & 7
-    man = b & 15
-    v = ((man << 3) + 0x84) << exp
-    v -= 0x84
-    return -v if sign else v
-out.append(arr("T_MULAW", "int16_t", [clamp(mulaw_dec(b), -32767, 32767) for b in range(256)]))
-
 # IMA ADPCM
 steps = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
          107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
@@ -797,10 +786,6 @@ def bayer(n):
     return r
 B = bayer(8)
 out.append("static const uint8_t T_BAYER[8][8] = {%s};\n" % ", ".join("{" + ", ".join(map(str, row)) + "}" for row in B))
-# a level's (0..64) eight rows of the Bayer matrix as screen bytes, MSB first: set where T_BAYER[y][x] < level, so
-# the splash lights its fills and dissolves a byte at a time (a level's rows together: a fill walks down them)
-BM = [[sum(0x80 >> x for x in range(8) if B[y][x] < l) for y in range(8)] for l in range(65)]
-out.append("static const uint8_t T_BMASK[65][8] = {%s};\n" % ", ".join("{" + ", ".join(map(str, row)) + "}" for row in BM))
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, "w") as f:

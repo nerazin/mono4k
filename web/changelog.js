@@ -7,6 +7,14 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-20", title: "Cleaner quiet effects and a shorter startup",
+    items: [
+      ["sound", "Small amounts of reverb, delay and MOD add less fizz. Long echoes darken sooner. DIGI-WAV’s second oscillator plays more smoothly with STEP off."],
+      ["screen", "A still MONO4K logo appears for one second. Pages switch immediately and the MOTN setting is gone."],
+      ["patterns", "Existing patterns and locks keep their settings. BITS, XOR, SRR and the ADPC crunch still work."],
+    ],
+  },
+  {
     date: "2026-12-20", title: "MONO4K on the FM-1 and in the browser",
     items: [
       ["screen", "The startup logo, update screens and USB device name now say MONO4K. The original 32-wave bank is labelled M4K."],

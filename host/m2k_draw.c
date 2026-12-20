@@ -2,7 +2,7 @@
 /* MONO2K's drawing cost: the instructions one frame of each page takes (m2k_frame, the screen drawn and presented), and
  * each frame of the splash, counted as CLAUDE.md counts the sound's: built as the FM-1 builds the core, the 64-bit
  * products out of line, and read from the kernel (proc_pid_rusage ri_instructions, a Mac's). The FM-1 draws at most 30
- * frames a second (a splash frame changes every strip: about 13 a second over its SPI).
+ * frames a second.
  *   cc -O2 -fno-builtin -fno-vectorize -fno-slp-vectorize -DM2K_MUL_OUT -Ifirmware/src -Ifirmware/gen \
  *      -o build/host/m2k_draw host/m2k_draw.c && build/host/m2k_draw [--splash | --perform]
  * (--perform: the sound's cost with each PERFORM effect held, perform_cpu; --library [DIR]: each library sound's,
@@ -37,7 +37,7 @@ static uint64_t frame_cost(void)
     uint64_t best = ~0ull;
     for (int r = 0; r < 5; r++) {
         now += 40;
-        ui.trans_t = 0; ui.in_trans = 0; ui.toast_t = 0; ui.glitch_t = 0;
+        ui.toast_t = 0;
         uint64_t a = instr();
         m2k_frame(now);
         uint64_t b = instr() - a;
@@ -311,7 +311,7 @@ int main(int argc, char **argv)
         m2k_init(2000);
         uint64_t tot = 0, mx = 0;
         int n = 0, at = 0;
-        for (uint32_t ms = 0; ms < 3000; ms += 16, n++) {
+        for (uint32_t ms = 0; ms < SPLASH_MS; ms += 16, n++) {
             uint64_t a = instr();
             m2k_frame(ms);
             uint64_t c = instr() - a - base_cost;
@@ -373,7 +373,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 3; i++) {
         ui.page = PG_GLO; ui.sub = GS_SET; frame_cost();
         ui.page = TO[i][0]; ui.sub = TO[i][1];
-        now += 40; ui.trans_t = 0; ui.in_trans = 0; ui.toast_t = 0; ui.glitch_t = 0;
+        now += 40; ui.toast_t = 0;
         uint64_t a = instr();
         m2k_frame(now);
         row(TN[i], instr() - a - base_cost);

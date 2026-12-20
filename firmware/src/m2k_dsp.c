@@ -97,7 +97,9 @@ static uint32_t fg_at(const uint32_t *T, int32_t pos)
     return T[i] + (((T[i + 1] - T[i]) * (uint32_t)(pos & 255)) >> 8);
 }
 
-#define DL_LEN 16384u                  /* bytes per track: 0.74 s at half rate, mu-law; two lines of half that for ping-pong */
+/* Packed delay. Each bank holds two 12-bit samples in three bytes. */
+#define DL_LEN 10920u
+#define DL_BYTES (DL_LEN * 3 / 2)
 
 typedef struct {
     uint8_t note, gate, vel, sounding, slide, let_go;   /* let_go: a key or a MIDI note-off, not the sequencer */
@@ -132,7 +134,7 @@ typedef struct {
     uint8_t *dl;
     uint32_t dw, dph;                  /* write index; the line's clock, Q16 of a line sample */
     int32_t dt_q8;                     /* smoothed delay time in half-rate samples, Q8 */
-    int32_t dacc[2], dn, dprev[2], dcur[2], dhp[2], dlp[2];
+    int32_t dacc[2], drem, dprev[2][3], dhp[2], dlp[2];
     int32_t dhr[2], dlr[2];            /* its one-poles' remainders */
     uint32_t dquiet;                   /* the delay's line writes in a row that were silence (all of it: it is skipped) */
     uint8_t dmode;                     /* 0: one line, the echoes keep the source's side; 1: ping-pong */
@@ -175,7 +177,7 @@ typedef struct {
 } trk_t;
 
 static trk_t trk[M2K_TRACKS];
-static uint8_t dl_mem[M2K_TRACKS][DL_LEN] POOL;
+static uint8_t dl_mem[M2K_TRACKS][DL_BYTES] POOL;
 /* POLY (format 24; m2k_seq.c's poly_*): a lead plays chords on itself and the tracks after it, each a voice: that track
  * rendering the lead's machine and sound (its own kept). lead[t]: whose sound track t plays (itself, or the lead that
  * borrows it); nv[t]: a lead's voices, itself the first (1: none). Without POLY every track its own lead, as ever */
@@ -761,7 +763,9 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
             if (mix2) {
                 uint32_t q = t->ph[1] & qmask;
                 int32_t j2 = (int32_t)(q >> 24);
-                s += ((((wa[j2] - dca) * ga) >> 14) * mix2) >> 15;
+                int32_t a2 = wa[j2];
+                if (!stp) a2 += ((wa[(j2 + 1) & 255] - a2) * (int32_t)((q >> 16) & 255)) >> 8;
+                s += ((((a2 - dca) * ga) >> 14) * mix2) >> 15;
                 s = (s * 3) >> 2;
             }
             t->ph[0] += sinc;
@@ -1330,13 +1334,22 @@ static void voice_off(int ti)
     mx_note_off(ti);                   /* its note out ends with it (no gate end comes to send it) */
 }
 
+/* Mix the effect into the original dry sample. With a Q8 dry path,
+ * splitting off the fraction keeps even the hottest filtered note times
+ * MIX in a word. Avoid 16-bit truncation on engaging a tiny amount of MOD. */
+static inline int32_t mod_blend(int32_t x, int32_t wet, int mix, int fine)
+{
+    if (!fine) return x + (((wet - x) * mix) >> 8);
+    return x + (wet - (x >> 8)) * mix - (((x & 255) * mix + 128) >> 8);
+}
+
 /* the modulation effect over a block: a chorus (7..17 ms, swept), a flanger (0.5..5 ms, fed back) or a phaser (four
  * allpasses swept from 0.1 to 0.9, fed back), all on one triangle LFO; mix 0..254 of the wet. The chorus and the
  * flanger are stereo (MONO2K's own): two taps swept in opposite ways, the left hearing one and the right the other;
- * the mid (their mean) goes back into x, the side (half their difference) into side; the phaser stays in the middle.
+ * the mid (their mean) goes back into x, the side (half their difference) into side in Q8; the phaser stays in the middle.
  * Its state in locals through the block (the line's 16-bit writes may alias its write place: through t it was read
  * again after each), one type a loop, a sample at a time as before */
-static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int type, uint32_t inc, int32_t dep, int32_t mix)
+static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int type, uint32_t inc, int32_t dep, int32_t mix, int fine)
 {
     uint32_t mph = t->mph;
     if (type == 2) {
@@ -1345,14 +1358,14 @@ static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int typ
             mph += inc;
             int32_t tri = (int32_t)(mph >> 16);
             tri = tri < 32768 ? tri : 65535 - tri;
-            int32_t a = 3277 + ((tri * dep) >> 15), v = x[i] + (mfb >> 1), u;
+            int32_t a = 3277 + ((tri * dep) >> 15), v = (fine ? (x[i] + 128) >> 8 : x[i]) + (mfb >> 1), u;
             u = v - ((a * m0) >> 15); v = (int32_t)mul_sh(a, u, 15) + m0; m0 = CLAMP(u, -65536, 65536);
             u = v - ((a * m1) >> 15); v = (int32_t)mul_sh(a, u, 15) + m1; m1 = CLAMP(u, -65536, 65536);
             u = v - ((a * m2) >> 15); v = (int32_t)mul_sh(a, u, 15) + m2; m2 = CLAMP(u, -65536, 65536);
             u = v - ((a * m3) >> 15); v = (int32_t)mul_sh(a, u, 15) + m3; m3 = CLAMP(u, -65536, 65536);
             mfb = CLAMP(v, -65536, 65536);
             side[i] = 0;
-            x[i] = x[i] + (((v - x[i]) * mix) >> 8);
+            x[i] = mod_blend(x[i], v, mix, fine);
         }
         t->map[0] = m0; t->map[1] = m1; t->map[2] = m2; t->map[3] = m3; t->mfb = mfb;
     } else {
@@ -1368,18 +1381,29 @@ static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int typ
                 int32_t pos = ((int32_t)(uint16_t)mw << 8) - (base + ((tr * dep) >> 14));
                 uint32_t j = (uint32_t)(pos >> 8);
                 int32_t f = pos & 255;
-                ys[c] = (buf[j & (MOD_LEN - 1)] * (256 - f) + buf[(j + 1) & (MOD_LEN - 1)] * f) >> 8;
+                /* One bit of headroom in the delay, also used by the flanger's feedback. */
+                ys[c] = (buf[j & (MOD_LEN - 1)] * (256 - f) + buf[(j + 1) & (MOD_LEN - 1)] * f + 64) >> 7;
             }
-            int32_t xi = x[i], w = type == 1 ? xi + ((ys[0] * 18000) >> 15) : xi;
-            buf[mw & (MOD_LEN - 1)] = (int16_t)sat16(w);
+            int32_t xi = fine ? (x[i] + 128) >> 8 : x[i];
+            int32_t w = type == 1 ? xi + ((ys[0] * 18000 + 16384) >> 15) : xi;
+            buf[mw & (MOD_LEN - 1)] = (int16_t)sat16((w + 1) >> 1);
             mw++;
             int32_t y = (ys[0] + ys[1]) >> 1;
-            side[i] = (((ys[0] - ys[1]) >> 1) * mix) >> 8;
-            x[i] = xi + (((y - xi) * mix) >> 8);
+            side[i] = ((ys[0] - ys[1]) * mix) >> 1;
+            x[i] = mod_blend(x[i], y, mix, fine);
         }
         t->mw = (uint16_t)mw;
     }
     t->mph = mph;
+}
+
+/* Both effects get mixer samples with eight fractional bits. Fold
+ * LEVL into the gain once per block so a one-step send still follows the note. */
+#define SEND_FRAC 8
+#define SEND_ONE (1 << SEND_FRAC)
+static inline int32_t fx_send(int32_t sample, int32_t gain)
+{
+    return (sample * gain + (1 << (14 - SEND_FRAC))) >> (15 - SEND_FRAC);
 }
 
 #define T_CLIP 32244                   /* a track's ceiling, per channel after the pan: just under full at LEV 127 */
@@ -1526,7 +1550,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     tpan[ti] = pan;
     int32_t gl = tq_u16(T_PAN, pan), gr = tq_u16(T_PAN, 127 * 256 - pan);
     int32_t sd = P8(t, P_DSND) - 64 * 256, ds = (sd < 0 ? -sd : sd) * 2;   /* the send: |d| / 64, Q15 (format 17) */
-    int32_t rs = tq_u16(T_SEND, P8(t, P_SPU));
+    int32_t rs = (tq_u16(T_SEND, P8(t, P_SPU)) * lev + 16384) >> 15;
     int mtype = PN(t, P_MODT, 3);
     int32_t mmix = PK(t, P_MODM, 2), mdep = PK(t, P_MODD, mtype == 2 ? 206 : mtype ? 200 : 441);
     uint32_t minc = tq_u32(T_MOD_INC, P8(t, P_MODR));
@@ -1547,7 +1571,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     /* Convert from the inverted filter output to MONO4K's mixer level. Keep headroom
      * for the amp, folds and sends. Form mid and side only after the nonlinear stages. */
     int32_t x[M2K_SUB], xs[M2K_SUB], msd[M2K_SUB];
-    const int plain = !srr && bits >= 16 && !side && !(mmix && mtype != 2);
+    const int plain = !srr && bits >= 16 && !side;
     const int32_t a0 = t->amp0, da = t->amp1 - a0;
     if (side && !heard && !ds && !rs && !srr && bits == 16 && !mmix && !fold && !xr && a_0 == acc) {
         /* Direct stereo return. Keep both Q15 truncations, and pan mid and side
@@ -1573,7 +1597,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         PROF(2);
         return;
     }
-    if (plain && !fold && !xr && !mmix) {
+    if (plain && !fold && !xr) {
         /* Retain eight fractional bits through AMP, VOL, PAN and LEV. At very low
          * DIST an entire filtered sine can span just a few dozen mixer counts. */
         if (a0 == 32768 && !da) {
@@ -1591,19 +1615,19 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             x[i] = (int32_t)mul_sh(s, a0 + ((da * i) >> 4), 15);
         }
     }
+    if (plain && (fold || xr))
+        for (int i = 0; i < M2K_SUB; i++) x[i] *= 256;
     if (mmix) {
         int16_t *mb = mod_mem[ti];
-        mod_block(t, mb, x, msd, mtype, minc, mdep, mmix);
+        mod_block(t, mb, x, msd, mtype, minc, mdep, mmix, plain);
         t->mhp1.G = t->mhp2.G = MOD_SIDE_HP;
     }
     if (chorus && (side || mmix)) {
         for (int i = 0; i < M2K_SUB; i++) {
             int32_t v = side ? (int32_t)mul_sh(xs[i], a0 + ((da * i) >> 4), 15) : 0;
-            tside[ti][i] = (int16_t)sat16(v + (mmix ? msd[i] : 0));
+            tside[ti][i] = (int16_t)sat16(v + (mmix ? msd[i] >> 8 : 0));
         }
     }
-    if (plain && (fold || xr || mmix))
-        for (int i = 0; i < M2K_SUB; i++) x[i] *= 256;
     int16_t *to = tout[ti], *tv = tvol[ti];
     int hto = heard;                   /* (an FX machine hears it before VOL: its tout below, but not where taken here) */
     if (a_0 != acc) {                  /* an accent coming or going on a sounding note: across this block from the last
@@ -1631,8 +1655,15 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         for (int i = 0; i < M2K_SUB; i++) {
             const int32_t s = (int32_t)mul_sh(x[i], vol, 15);
             const uint64_t lr = mul2_q15(s, gl, gr);
-            const int32_t l = CLAMP((int32_t)lr, -T_CLIP * 256, T_CLIP * 256);
-            const int32_t r = CLAMP((int32_t)(lr >> 32), -T_CLIP * 256, T_CLIP * 256);
+            int32_t sd = 0;
+            if (mmix && mtype != 2) {
+                int32_t ms = (int32_t)mul_sh(msd[i], vol, 15);
+                ms -= zop_lp(&t->mhp1, ms);
+                ms -= zop_lp(&t->mhp2, ms);
+                sd = (int32_t)mul_sh(ms, T_PAN[64], 15);
+            }
+            const int32_t l = CLAMP((int32_t)lr + sd, -T_CLIP * 256, T_CLIP * 256);
+            const int32_t r = CLAMP((int32_t)(lr >> 32) - sd, -T_CLIP * 256, T_CLIP * 256);
             int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
             if (ar > al) al = ar;
             if ((al >> 8) > pk) pk = al >> 8;
@@ -1645,8 +1676,8 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
                 const int32_t mm = CLAMP(s >> 8, -T_CLIP, T_CLIP);
                 if (hto) to[i] = (int16_t)sat16(x[i] >> 8);
                 if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
-                dsend[i] = (mm * ds) >> 15;
-                rsend[i] += (((mm * rs) >> 15) * lev) >> 15;
+                dsend[i] = fx_send(mm, ds);
+                rsend[i] += fx_send(mm, rs);
             }
         }
         t->mix_rem[0] = (uint8_t)el; t->mix_rem[1] = (uint8_t)er;
@@ -1676,6 +1707,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
                 int32_t ms = (int32_t)mul_sh(msd[i], vol, 15);
                 ms -= zop_lp(&h1, ms);
                 ms -= zop_lp(&h2, ms);
+                ms = (ms + 128) >> 8;
                 if (srr) {
                     if (sacc < sinc) { mp = mh; mh = ms; }
                     ms = mp + (int32_t)mul_sh(mh - mp, (int32_t)sacc, 16);
@@ -1693,8 +1725,8 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             R[i] += (r * lev) >> 15;
             int32_t mm = CLAMP(s, -T_CLIP, T_CLIP);
             if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
-            dsend[i] = (mm * ds) >> 15;
-            rsend[i] += (((mm * rs) >> 15) * lev) >> 15;
+            dsend[i] = fx_send(mm, ds);
+            rsend[i] += fx_send(mm, rs);
         }
         t->srr_acc = sacc; t->srr_hold = sh; t->srr_prev = sp; t->msrr_hold = mh; t->msrr_prev = mp;
         t->mhp1 = h1; t->mhp2 = h2;
@@ -1736,6 +1768,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             int32_t ms = (int32_t)mul_sh(msd[i], vol, 15);
             ms -= zop_lp(&t->mhp1, ms);
             ms -= zop_lp(&t->mhp2, ms);
+            ms = (ms + 128) >> 8;
             if (srr) {
                 if (t->srr_acc < sinc) { t->msrr_prev = t->msrr_hold; t->msrr_hold = ms; }
                 ms = t->msrr_prev + (int32_t)mul_sh(t->msrr_hold - t->msrr_prev, (int32_t)t->srr_acc, 16);
@@ -1753,8 +1786,8 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         R[i] += (r * lev) >> 15;
         int32_t mm = CLAMP(s, -T_CLIP, T_CLIP);
         if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
-        dsend[i] = (mm * ds) >> 15;
-        rsend[i] += (((mm * rs) >> 15) * lev) >> 15;
+        dsend[i] = fx_send(mm, ds);
+        rsend[i] += fx_send(mm, rs);
     }
     t->peak = pk;
     if (pk > mon.peak[ti]) mon.peak[ti] = pk;

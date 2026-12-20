@@ -45,8 +45,8 @@ typedef struct { int ms; char kind; int a, b; const char *shot; } ev_t;
  * screenshot, c the platform's meter (m2k_cpu: a the first core's %, b the second's in its low 12 bits, the shorts
  * over them), g the FM-1's CPU guard called b times at a % with the ring empty (m2k_guard, as a render's) */
 static const ev_t TOUR[] = {
-    {1200, 's', 0, 0, "00_boot"},             /* (the splash's waterfall) */
-    {2520, 's', 0, 0, "01_home_stopped"},     /* (the splash 2.1 s, its wipe into HOME 0.4 s) */
+    {500, 's', 0, 0, "00_boot"},              /* static logo */
+    {2520, 's', 0, 0, "01_home_stopped"},     /* HOME after the logo */
     {2560, 'b', B_PLAY, 1, 0}, {2580, 'b', B_PLAY, 0, 0},
     {3400, 's', 0, 0, "02_home_playing"},
     {3500, 'e', E_K3, 4, 0}, {3560, 's', 0, 0, "03_home_tempo_roll"}, {3900, 's', 0, 0, "04_home_tempo"},
@@ -363,7 +363,6 @@ static void ta_report(const char *kind, const ta_t *a, const ta_t *b, int ms)
 static void ta_check(int ms)
 {
     if (ui.boot_t0 == 0xFFFFFFFFu || (uint32_t)ms - ui.boot_t0 < ui.splash_end) return;   /* the splash is art */
-    if (ui.trans_t && (uint32_t)ms - ui.trans_t < 400u) return;                       /* a glitch between pages, the wipe */
     if (ui.toast_t && (uint32_t)ms - ui.toast_t < 130u) return;                       /* a message sweeping in */
     for (int i = 0; i < ta_n; i++) {
         const ta_t *a = &ta[i];
@@ -407,7 +406,7 @@ static int text_sweep(void)
 {
     const char *dump = getenv("M2K_SWEEP_DIR");
     m2k_init(2000);
-    ui.splash_end = 0; ui.splashed = 1;                  /* (past the splash and its wipe: the first page is audited too) */
+    ui.splash_end = 0;                  /* (past the splash, the first page is audited too) */
     sq.rec = 1; sq.ready = 1; ui.pads = 1; sq.fill = 1; sq.arp_hold[sq.ktrk] = 1;   /* the header at its fullest: REC and the modes */
     uint32_t now = 4000;
     static int16_t b[256];
@@ -419,7 +418,7 @@ static int text_sweep(void)
         for (int pg = 0; pg < PG_COUNT; pg++)
             for (int sub = 0; sub < nsub(pg); sub++) {
                 ui.page = (uint8_t)pg; ui.sub = (uint8_t)sub;
-                now += 3000; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
+                now += 3000; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
                 const uint8_t *fbuf = m2k_frame(now);
                 ta_check((int)now);
                 if (dump) {                    /* M2K_SWEEP_DIR: every machine's every page, to look at */
@@ -438,7 +437,7 @@ static int text_sweep(void)
                         else if (code < 0xC0) PAT(cur_pat)->glob[code & 0x7F] = (uint8_t)V[vi];
                         else if (set >= 0) store_.set[set] = (uint8_t)V[vi];
                         ui.focus = (uint8_t)k; ui.focus_t = now;
-                        now += 40; ui.trans_t = 0; ui.toast_t = 0;
+                        now += 40; ui.toast_t = 0;
                         m2k_frame(now); ta_check((int)now);
                     }
                     if (set >= 0) store_.set[set] = kept;
@@ -454,7 +453,7 @@ static int text_sweep(void)
         for (int sub = 0; sub < nsub(pg); sub++)
             for (int k = -1; k < 4; k++) {
                 ui.page = (uint8_t)pg; ui.sub = (uint8_t)sub;
-                now += k < 0 ? 3000 : 40; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0;
+                now += k < 0 ? 3000 : 40; ui.toast_t = 0; ui.card_t = 0;
                 ui.focus = (uint8_t)(k < 0 ? 0 : k); ui.focus_t = k < 0 ? 0 : now;
                 m2k_frame(now); ta_check((int)now);
             }
@@ -470,7 +469,7 @@ static int text_sweep(void)
             for (int vi = 0; vi < 3; vi++) {
                 if (code >= 0x80 && code < 0xC0) PAT(cur_pat)->glob[code & 0x7F] = (uint8_t)V[vi];
                 ui.focus = (uint8_t)k; ui.focus_t = now;
-                now += 40; ui.trans_t = 0; ui.toast_t = 0;
+                now += 40; ui.toast_t = 0;
                 ui.seq_t0 = ui.lay_t0[0] = (now - 100) | 1u;
                 m2k_frame(now); ta_check((int)now);
             }
@@ -480,13 +479,13 @@ static int text_sweep(void)
     /* GLO > HELP's every page */
     for (int h = 0; h < HELP_N; h++) {
         ui.page = PG_GLO; ui.sub = GS_HELP; ui.help = (uint8_t)h;
-        now += 3000; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
+        now += 3000; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
         m2k_frame(now); ta_check((int)now);
     }
     /* a link waiting, on a page and on HOME */
     for (int i = 0; i < 2; i++) {
         ui.page = i ? PG_HOME : PG_AMP; ui.sub = 0; ui.link = 3; ui.link_trk = 0; ui.link_t = now | 1u;
-        now += 3000; ui.link_t = now | 1u; ui.trans_t = 0; ui.toast_t = 0;
+        now += 3000; ui.link_t = now | 1u; ui.toast_t = 0;
         m2k_frame(now); ta_check((int)now);
     }
     ui.link = 0;
@@ -502,7 +501,7 @@ static int text_sweep(void)
         for (int i = 0; i < 4; i++)
             for (int k = -1; k < 4; k++) {
                 ui.page = PP[i][0]; ui.sub = PP[i][1];
-                now += k < 0 ? 3000 : 40; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0;
+                now += k < 0 ? 3000 : 40; ui.toast_t = 0; ui.card_t = 0;
                 ui.focus = (uint8_t)(k < 0 ? 0 : k); ui.focus_t = k < 0 ? 0 : now;
                 m2k_frame(now); ta_check((int)now);
             }
@@ -511,7 +510,7 @@ static int text_sweep(void)
     for (int s = 0; s < 16; s++)
         for (int t = 0; t < M2K_TRACKS; t++) PAT(cur_pat)->step[t][s] = (m2k_step_t){(uint8_t)(37 + 7 * t + s), ST_TRIG, C_ALWAYS, 0};
     ui.page = PG_HOME; ui.sub = 0; ui.grid = 1;
-    now += 3000; ui.trans_t = 0; ui.toast_t = 0; m2k_frame(now); ta_check((int)now);
+    now += 3000; ui.toast_t = 0; m2k_frame(now); ta_check((int)now);
     ui.grid = 0;
     PAT(cur_pat)->glob[G_POLY1] = 0;
     poly_sync();
@@ -523,12 +522,12 @@ static int text_sweep(void)
             b[L_DEST] = (uint8_t)(1 + (sp + l * 11) % P_COUNT); b[L_TRCK] = trck_enc((l + 1) % M2K_TRACKS6);
             b[L_SPD] = (uint8_t)sp; b[L_MULT] = (uint8_t)(l * 40); b[L_DPTH] = l == 2 ? 64 : (uint8_t)(l ? 0 : 127);
         }
-        now += 3000; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
+        now += 3000; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
         m2k_frame(now); ta_check((int)now);
     }
     /* HOME's note cells at their fullest, and a held step's card with every long value */
     m2k_init(2002);
-    ui.splash_end = 0; ui.splashed = 1;
+    ui.splash_end = 0;
     ui.page = PG_HOME; ui.sub = 0; ui.grid = 1; ui.trk = 0;
     for (int s = 0; s < 16; s++) {
         m2k_step_t *q = &PAT(cur_pat)->step[0][s];
@@ -536,13 +535,13 @@ static int text_sweep(void)
         q->rtrg = (uint8_t)(1 + (s & 3)); q->cond = s & 4 ? C_NFILL : C_ALWAYS;
         lock_set(0, s, P_ATK, 10);
     }
-    now += 3000; ui.trans_t = 0; ui.toast_t = 0; m2k_frame(now); ta_check((int)now);
+    now += 3000; ui.toast_t = 0; m2k_frame(now); ta_check((int)now);
     ui.held[0] = 5; ui.nheld = 2; ui.held[1] = 6; ui.held_t = now - 2000;
     for (int c = 0; c < C_COUNT; c++)
         for (int ty = 0; ty < 8; ty++) {
             m2k_step_t *q = &PAT(cur_pat)->step[0][5];
             q->cond = (uint8_t)c; q->flags = (uint8_t)(ST_TRIG | ST_ACC | ST_SLD | TTYPE[ty]);
-            now += 40; ui.trans_t = 0; ui.toast_t = 0; ui.held_t = now - 2000;
+            now += 40; ui.toast_t = 0; ui.held_t = now - 2000;
             m2k_frame(now); ta_check((int)now);
         }
     ui.nheld = 0;
@@ -553,16 +552,16 @@ static int text_sweep(void)
     st->flags = ST_TRIG | ST_ACC | ST_SLD | ST_NOFLT; st->cond = C_NFILL; st->rtrg = 4; st->note = 61;
     lock_set(0, 3, P_GATE, 127); lock_set(0, 3, P_HOLD, 127);
     ui.trk = 0; ui.held[0] = 3; ui.nheld = 1;
-    now += 4000; ui.trans_t = 0; ui.toast_t = 0;
+    now += 4000; ui.toast_t = 0;
     m2k_frame(now); ta_check((int)now);
     ui.nheld = 0; ui.grid = 0;
     /* the library: every category shown; every slot picked, its name in the list and on SLOT in focus */
     ui.page = PG_SYN; ui.sub = (uint8_t)(nsub(PG_SYN) - 1);
-    for (int c = 0; c < CAT_COUNT; c++) { ui.snd_cat = (uint8_t)c; now += 3000; ui.trans_t = 0; ui.toast_t = 0; m2k_frame(now); ta_check((int)now); }
+    for (int c = 0; c < CAT_COUNT; c++) { ui.snd_cat = (uint8_t)c; now += 3000; ui.toast_t = 0; m2k_frame(now); ta_check((int)now); }
     ui.snd_cat = 0;
     for (int i = 0; i < M2K_SOUNDS; i++) {
         ui.snd_sel = (uint8_t)i; ui.focus = 0; ui.focus_t = now;
-        now += 40; ui.trans_t = 0; ui.toast_t = 0;
+        now += 40; ui.toast_t = 0;
         m2k_frame(now); ta_check((int)now);
     }
     ui.snd_sel = 0;
@@ -572,21 +571,21 @@ static int text_sweep(void)
     for (int i = 0; i < 4; i++) {
         ui.latch = (uint8_t)(LAT[i] + 1);
         ui.paway = 0; ui.lp_page = ui.page; ui.lp_sub = ui.sub; ui.lp_grid = ui.grid; ui.lp_pads = ui.pads;
-        now += 3000; ui.trans_t = 0; ui.toast_t = 0; m2k_frame(now); ta_check((int)now);
+        now += 3000; ui.toast_t = 0; m2k_frame(now); ta_check((int)now);
     }
     /* FX latched, a page away (1.11): every page with FX in the header, and with GRID, HOLD and FILL beside it */
     ui.paway = 1;
     for (int pg = 0; pg < PG_COUNT; pg++)
         for (int f = 0; f < 2; f++) {
             ui.page = (uint8_t)pg; ui.sub = 0; ui.grid = (uint8_t)f; sq.arp_hold[ui.trk] = (uint8_t)f; sq.fill = (uint8_t)f;
-            now += 3000; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
+            now += 3000; ui.toast_t = 0; ui.card_t = 0; ui.focus_t = 0;
             m2k_frame(now); ta_check((int)now);
         }
     ui.grid = 0; sq.arp_hold[ui.trk] = 0; sq.fill = 0; ui.paway = 0;
     ui.latch = 0;
     static const uint8_t CB[6] = {B_SEL, B_ENV, B_ARP, B_PLAY, B_OCTD, B_OCTU};
     for (int i = 0; i < 6; i++) {
-        now += 3000; ui.trans_t = 0; ui.toast_t = 0;
+        now += 3000; ui.toast_t = 0;
         ui.btn[CB[i]] = 1; ui.card = (uint8_t)(CB[i] + 1); ui.card_used = 0; ui.card_t0 = now - 1500;
         m2k_frame(now); ta_check((int)now);
         ui.btn[CB[i]] = 0; ui.card = 0;
@@ -1074,7 +1073,8 @@ static void verb_at(int dc, int dm, double sec, double *out)
             if (pass && !f) rs[0] = 30000;
             static brec_t vb;                            /* (the bus alone, on this block's controls) */
             brec_take(&vb);
-            m_cpy(vb.L, L, sizeof vb.L); m_cpy(vb.R, R, sizeof vb.R); m_cpy(vb.rs, rs, sizeof vb.rs);
+            m_cpy(vb.L, L, sizeof vb.L); m_cpy(vb.R, R, sizeof vb.R);
+            for (int i = 0; i < M2K_SUB; i++) vb.rs[i] = rs[i] * SEND_ONE;
             bsps = vb.sps; brun = vb.run;
             bus_block(&vb, o);
             for (int i = 0; i < M2K_SUB; i++) {
@@ -1353,7 +1353,7 @@ static int mo_hung(void)
 static uint32_t ux_now;
 static void ux_ms(int ms) { for (int i = 0; i < ms; i += 20) m2k_frame(ux_now += 20); }
 static void ux_tap(int b) { m2k_button(b, 1); ux_ms(40); m2k_button(b, 0); ux_ms(40); }
-static void ux_init(uint32_t seed) { m2k_init(seed); ux_now = 100000; m2k_frame(ux_now); ux_ms(SPLASH_MS + WIPE_MS + 100); }   /* (past the splash) */
+static void ux_init(uint32_t seed) { m2k_init(seed); ux_now = 100000; m2k_frame(ux_now); ux_ms(SPLASH_MS + 100); }   /* (past the splash) */
 static int ux_white(int w) { for (int k = 0; k < M2K_KEYS; k++) if (ui.kw[k] == w) return k; return -1; }
 static int ux_black(int b) { for (int k = 0; k < M2K_KEYS; k++) if (ui.kb[k] == b) return k; return -1; }
 static void ux_audio(int n) { static int16_t b[2 * 1024]; for (n &= ~15; n > 0; n -= 1024) m2k_render(b, n < 1024 ? n : 1024); }
@@ -1618,7 +1618,7 @@ static int eng_dly_quiet(void)
     const trk_t *t = &trk[0];
     if (t->dquiet < (t->dmode ? DL_LEN / 2 : DL_LEN)) return 0;
     for (int c = 0; c < 2; c++) {
-        int32_t v[4] = {t->dhp[c], t->dlp[c], t->dprev[c], t->dacc[c]};
+        int32_t v[4] = {t->dhp[c], t->dlp[c], t->dprev[c][2], t->dacc[c]};
         for (int k = 0; k < 4; k++) if (v[k] > 3 || v[k] < -3) return 0;
     }
     return 1;
@@ -1669,7 +1669,7 @@ static int store_splice(int n, int s, const uint8_t *b, int bn)
 
 /* the self-test's instrument starts past its splash (a press at once is a press); the splash's own case below calls
  * the real one, (m2k_init)(seed) */
-#define m2k_init(s) (m2k_init(s), ui.splash_end = 0, ui.splashed = 1)
+#define m2k_init(s) (m2k_init(s), ui.splash_end = 0)
 static int selftest(void)
 {
     int fails = 0;
@@ -2342,6 +2342,31 @@ static int selftest(void)
             m2k_init(7);
             printf("     the owner's 64 played: %d at the rail, %d with DC left, the worst mean %ld\n", over, dcw, worst);
             CHECK(!over && !dcw, "digi-wav: the owner's 64 play in 16 bits, their DC out");
+        }
+        /* Hold oscillator one at phase zero. The second oscillator should
+         * read the midpoint, including at the wrap, unless STEP is on. */
+        {
+            int ok = 1, distinct = 0;
+            m2k_init(7);
+            trk_t *t = &trk[0];
+            memset(t->eff, 0, sizeof t->eff);
+            t->eff[P_SYN + 1] = t->eff[P_SYN + 5] = 64;
+            t->eff[P_SYN + 6] = 100;
+            for (int step = 0; step < 2; step++) {
+                t->eff[P_SYN + 7] = step ? 127 : 0;
+                for (int j = 0; j < 256; j++) {
+                    t->ph[0] = t->ph[2] = 0;
+                    t->ph[1] = ((uint32_t)j << 24) | (1u << 23);
+                    mach_instrument(0, M_WAV, 60 * 256);
+                    int mid = (T_WAVES[j] + T_WAVES[(j + 1) & 255]) >> 1;
+                    int second = step ? T_WAVES[j & ~31] : mid;
+                    int sum = T_WAVES[0] + ((second * T_VOL[100]) >> 15);
+                    ok &= blk[0][0] == sat16((sum * 3) >> 2);
+                    distinct |= mid != T_WAVES[j];
+                }
+            }
+            CHECK(ok && distinct, "digi-wav: oscillator two interpolates across the cycle and honours STEP");
+            m2k_init(7);
         }
         /* LEV's silence step by step, and LFOs off an ENS page: an old pattern made for it */
         {
@@ -7751,10 +7776,61 @@ static int selftest(void)
                 xb[j] = (((i + j) & 1) ? 90000 : -90000) * ((((i + j) / 3) & 1) ? -1 : 1);   /* 2.7 x full */
             int32_t xo[M2K_SUB];
             m_cpy(xo, xb, sizeof xo);
-            mod_block(t, line, xb, sb, 2, T_MOD_INC[64], 127 * 206, 254);     /* (MODD 127, the phaser's scale) */
+            mod_block(t, line, xb, sb, 2, T_MOD_INC[64], 127 * 206, 254, 0);     /* (MODD 127, the phaser's scale) */
             for (int j = 0; j < M2K_SUB; j++) ph_same &= xb[j] == eng_phaser(&mph, map, &mfb, xo[j], T_MOD_INC[64], 127, 254) && !sb[j];
         }
         CHECK(gp <= 32401 && !flips && ph_same, "64-bit products: GND-PERC's METAL, DRM-SNAR's gain, the phaser's allpasses, on loud signals");
+    }
+    {
+        /* Walk both nibbles of a packed pair, including exponent boundaries,
+         * and ensure the neighbouring sample survives every write. */
+        int ok = 1;
+        for (int j = 0; j < 2; j++) {
+            uint8_t pair[3] = {0};
+            dl_put(pair, 2, 1 - j, -16384);
+            int32_t prev = -32768;
+            for (int32_t x = -32768; x <= 32767; x++) {
+                dl_put(pair, 2, j, x);
+                int32_t y = dl_get(pair, 2, j);
+                ok &= y >= prev && dl_get(pair, 2, 1 - j) == -16384;
+                ok &= abs(x - y) <= (abs(x) < 512 ? 0 : abs(x) / 512 + 1);
+                prev = y;
+            }
+        }
+        CHECK(ok, "delay: independent packed samples, linear through +/-511, monotonic over both polarities");
+    }
+    {
+        /* Match the hardware probe. With a quiet held sine one click of VERB
+         * used to add up to 23 counts of hash to a 28-count note. Also test
+         * at a normal level so a missing return cannot pass as a clean one. */
+        enum { N = 32768 };
+        static int16_t dry[2 * N], wet[2 * N];
+        int quiet = 1, present = 1;
+        for (int low = 0; low < 2; low++) for (int fx = 0; fx <= 4; fx++) {
+            m2k_pattern_t *q = eng_pat(42);
+            q->glob[G_VERB] = 38; q->glob[G_DAMP] = 92;
+            kit_default(q, 0, M_GSIN);
+            uint8_t *k = q->kit[0];
+            k[P_ATK] = 0; k[P_HOLD] = k[P_DEC] = 127; k[P_GATE] = 48;
+            k[P_DIST] = low ? 24 : 64; k[P_VOL] = 80; k[P_LEVL] = 115;
+            k[P_SPU] = fx == 1;
+            k[P_DSND] = fx == 2 ? 63 : fx == 3 ? 65 : 64;
+            k[P_DTIM] = 24; k[P_DFB] = 38; k[P_DWID] = 110;
+            k[P_MODM] = fx == 4;
+            q->step[0][0] = (m2k_step_t){.note = 69, .flags = ST_TRIG};
+            eng_go(q);
+            int16_t *out = fx ? wet : dry;
+            for (int f = 0; f < N; f += M2K_SUB) m2k_render(out + 2 * f, M2K_SUB);
+            if (!fx) continue;
+            int peak = 0;
+            for (int i = N; i < 2 * N; i++) {
+                int d = abs(wet[i] - dry[i]);
+                if (d > peak) peak = d;
+            }
+            if (low) quiet &= peak <= 3;
+            else present &= peak > 40 && peak < 600;
+        }
+        CHECK(quiet && present, "one-step VERB, delay either side and MOD: clean quiet note and audible send at normal level");
     }
     {
         /* the delay goes quiet after a hit under unity feedback (its one-poles stalled up to 252 off zero, and mu-law's
@@ -8570,8 +8646,9 @@ static int selftest(void)
     }
     {
         /* past 2^23 in unsigned arithmetic, as the rest wraps (signed, they overflowed): the EXP LFO's square of 65535 - x
-         * (from its phase 0); the delay's write index, SWAV-ENS's chorus line and the tape's (minutes in), the render
-         * the same as with the same indices a whole number of their lines from 0 */
+         * (from its phase 0); SWAV-ENS's chorus line and the tape's (minutes in), the render
+         * the same as with the same indices a whole number of their lines from 0. Start the
+         * bounded delay cursor on opposite sides of its wrap in the two runs. */
         int ok = 1, r = 0;
         for (uint32_t ph = 0; ph < 0x80000000u; ph += 0x08000000u) {
             uint64_t y = 65535u - (ph >> 16);
@@ -8591,25 +8668,32 @@ static int selftest(void)
             bus_perform(PF_WOW, 1);                                    /* (the tape runs for WOW alone) */
             m2k_render(eng_out, M2K_SUB);
             uint32_t at = (1u << 23) - 512;                            /* (a multiple of 16384, 1024 and 2048 less 512) */
-            trk[0].dw = k ? at : at & (DL_LEN - 1);
+            trk[0].dw = k ? DL_LEN - 512 : 0;
             trk[1].ph[5] = k ? at : at & (ENS_LEN - 1);
             bus.tw = k ? at : at & 2047u;
             for (int f = 0; f < M2K_SR / 2; f += M2K_SUB) m2k_render(o[k] + 2 * f, M2K_SUB);
         }
-        CHECK(ok && !memcmp(o[0], o[1], sizeof o[0]), "unsigned past 2^23: the EXP LFO, the delay's, SWAV-ENS's and the tape's positions");
+        CHECK(ok && !memcmp(o[0], o[1], sizeof o[0]), "delay ring wraps cleanly, EXP LFO, SWAV-ENS and tape positions past 2^23");
     }
-    /* the splash: 2.1 s from the first frame, then the wipe into HOME; a key, a button or a knob ends it at once and
+    /* the splash: one second from the first frame, then HOME. a key, a button or a knob ends it at once and
      * is the splash's alone (its release too): no note, no page, the sequencer untouched; after it a press is a press */
     {
         int kw = 0;
         for (int k = 0; k < M2K_KEYS; k++) if (ui.kw[k] == 2) kw = k;
         (m2k_init)(60);
-        int run = 1;
-        for (uint32_t ms = 0; ms < SPLASH_MS; ms += 40) { m2k_frame(ms); run &= splash_on(); }
-        m2k_frame(SPLASH_MS + 20);
-        int wiped = !splash_on() && ui.in_trans && ui.trans_wipe;
-        m2k_frame(SPLASH_MS + WIPE_MS + 40);
-        int home = !ui.in_trans && ui.page == PG_HOME;
+        uint8_t logo[M2K_FB_BYTES];
+        store_.set[8] = 127;                     /* old GLTCH setting has no effect */
+        memcpy(logo, m2k_frame(0), sizeof logo);
+        int run = SPLASH_MS == 1000;
+        for (int y = 0; y < M2K_H; y++) for (int x = 0; x < M2K_W; x++) {
+            int u = x - (M2K_W - LOGO_W) / 2, v = y - (M2K_H - LOGO_H) / 2;
+            int ink = u >= 0 && u < LOGO_W && v >= 0 && v < LOGO_H &&
+                      (LOGO_BITS[v * ((LOGO_W + 7) / 8) + u / 8] & (128 >> (u & 7)));
+            run &= px_get(logo, x, y) == !ink;
+        }
+        for (uint32_t ms = 37; ms < 1000; ms += 37)
+            run &= !memcmp(logo, m2k_frame(ms), sizeof logo) && splash_on();
+        int home = memcmp(logo, m2k_frame(1000), sizeof logo) && !splash_on() && ui.page == PG_HOME;
         (m2k_init)(61);
         m2k_frame(500);
         int page = ui.page;
@@ -8617,7 +8701,7 @@ static int selftest(void)
         int skip = !splash_on() && sq.nheld[sq.ktrk] == 0;
         m2k_frame(520);
         m2k_key(kw, 0);
-        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);                  /* (in the wipe: a press is a press) */
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);                  /* (past the logo, a press is a press) */
         int plays = sq.playing;
         seq_play(0);
         (m2k_init)(62);
@@ -8634,8 +8718,8 @@ static int selftest(void)
         m2k_key(kw, 1);
         int note = sq.nheld[sq.ktrk] == 1;
         m2k_key(kw, 0);
-        CHECK(run && wiped && home && skip && plays && envp && still && note,
-              "splash: 2.1 s at power-on, then the wipe into HOME; a key, a button, a knob skips it, swallowed with its release");
+        CHECK(run && home && skip && plays && envp && still && note,
+              "splash: static MONO4K for 1 s then HOME, skip consumes the press and release");
     }
     /* the text audit: a text across a rule and past its cell is found, one inside its cell clear of the rules is not */
     {
@@ -8903,7 +8987,7 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[2], "--splash")) {          /* every splash frame, 25 a second, then HOME: tools/splash.py */
         m2k_init(2000);
         int n = 0;
-        for (uint32_t ms = 0; ms <= SPLASH_MS + WIPE_MS + 120; ms += 40, n++) {
+        for (uint32_t ms = 0; ms <= SPLASH_MS + 120; ms += 40, n++) {
             snprintf(path, sizeof path, "%s/splash_%03d.pbm", out, n);
             pbm_write(path, m2k_frame(ms));
         }

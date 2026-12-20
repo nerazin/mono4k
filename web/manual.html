@@ -213,9 +213,9 @@
       <tr><td>A dotted outline</td><td>An empty step; dots all over, a step past the pattern's end.</td></tr>
     </tbody>
   </table>
-  <p>A message takes the header for a moment, inverted; a longer one takes the line under it too. The screen can be light or dark (GLO &gt; SET, SCRN). Its motion is calm by default; MOTN GLTCH brings back the glitchy transitions (GLO &gt; SET on the FM-1, GLO &gt; PLAY in the browser).</p>
+  <p>A message briefly inverts the header. Longer messages also use the line below. Choose light or dark with SCRN on GLO &gt; SET. Pages change immediately.</p>
   <div class="figs">
-    <figure class="fig"><canvas data-scr="00_boot"></canvas><figcaption>Power on: two seconds of MONO4K in dithered 3D. Any key, button or knob skips it.</figcaption></figure>
+    <figure class="fig"><canvas data-scr="00_boot"></canvas><figcaption>The MONO4K logo stays still for one second at startup. Press a key or button, or turn any knob except MASTER, to skip it.</figcaption></figure>
   </div>
 </article>
 
@@ -444,11 +444,11 @@
   <h2 id="track-fx">On the track: FX</h2>
   <ul>
     <li>On <b>FX</b>, EQF and EQG control one band of EQ before the filters. For a flat response set EQG to −1 (raw 63). SRR reduces the sample rate.</li>
-    <li><b>DELAY:</b> the track's own (DTIM, DSND, DFB, DBAS, DWID), in 8-bit mu-law.</li>
+    <li><b>DELAY</b> gives each track a 12-bit echo. Set its time with DTIM and feedback with DFB. DBAS and DWID filter the repeats. Turn DSND left of centre to keep the track’s pan or right for ping-pong. Long echoes get darker above about 495 ms, or 247 ms for ping-pong.</li>
     <li><b>DSTR:</b> BITS crushes, FOLD folds the wave over itself, XOR mangles the samples, VERB sends the track to the bus's reverb.</li>
     <li><b>MOD:</b> a chorus, a flanger or a phaser across the stereo.</li>
   </ul>
-  <p>Both sends, DSND and VERB, are straight in level: half way is 6 dB under the most, so a little is already heard.</p>
+  <p>Both sends, DSND and VERB, are linear. Halfway gives 6 dB below maximum. For clean repeats and tails, try BITS at 16, SRR off, FOLD and XOR at 0, and ADPC at 0 on GLO &gt; BUS.</p>
   <h2 id="bus">On the bus: reverb, crunch, drive</h2>
   <ul>
     <li><b>DCAY:</b> 0.3 s (a small room) to 24 s, 0 off. Each track sends to it with DSTR's VERB.</li>
@@ -1000,7 +1000,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=3"></script>
-<script src="changelog.js?v=73"></script>
-<script src="manual.js?v=76"></script>
+<script src="changelog.js?v=74"></script>
+<script src="manual.js?v=77"></script>
 </body>
 </html>
