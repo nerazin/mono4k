@@ -309,6 +309,10 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
 }
 #endif
 
+/* Only the main core may borrow an idle worker. Its channel uses the same
+ * coefficient block, which stays live until the join below. */
+static int par_right_begin(mm_filter_t *s, const mm_coeff_t *k, int32_t *right);
+
 MM_BLOCK mm_filter(mm_filter_t *s, int machine, int hp, int lp, int32_t hq8, int32_t lq8,
                    int32_t dist8, int32_t eqf8, int32_t eqg8, int32_t *left, int32_t *right)
 {
@@ -317,6 +321,8 @@ MM_BLOCK mm_filter(mm_filter_t *s, int machine, int hp, int lp, int32_t hq8, int
     mm_coeff(s, &k, machine, hp, lp, hq8, lq8, dist8);
     if (right && !s->stereo) m_cpy(&s->ch[1], &s->ch[0], sizeof s->ch[0]);
     s->stereo = right != 0;
+    const int split = right && m2k_par_ready && par_right_begin(s, &k, right);
     mm_channel(&s->ch[0], &k, s->eq, left);
-    if (right) mm_channel(&s->ch[1], &k, s->eq, right);
+    if (split) m2k_par_end();
+    else if (right) mm_channel(&s->ch[1], &k, s->eq, right);
 }

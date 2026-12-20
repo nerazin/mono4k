@@ -465,6 +465,14 @@ static inline int32_t gprc_colr(int32_t c, int low)
 
 #define MM_OUT(i, v) (mml[ti][i] = (v), o[i] = (int16_t)sat16(mml[ti][i] >> 6))   /* its 24 bits; blk's 16 for who looks */
 
+/* At most one chorus can borrow the worker per block. A voice can fall asleep when its
+ * envelope advances, so only commit the predicted state if mach_fx actually runs. */
+static int par_ch = -1;
+static struct {
+    mm_ch_t state;
+    int32_t taps[2][M2K_SUB];
+} ch_read HIGH_BUF;
+
 /* Keep the stereo buffers in one frame, off the other machines' stacks. FX-RING hears the neighbour
  * after VOL, clipping and LEV. DYNAMIX and CHORUS hear it before VOL so VOL 0 leaves only the effect.
  * The former two can work out one side at centre pan (the mean pan gain). CHORUS always uses both
@@ -491,7 +499,10 @@ MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
         in[0][i] = mm_sat(mm_mpy((v + side) * RG_IN, gl));
         if (!alike) in[1][i] = mm_sat(mm_mpy((v - side) * RG_IN, gr));
     }
-    if (m == M_FXC) mm_ch_block(&t->mm.h, mach_line(ti)->ch, ctl, in, y);
+    if (m == M_FXC && par_ch == ti) {
+        t->mm.h = ch_read.state;
+        mm_ch_mix(&t->mm.h, mach_line(ti)->ch, ctl, in, ch_read.taps, y);
+    } else if (m == M_FXC) mm_ch_block(&t->mm.h, mach_line(ti)->ch, ctl, in, y);
     else if (m == M_FXD) mm_dx_block(&t->mm.x, ctl, in, alike, y);
     else {
         /* EXT uses the track two before, in place of the unit's external audio input. */
@@ -1538,11 +1549,39 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     int32_t x[M2K_SUB], xs[M2K_SUB], msd[M2K_SUB];
     const int plain = !srr && bits >= 16 && !side && !(mmix && mtype != 2);
     const int32_t a0 = t->amp0, da = t->amp1 - a0;
+    if (side && !heard && !ds && !rs && !srr && bits == 16 && !mmix && !fold && !xr && a_0 == acc) {
+        /* Direct stereo return. Keep both Q15 truncations, and pan mid and side
+         * separately before clipping. At most 288768 after filter_level, AMP <= 1,
+         * VOL with accent < 4 and each pan gain < 2, so the sums fit 32 bits. */
+        for (int i = 0; i < M2K_SUB; i++) {
+            const int32_t mid = filter_level((mml[ti][i] + mmr[ti][i]) >> 1);
+            const int32_t dif = filter_level((mml[ti][i] - mmr[ti][i]) >> 1);
+            const uint64_t amp = mul2_q15(a0 + ((da * i) >> 4), mid, dif);
+            const uint64_t v = mul2_q15(vol, (int32_t)amp, (int32_t)(amp >> 32));
+            const uint64_t m_lr = mul2_q15((int32_t)v, gl, gr);
+            const uint64_t s_lr = mul2_q15((int32_t)(v >> 32), gl, gr);
+            const int32_t l = CLAMP((int32_t)m_lr + (int32_t)s_lr, -T_CLIP, T_CLIP);
+            const int32_t r = CLAMP((int32_t)(m_lr >> 32) - (int32_t)(s_lr >> 32), -T_CLIP, T_CLIP);
+            const int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+            if (al > pk) pk = al;
+            if (ar > pk) pk = ar;
+            L[i] += (l * lev) >> 15;
+            R[i] += (r * lev) >> 15;
+        }
+        t->peak = pk;
+        if (pk > mon.peak[ti]) mon.peak[ti] = pk;
+        PROF(2);
+        return;
+    }
     if (plain && !fold && !xr && !mmix) {
         /* Retain eight fractional bits through AMP, VOL, PAN and LEV. At very low
          * DIST an entire filtered sine can span just a few dozen mixer counts. */
-        for (int i = 0; i < M2K_SUB; i++)
-            x[i] = (int32_t)mul_sh(-141 * mml[ti][i], a0 + ((da * i) >> 4), 12 + 15 - 8);
+        if (a0 == 32768 && !da) {
+            for (int i = 0; i < M2K_SUB; i++) x[i] = (-141 * mml[ti][i]) >> 4;
+        } else {
+            for (int i = 0; i < M2K_SUB; i++)
+                x[i] = (int32_t)mul_sh(-141 * mml[ti][i], a0 + ((da * i) >> 4), 12 + 15 - 8);
+        }
     } else {
         for (int i = 0; i < M2K_SUB; i++) {
             int32_t s = filter_level(side ? (mml[ti][i] + mmr[ti][i]) >> 1 : mml[ti][i]);
@@ -1578,6 +1617,14 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             if (mmix && mtype != 2) msd[i] = (int32_t)mul_sh(msd[i], r, 15);
         }
         hto = 0;
+    }
+    if (plain && !vol) {
+        /* VOL 0 is the wet-only routing. Keep the pre-VOL neighbour. tvol and
+         * dsend are already zero, and adding silence leaves mix_rem unchanged. */
+        if (hto) for (int i = 0; i < M2K_SUB; i++) to[i] = (int16_t)sat16(x[i] >> 8);
+        t->peak = 0;
+        PROF(2);
+        return;
     }
     if (plain) {
         int32_t el = t->mix_rem[0], er = t->mix_rem[1];

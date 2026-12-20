@@ -1679,15 +1679,12 @@ static inline int32_t mm_ch_tap(const mm_ch_line_t *r, mm_acc d, int32_t span, i
 #endif
 
 /* DEL DEP SPD MIX FB WID LP INP. The right pair is rotated by WID before making its 120 and 240 degree phases. */
-MM_BLOCK mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
-                        const int32_t in[2][M2K_SUB], int32_t out[2][M2K_SUB])
+/* The taps only see the rings at the start of this block. On two cores this part can run
+ * alongside the source, even at minimum DEL. Leave the new input and feedback for mm_ch_mix. */
+MM_BLOCK mm_ch_read(mm_ch_t *h, const mm_ch_line_t line[2], const int32_t *p, int32_t taps[2][M2K_SUB])
 {
-    const int32_t glide = 0x28f5c, mix = p[3], keep = MM_ONE - mix;
-    const int32_t gain = mm_sat(mm_mpy(p[7], p[7]));
+    const int32_t glide = 0x28f5c;
     const int32_t rate = mm_sat(mm_mpy(mm_sat(mm_mpy(p[2], p[2])), 0x956));
-    const int32_t fb = -p[4] - 0xfd71;
-    const int32_t back = mm_sat(mm_w(fb)), thru = mm_sat(mm_w(MM_ONE - fb) >> 1);
-    const int32_t coef = mm_t3(MM_CH_LP, p[6] >> 16);
 
     /* 2% glides per block, ramps within the block. The width and span ramps start on whole words:
      * four fractional bits suffice (a 24-bit word x 16, plus at most fifteen steps). */
@@ -1706,8 +1703,8 @@ MM_BLOCK mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
     const mm_acc step = (h->delay - d + mm_w(16)) >> 4;
     d += mm_w(h->pos);
 
-    mm_acc s = mm_w(h->sn), co = mm_w(h->cs), lp[2] = {mm_w(h->lp[0]), mm_w(h->lp[1])};
-    int32_t late = h->sn, write[2][M2K_SUB];
+    mm_acc s = mm_w(h->sn), co = mm_w(h->cs);
+    int32_t late = h->sn;
     for (int i = 0; i < M2K_SUB; i++, d += step, rs += ds, rc += dc, span += dw) {
         const int32_t sn = (int32_t)(s >> 24), cs = (int32_t)(co >> 24);
         co = mm_sat48(co - mm_mpy(late, rate));
@@ -1732,23 +1729,42 @@ MM_BLOCK mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
 #endif
                 wet = mm_sat(mm_mpy(0x2aaaaa, sum));   /* (1/3 x the open gate), truncated before the sum */
             }
-            const int32_t dry = mm_sat(mm_mpy(in[c][i], gain) * 4);
-            const int32_t prev = mm_sat(lp[c]);         /* low-pass output before its update */
-            lp[c] += mm_mpy(wet - prev, coef);
-            write[c][i] = mm_sat(2 * dot(dry, thru, back, prev));
-            out[c][i] = mm_sat(2 * dot(keep, dry, mix, wet));
+            taps[c][i] = wet;
         }
     }
     h->sn = (int32_t)(s >> 24);
     h->cs = (int32_t)(co >> 24);
-    /* Finish all reads first, even when a tap's interpolation reaches into this block. */
+}
+
+MM_BLOCK mm_ch_mix(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p, const int32_t in[2][M2K_SUB],
+                   const int32_t taps[2][M2K_SUB], int32_t out[2][M2K_SUB])
+{
+    const int32_t mix = p[3], keep = MM_ONE - mix;
+    const int32_t gain = mm_sat(mm_mpy(p[7], p[7]));
+    const int32_t fb = -p[4] - 0xfd71;
+    const int32_t back = mm_sat(mm_w(fb)), thru = mm_sat(mm_w(MM_ONE - fb) >> 1);
+    const int32_t coef = mm_t3(MM_CH_LP, p[6] >> 16);
     for (int c = 0; c < 2; c++) {
-        h->lp[c] = mm_sat(lp[c]);
+        mm_acc lp = mm_w(h->lp[c]);
         for (int i = 0; i < M2K_SUB; i++) {
-            line[c].hi[h->pos + i] = (int16_t)(write[c][i] >> 8);
-            line[c].lo[h->pos + i] = (uint8_t)write[c][i];
+            const int32_t wet = taps[c][i];
+            const int32_t dry = mm_sat(mm_mpy(in[c][i], gain) * 4);
+            const int32_t prev = mm_sat(lp);
+            lp += mm_mpy(wet - prev, coef);
+            const int32_t v = mm_sat(2 * dot(dry, thru, back, prev));
+            line[c].hi[h->pos + i] = (int16_t)(v >> 8);
+            line[c].lo[h->pos + i] = (uint8_t)v;
+            out[c][i] = mm_sat(2 * dot(keep, dry, mix, wet));
         }
+        h->lp[c] = mm_sat(lp);
     }
     h->pos = (h->pos + M2K_SUB) & (MM_CH_LEN - 1);
     if (h->fill) h->fill--;
+}
+
+static void mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
+                        const int32_t in[2][M2K_SUB], int32_t out[2][M2K_SUB])
+{
+    mm_ch_read(h, line, p, out);
+    mm_ch_mix(h, line, p, in, out, out);
 }

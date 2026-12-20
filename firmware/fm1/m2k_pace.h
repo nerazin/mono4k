@@ -1,10 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* MONO2K on the FM-1: the glue's pacing of the sound and the screen (m2k_fm1.c), apart from the platform so that the
- * host's guard bench (host/m2k_guard_bench.c) runs this very code against load traces. The includer defines RING (the
- * ring's blocks), BLK_TICKS (a render's real time in ticks) and PACE_TICKS_MS (ticks a millisecond), and has the core's
+ * host's guard bench (host/m2k_guard_bench.c) runs this very code against load traces. The includer defines
+ * BLK_TICKS (a render's real time in ticks) and PACE_TICKS_MS (ticks a millisecond), and has the core's
  * m2k_guard and m2k_guard_gap (m2k.h) */
 #ifndef M2K_PACE_H
 #define M2K_PACE_H
+
+/* The audio interrupt takes two blocks at a time. Keep six blocks (17.4 ms)
+ * ready normally. A render above 85% buys one extra interrupt (5.8 ms)
+ * of protection until a second of lighter renders has passed. Only the
+ * fill target changes. The consumer never skips or repeats samples. */
+#define RING 8u
+#define RING_NORMAL 6u
+#define RING_BATCH (RING_NORMAL / 2u)
+#define RESERVE_BLOCKS 345u   /* 44100 / 128, rounded up */
+static uint32_t reserve_time;
+static inline uint32_t render_limit(void) { return reserve_time ? RING : RING_NORMAL; }
 
 static uint32_t ravg;                   /* the render's time, followed over ~8 renders */
 static uint32_t busy_ticks, busy_t0;    /* the first core's busy time (renders, frames, strips) over each quarter second */
@@ -14,19 +25,23 @@ static uint32_t frame_gap = 33u;        /* ms between frames: 33 (30 a second) t
  * may fade a track first, or have the screen give way */
 static void pace_guard(uint32_t ahead, uint32_t shorts)
 {
-    m2k_guard((int)(ravg / (BLK_TICKS / 100u)), (int)ahead, (int)RING, (int)shorts);
+    m2k_guard((int)(ravg / (BLK_TICKS / 100u)), (int)ahead, (int)render_limit(), (int)shorts);
 }
 
 /* after it: its time */
 static void pace_rendered(uint32_t dt)
 {
     /* A run of long renders can empty six blocks before the normal
-     * average catches up. Follow the rise faster past 110%, then use
+     * average catches up. React faster above 110% and 150%, then use
      * the same eight-render decay as the guard's saving estimate. */
-    if (dt > BLK_TICKS * 110u / 100u && dt > ravg)
+    if (dt > BLK_TICKS * 3u / 2u && dt > ravg)
+        ravg += (dt - ravg) >> 1;
+    else if (dt > BLK_TICKS * 110u / 100u && dt > ravg)
         ravg += (dt - ravg) >> 2;
     else
         ravg = ravg - (ravg >> 3) + (dt >> 3);
+    if (dt > BLK_TICKS * 85u / 100u) reserve_time = RESERVE_BLOCKS;
+    else if (reserve_time) reserve_time--;
     busy_ticks += dt;
 }
 
@@ -49,6 +64,6 @@ static void pace_busy(uint32_t now)
 static int pace_frame_due(uint32_t since, uint32_t ahead)
 {
     const uint32_t g = (uint32_t)m2k_guard_gap(), gap = frame_gap > g ? frame_gap : g;
-    return since >= gap && (ahead >= RING / 2u || since >= (g ? 2u * g : 150u));
+    return since >= gap && (ahead >= render_limit() / 2u || since >= (g ? 2u * g : 150u));
 }
 #endif

@@ -75,7 +75,7 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 - Earlier estimates for unported stages in Mac instructions per sample were 479 for delay (131 KB per
   track) and 312 for SRR. See the more recent filter and amp entries below for the stages that fit.
 - **The FM-1's flash** (2026-12-19: it did not fit; cut to fit the same day, at the owner's "Yes, cut those"). The
-  cuts: a machine's mark six frames of its twelve (`tools/gen_icons.py`'s `KEEP`, the Move's keeps twelve; the screen
+  cuts: the FM-1 now uses one still pose for each machine mark (`tools/gen_icons.py`'s `KEEP`, the Move's keeps twelve; the screen
   shows each two frames long, `icon_ph >> 9`: 57 KB), SWAV-SAW's teeth gone (`SAW_TEETH`, `SAW_MASK`, 24 KB: the
   Move's kept), and the five tables read once a block or less packed three bytes a word (`put3`, `mm_t3`: EXP, DC,
   DETUNE, VCOS, VGAIN, 12 KB; the sine and the impulse, read a sample at a time, are not: packing the sine is 8 KB
@@ -175,18 +175,23 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 - FM-1 performance update on mm-exact. The device build uses -Os with loop unrolling disabled. The compiler
   puts the flash routines, idle worker and frequently used audio routines in one RAM window (app.ld).
   Only the code below _dsp_start may run while flash is busy. pat_tmp and rv_buf join LOW_BUF. Do not rely
-  on zero initialisation there. Stock clocks, both cores, no cuts to controls, tables, history or animations.
-  The normal package uses 489,260 B of flash, 98,032 B of main RAM, 331,520 B of pool including CPU1 stacks,
-  32,256 B of low buffers, 14,044 B of high buffers and 12,244 B of RAM code. The worker's longest direct
-  path was estimated at 2,940 B from disassembly. Recheck the real link after any change.
+  on zero initialisation there. Stock clocks and both cores. Controls, tables, history and delay lengths remain intact.
+  The FM-1's SYN machine marks use one still pose, saving about 22 KB of flash. SWAV-SAW's animated teeth remain
+  removed. The normal package uses 467,308 B of flash, 98,056 B of main RAM, 331,520 B of pool including CPU1 stacks,
+  32,256 B of low buffers, 15,252 B of high buffers and 12,480 B of RAM code. The worker's longest direct
+  path was estimated at 2,956 B from disassembly. The normal ring keeps six blocks and can reserve two more for about
+  one second after a render above 85 percent. Recheck the real link after any change.
   - One instrumented FM-1 matched the C reference for 65,536 filter blocks including state, 1,048,576
     three-tap sums and the first 192 stereo blocks of 39 scenes by checksum with guard action disabled.
-    Normal guard on, saw into FX-CHORS sustained for 90 s with no post-setup underruns. The 24 s factory tests
-    still rested tracks on A01 to A03 and A04 still dropped audio. See README. The guard follows rises faster
-    above 110% and keeps the old decay for the credit estimate. The guard bench preserves 1.7's old averaging.
-  - The app unrolls the 12-tap 48 kHz USB loop. Keep the loader unchanged. With USB audio flowing,
-    saw into FX-CHORS peaked at 93% at 44.1 kHz and 97% at 48 kHz. A minute at 48 kHz gave no rests
-    and one setup underrun. See the README for limits on interpreting the device measurements.
+    The normal guard and adaptive reserve ran seven moving DEL scenes without rests or post-setup
+    underruns. A 60 s USB soak made 5,080 DEL changes at 48 kHz with no rests, post-setup underruns
+    or USB stream errors. A repeated A04 LANTERN run had two post-setup underruns and 77 shortened
+    tails. The reserve adds two audio slots for up to one second after a heavy render, which can add
+    5.8 ms of playback latency. Five chorus tracks remain too heavy and rested five tracks in a
+    separate test. See README for the table and timing limits.
+  - The app unrolls the 12-tap 48 kHz USB loop. The screen test registered all 144 DEL turns in two
+    scenes with no retries. The host sanitizer builds for six and eight tracks, Intel x86_64 host
+    tests, guard bench, USB test and 160-phase resampler test passed.
   - Both wave_check.py and bus_curves.py still differ from the upstream mix. The before/after failure logs
     matched byte for byte. Do not update the older reference data to hide these differences.
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
@@ -204,9 +209,9 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   changed moves the guard bench's traces that name a load (scale them back); a compiler may define `unix`, `near`,
   `far` (emcc does `unix`); an input array a shortcut skips must
   still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
-- The first JieLi build with FX-CHORS supersedes the earlier estimates. The app uses 559,144 of 581,564 bytes,
-  main RAM 97,648 of 98,304, pool including CPU1 stacks 343,296 of 344,064, low RAM 24,200 of 24,576 and high
-  RAM 14,044 of 15,696. That build passed the instruction check and simulated update before the hardware tests.
+- The first JieLi build with FX-CHORS supersedes the earlier estimates. The current app uses 467,308 of 581,564 bytes,
+  main RAM 98,056 of 98,304, pool including CPU1 stacks 331,520, low RAM 32,256 and high
+  RAM 15,252 of 15,696. That build passed the instruction check and simulated update before the hardware tests.
   That chorus build matched 1ef5a2c on the host bus curve test. The filter build changes its source mix
   and master unity. Replaying a fixed mix with matched master gain gave identical ADPC and DRIV hashes.
 

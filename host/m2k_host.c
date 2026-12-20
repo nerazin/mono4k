@@ -437,7 +437,7 @@ static int text_sweep(void)
                         if (code < 0x80) PAT(cur_pat)->kit[0][code] = (uint8_t)V[vi];
                         else if (code < 0xC0) PAT(cur_pat)->glob[code & 0x7F] = (uint8_t)V[vi];
                         else if (set >= 0) store_.set[set] = (uint8_t)V[vi];
-                        ui.focus = (uint8_t)k; ui.focus_t = now; ui.roll_t = now - 2000;
+                        ui.focus = (uint8_t)k; ui.focus_t = now;
                         now += 40; ui.trans_t = 0; ui.toast_t = 0;
                         m2k_frame(now); ta_check((int)now);
                     }
@@ -455,7 +455,7 @@ static int text_sweep(void)
             for (int k = -1; k < 4; k++) {
                 ui.page = (uint8_t)pg; ui.sub = (uint8_t)sub;
                 now += k < 0 ? 3000 : 40; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0;
-                ui.focus = (uint8_t)(k < 0 ? 0 : k); ui.focus_t = k < 0 ? 0 : now; ui.roll_t = now - 2000;
+                ui.focus = (uint8_t)(k < 0 ? 0 : k); ui.focus_t = k < 0 ? 0 : now;
                 m2k_frame(now); ta_check((int)now);
             }
     ui.trk = 0; ui.focus_t = 0;
@@ -469,7 +469,7 @@ static int text_sweep(void)
             static const int V[3] = {0, 64, 127};
             for (int vi = 0; vi < 3; vi++) {
                 if (code >= 0x80 && code < 0xC0) PAT(cur_pat)->glob[code & 0x7F] = (uint8_t)V[vi];
-                ui.focus = (uint8_t)k; ui.focus_t = now; ui.roll_t = now - 2000;
+                ui.focus = (uint8_t)k; ui.focus_t = now;
                 now += 40; ui.trans_t = 0; ui.toast_t = 0;
                 ui.seq_t0 = ui.lay_t0[0] = (now - 100) | 1u;
                 m2k_frame(now); ta_check((int)now);
@@ -503,7 +503,7 @@ static int text_sweep(void)
             for (int k = -1; k < 4; k++) {
                 ui.page = PP[i][0]; ui.sub = PP[i][1];
                 now += k < 0 ? 3000 : 40; ui.trans_t = 0; ui.toast_t = 0; ui.card_t = 0;
-                ui.focus = (uint8_t)(k < 0 ? 0 : k); ui.focus_t = k < 0 ? 0 : now; ui.roll_t = now - 2000;
+                ui.focus = (uint8_t)(k < 0 ? 0 : k); ui.focus_t = k < 0 ? 0 : now;
                 m2k_frame(now); ta_check((int)now);
             }
         for (int i = 0; i < n; i++) live_off_t(0, 49 + 7 * i);
@@ -561,7 +561,7 @@ static int text_sweep(void)
     for (int c = 0; c < CAT_COUNT; c++) { ui.snd_cat = (uint8_t)c; now += 3000; ui.trans_t = 0; ui.toast_t = 0; m2k_frame(now); ta_check((int)now); }
     ui.snd_cat = 0;
     for (int i = 0; i < M2K_SOUNDS; i++) {
-        ui.snd_sel = (uint8_t)i; ui.focus = 0; ui.focus_t = now; ui.roll_t = now - 2000;
+        ui.snd_sel = (uint8_t)i; ui.focus = 0; ui.focus_t = now;
         now += 40; ui.trans_t = 0; ui.toast_t = 0;
         m2k_frame(now); ta_check((int)now);
     }
@@ -1254,6 +1254,25 @@ static void par_run(void (*job)(void)) { uint8_t w = mx.qw; job(); par_queued |=
 static int par_test_begin(void (*job)(void)) { if (par_mode == 1) par_run(job); else par_pending = job; return 1; }
 static void par_test_end(void) { if (par_mode == 2 && par_pending) par_run(par_pending); par_pending = 0; }
 
+/* Simulate early publication with the rest of the worker job still pending.
+ * Count tap and channel jobs so a disabled fast path cannot pass by staying serial. */
+static int ch_refuse, ch_jobs, ch_fallbacks, ch_channels, ch_early, ch_partial;
+static void ch_publish(void) { ch_early = 1; }
+static int ch_test_ready(int early) { return early ? ch_early : !par_pending; }
+static int ch_test_begin(void (*job)(void))
+{
+    ch_early = 0;
+    if (job == par_channel) ch_channels++;
+    if (par_ch >= 0) {
+        if (ch_refuse == (job == par_job ? 1 : 2)) { ch_fallbacks++; return 0; }
+        if (job == par_job) {
+            ch_jobs++;
+            if (ch_partial) { par_read(); job = par_mix; }
+        }
+    }
+    return par_test_begin(job);
+}
+
 /* the sequencer's tests: pattern i bare and open (INIT: no trigs or locks, no swing, every track at 1x, 120 BPM, 16
  * steps); one block rendered at a time, the tracks that trigged in it as a mask */
 static uint8_t sblk_last[M2K_TRACKS];
@@ -1654,14 +1673,11 @@ static int store_splice(int n, int s, const uint8_t *b, int bn)
 static int selftest(void)
 {
     int fails = 0;
-    {   /* The packed machine icons decode to the previous 19 x 6 frames. */
-        uint8_t bits[ICON_N * ICON_N / 8];
+    {   /* Frame zero of every old animation, decoded from the original six-pose set. */
         uint32_t hash = 2166136261u;
-        for (int m = 0; m < ICON_COUNT; m++) for (int f = 0; f < ICON_FRAMES; f++) {
-            icon_unpack(bits, m, f);
-            for (unsigned i = 0; i < sizeof bits; i++) hash = (hash ^ bits[i]) * 16777619u;
-        }
-        CHECK(hash == 0x89a2005au, "machine icons: every pixel of all 114 frames preserved");
+        for (int m = 0; m < ICON_COUNT; m++)
+            for (unsigned i = 0; i < sizeof ICON_BITS[m]; i++) hash = (hash ^ ICON_BITS[m][i]) * 16777619u;
+        CHECK(ICON_COUNT == M_COUNT && hash == 0x12047c17u, "machine icons: every original first pose preserved");
     }
     /* WOW (PERFORM) runs the tape: its wow drifts, its flutter under a third of it; a pattern's TAPE alone, since 1.5
      * a byte it keeps, moves nothing */
@@ -5017,6 +5033,62 @@ static int selftest(void)
         m2k_par_begin = 0; m2k_par_end = 0; par_force = -1;
         CHECK(same && sets == 6 * ((1 << M2K_TRACKS) - 2) * 2, "two cores: any set of tracks on the second (FX machines kept with what they hear), "
               "bank A, DENSE and six FX-chained tracks the same sample for sample");
+    }
+    /* Change DEL and the other controls on every block. Compare the output, both
+     * 24-bit rings and all glides after wrap, including wet-only source routing. */
+    {
+        static int16_t ref[1024][2 * M2K_SUB];
+        static mm_ch_line_t rings[2];
+        mm_ch_t state;
+        int same = 1, active = 0;
+        for (int pass = 0; pass <= 6; pass++) {
+            par_mode = pass ? (pass == 2 || pass == 4 ? 2 : 1) : 0;
+            par_force = pass == 5 ? 0 : 4;
+            ch_refuse = pass == 3 ? 1 : pass == 6 ? 2 : 0;
+            ch_partial = pass == 4;
+            m2k_par_publish = pass ? ch_publish : 0;
+            ch_jobs = ch_fallbacks = ch_channels = 0;
+            m2k_par_ready = pass ? ch_test_ready : 0;
+            m2k_par_begin = pass ? ch_test_begin : 0;
+            m2k_par_end = pass ? par_test_end : 0;
+            m2k_init(23);
+            m2k_pattern_t *q = &pat[47];
+            pat_init(q, "DEL");
+            for (int t = 0; t < 3; t++) {
+                kit_default(q, t, t == 0 ? M_SAW : t == 1 ? M_FXC : M_GSIN);
+                q->kit[t][P_HOLD] = 127;
+                q->step[t][0] = (m2k_step_t){.note = (uint8_t)(45 + t * 7), .flags = ST_TRIG};
+            }
+            /* A silent ring modulator listens to T2 via EXT in the reference
+             * pass. This selects the general stereo mixer without adding sound.
+             * The following passes use the direct stereo return. */
+            if (!pass) kit_default(q, 3, M_FXR);
+            q->kit[0][P_VOL] = 0;
+            m2k_pattern(47);
+            seq_play(1);
+            for (int b = 0; b < 1024; b++) {
+                int16_t out[2 * M2K_SUB];
+                for (int k = 0; k < 8; k++)
+                    trk[1].eff[P_SYN + k] = (uint8_t)((b * (1 + k * 2) + k * 41) & 127);
+                trk[1].eff[P_VOL] = (uint8_t)((b * 19) & 127);
+                trk[1].eff[P_PAN] = (uint8_t)((b * 29) & 127);
+                trk[1].eff[P_LEVL] = (uint8_t)((b * 37) & 127);
+                m2k_render(out, M2K_SUB);
+                if (!pass) {
+                    memcpy(ref[b], out, sizeof out);
+                    for (int i = 0; i < 2 * M2K_SUB; i++) active |= out[i] != 0;
+                } else if (memcmp(ref[b], out, sizeof out)) same = 0;
+            }
+            if (!pass) {
+                state = trk[1].mm.h;
+                memcpy(rings, mach_line(1)->ch, sizeof rings);
+            } else if (memcmp(&state, &trk[1].mm.h, sizeof state) || memcmp(rings, mach_line(1)->ch, sizeof rings)
+                       || (pass != 3 && !ch_jobs) || (ch_refuse && !ch_fallbacks) || par_pending
+                       || (pass == 1 && !ch_channels) || (pass == 4 && ch_channels)) same = 0;
+        }
+        m2k_par_begin = 0; m2k_par_end = 0; par_force = -1;
+        m2k_par_ready = 0; m2k_par_publish = 0;
+        CHECK(active && same, "two cores: moving DEL, chorus state and rings match after early publication, full join and refused jobs");
     }
     /* the measured split (1.6.1, the FM-1's clock): a fake clock that says one track takes three times its estimate.
      * The split moves the tracks round it (the slower side quicker by what the clock says), and the render on two cores

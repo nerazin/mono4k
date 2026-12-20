@@ -695,8 +695,6 @@ static struct {
     /* the focus */
     uint8_t focus;
     uint32_t focus_t;
-    char roll_old[12];
-    uint32_t roll_t;
     int32_t ease[4];                   /* Q8 */
     uint16_t fdt;                      /* ms since the last frame (its motions go by the time) */
     /* animations */
@@ -707,9 +705,6 @@ static struct {
     char toast[24], toast2[24];
     uint8_t seen_trig[M2K_TRACKS];
     uint32_t flash_t[M2K_TRACKS];
-    int32_t icon_ph, icon_spd;         /* Q8 frames, and frames per second Q8 */
-    uint32_t icon_hit;                 /* when the track in view last trigged (its mark jumps) */
-    uint8_t icon_amp;                  /* how hard: the track's meter then, 0..63 */
     int32_t meter[M2K_TRACKS];
     /* the splash: when it began (boot_t0) and when it ends (a key, a button or a knob skips to its last part; the
      * press is its alone, its release too) */
@@ -1049,7 +1044,6 @@ static void ui_init(void)
     keys_home();
     ui.follow = 1;
     ui.page = PG_HOME;
-    ui.icon_spd = 6 << 8;
     ui.boot_t0 = 0xFFFFFFFFu;
     ui.splash_end = SPLASH_MS;
 }
@@ -1495,10 +1489,7 @@ static void edit(int k, int d)
     m2k_pattern_t *p = PAT(cur_pat);
     const pi_t *pi = pinfo(ui.trk, code);
     if (pi->s4[0] == '-') return;
-    char old[12];
-    const char *u;
     int v = knob_value(code);
-    fmt(pi, ui.trk, v, old, &u);
     int n = kind_choices(pi->kind), nv;
     const int lo = kind_min(pi->kind), hi = pi->kind == K_PVOI ? poly_room(ui.trk) : kind_max(pi->kind);
     const int ds = knob_speed(k, d, n ? n - 1 : hi - lo);
@@ -1575,11 +1566,6 @@ static void edit(int k, int d)
         p->kit[ui.trk][code] = (uint8_t)nv;
         trk[ui.trk].eff[code] = (uint8_t)nv;
         if (code >= P_LFO && code < P_LFO + 24 && (code - P_LFO) % 8 == L_DEST && !v) lfo_wake(ui.trk, code);
-    }
-    if (nv != v) {
-        if (ui.focus != k || ui.now - ui.roll_t > 90) s_cpy(ui.roll_old, old);
-        ui.roll_t = ui.now;
-        if (ui.page == PG_SYN && code < 8 && (!ui.icon_hit || ui.now - ui.icon_hit > 120)) { ui.icon_hit = ui.now | 1u; ui.icon_amp = 8; }   /* the mark answers */
     }
     ui.focus = (uint8_t)k;
     ui.focus_t = ui.now | 1u;
@@ -2143,7 +2129,6 @@ static void held_step_edit(int dcond, int drtrg)
         if (drtrg) st->rtrg = (uint8_t)CLAMP((st->rtrg ? st->rtrg : 1) + drtrg, 1, 4);
     }
     ui.held_edit = 1;
-    ui.roll_t = ui.now;
 }
 
 static void held_note(int d)
@@ -3831,33 +3816,15 @@ static void home(void)
     foot();
 }
 
-/* The six original frames, with blank bytes left out of flash. */
-static void icon_unpack(uint8_t *bits, int m, int f)
-{
-    const uint8_t *src = ICON_PACK + ICON_OFF[m * ICON_FRAMES + f];
-    for (int y = 0; y < ICON_N; y++) {
-        unsigned mask = *src++;
-        for (int i = 0; i < 8; i++) *bits++ = mask & (1u << i) ? *src++ : 0;
-    }
-}
-
-/* the mark, after the machine's 3D logo: it jumps off its dithered shadow on each of the track's hits (higher for a
- * louder one) and falls back, the shadow narrower as it rises */
+/* A fixed 3D mark keeps the panel strips still while editing SYN. */
 static void mark_3d(int x, int y, int m)
 {
-    int f = (ui.icon_ph >> 9) % ICON_FRAMES;       /* (MONO4K: six of the twelve frames, each two frames long) */
-    int lift = 0;
-    uint32_t dt = ui.icon_hit ? ui.now - ui.icon_hit : 1000u;
-    if (dt < 180) { int top = 2 + ui.icon_amp / 16; lift = top - (int)(((uint32_t)top * dt * dt) / (180u * 180u)); }
     for (int j = 0; j < 5; j++) {
-        int w = 44 - j * 6 - lift * 4;
-        if (w < 4) continue;
+        int w = 44 - j * 6;
         rect_grad(x + 32 - w / 2, y + ICON_N + 1 + j, w / 2, 1, 4, 28 - j * 5, 0);
         rect_grad(x + 32, y + ICON_N + 1 + j, w / 2, 1, 28 - j * 5, 4, 0);
     }
-    uint8_t bits[ICON_N * ICON_N / 8];
-    icon_unpack(bits, m, f);
-    blit(bits, ICON_N, ICON_N, x, y - lift, 1);
+    blit(ICON_BITS[m], ICON_N, ICON_N, x, y, 1);
 }
 
 /* a cell a machine, the library's strip: 4 x 4 outlined 2 px apart, the current one solid (nineteen: 112 px of the
@@ -5374,24 +5341,16 @@ const uint8_t *m2k_frame(uint32_t ms)
         cpu.full = cpu.shed = 0;
     }
     /* what the audio did */
-    int boost = 0;
     for (int t = 0; t < M2K_TRACKS; t++) {
         if (mon.trig[t] != ui.seen_trig[t]) {
             ui.seen_trig[t] = mon.trig[t];
             ui.flash_t[t] = ms;
-            if (t == ui.trk) boost = 1;
         }
         int32_t pk = mon.peak[t] * 2;
         mon.peak[t] = 0;
         ui.meter[t] = pk > ui.meter[t] ? CLAMP(pk, 0, 32767)
                     : ui.meter[t] - ui.meter[t] * (ui.fdt > 132 ? 132 : ui.fdt) / 264;   /* an eighth a 33 ms (2^15 by 132: a word) */
     }
-    /* the mark: in time with the music while it plays (a loop a bar), kicked on by each of the track's trigs; slow
-     * when stopped */
-    if (boost) { ui.icon_spd = 30 << 8; ui.icon_hit = ms | 1u; ui.icon_amp = (uint8_t)(ui.meter[ui.trk] >> 9); }
-    int32_t ibase = sq.playing ? (int32_t)(((int32_t)seq_bpm() << 8) / 20) : 6 << 8;
-    ui.icon_spd += (ibase - ui.icon_spd) >> 3;
-    ui.icon_ph += (int32_t)((ui.icon_spd * (int32_t)dt) / 1000);
     mon.lfo_view = ui.trk;
     syn_sub_check();                    /* (a queued pattern opened: the track's machine may be another) */
     if (sq.playing && ui.follow && !ui.nheld) ui.spage = (uint8_t)(track_pos(ui.trk) / 16);   /* (its own step, off 1x) */

@@ -210,7 +210,12 @@ int m2k_playing(void);
 /* a second core (the FM-1's): the platform sets these and the render runs some tracks there, block by block.
  * m2k_par_begin(job) starts job on it (0: it could not, the core does it in place), m2k_par_end waits for it */
 extern int (*m2k_par_begin)(void (*job)(void));
-extern void (*m2k_par_end)(void);                              /* 1 while the sequencer plays (the FM-1 writes its flash when it stops) */
+extern void (*m2k_par_end)(void);
+/* Optional progress between submission and join. A worker can publish an early
+ * result with release semantics. ready(1) acquires it, ready(0) checks the full job.
+ * Each successful submission resets the early signal. Always join the full job. */
+extern void (*m2k_par_publish)(void);
+extern int (*m2k_par_ready)(int early);
 /* the platform's meter (the FM-1's, every half second): the first core's share of real time rendering the sound (its
  * waits for the second included), the second core's (-1: none), and the times the sound ran short since power-on (the
  * audio interrupt found the ring empty). GLO > PLAY shows them (a dash where none came: the browser, the host); a short

@@ -216,9 +216,8 @@
     g.stroke();
     spec._ys = ys; spec._ph = ph;
   }
-  /* the machine's own mark on the Hit, in the button's paper: still, or turning with the sound as the screen's does */
+  /* The Hit button uses the machine card's flat mark. */
   const markCv = $("eng-mark");
-  let markF = 0;
   function drawMark(bits) {
     if (!markCv) return;
     const g = markCv.getContext("2d"), img = g.createImageData(64, 64), cs = getComputedStyle(markCv);
@@ -265,7 +264,7 @@
       const el = hctx.currentTime - t0, p = el / (h.n / SR);
       if (p >= 1) {
         drawWave(h, null); drawSpec(sp); S.draw(lcd, h.frames[h.frames.length - 1]);
-        hitBtn.style.setProperty("--lv", "0"); markStill();
+        hitBtn.style.setProperty("--lv", "0");
         return;
       }
       const at = Math.max(0, p), i0 = Math.floor(at * h.n);
@@ -276,8 +275,6 @@
       drawSpec(el > 0 ? liveSpec(h, at) : null);
       S.draw(lcd, h.frames[Math.min(h.frames.length - 1, Math.max(0, Math.floor((el * SR) / 1455)))]);
       hitBtn.style.setProperty("--lv", lv.toFixed(3));
-      markF += 0.15 + lv * 0.9;
-      drawMark(new Uint8Array(core.memory.buffer, core.w_icon(m, Math.floor(markF / 2) % 6), 512));
       requestAnimationFrame(anim);
     };
     if (live) requestAnimationFrame(anim);

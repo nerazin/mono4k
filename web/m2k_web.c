@@ -183,9 +183,8 @@ EXPORT void w_hit(void)
 EXPORT const uint8_t *w_mark(int m) { return MARK_BITS[m % ICON_COUNT]; }
 EXPORT const uint8_t *w_icon(int m, int f)
 {
-    static uint8_t bits[ICON_N * ICON_N / 8];
-    icon_unpack(bits, m % ICON_COUNT, f % ICON_FRAMES);
-    return bits;
+    (void)f;
+    return ICON_BITS[m % ICON_COUNT];
 }
 EXPORT int w_machines(void) { return M_COUNT; }
 EXPORT int w_morder(int i) { return M_ORDER[(unsigned)i % M_COUNT]; }   /* the machine at place i, as ALGORITHM steps */

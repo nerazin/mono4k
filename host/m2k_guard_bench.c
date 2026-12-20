@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K's CPU guard bench (1.11): the FM-1's ring of 6 blocks, its audio interrupt (two blocks every 5.8 ms, silence
+/* MONO2K's CPU guard bench (1.11): the FM-1's 6–8 blocks, its audio interrupt (two blocks every 5.8 ms, silence
  * and a short for what it finds missing), its main loop (the renders, the panel, the screen's frames and strips, a
  * flash write now and then) and its guard, run on this computer against load traces: 1.7's rule (copied below, for
  * the comparison) against 1.11's, which is the code the FM-1 runs (the core's m2k_guard and the glue's m2k_pace.h).
@@ -21,7 +21,6 @@
 #include "m2k_dense.c"
 #include "m2k_poly.c"
 
-#define RING 6u
 #define BLK 128u
 #define TPU 24u                                 /* the FM-1's ticks a microsecond */
 #define BLK_TICKS (BLK * 10000u / 441u * TPU)
@@ -309,15 +308,15 @@ static void note_step(int t, int kind, int renders)
 
 static void render_ahead(int *renders)
 {
-    for (uint32_t k = 0; k < RING / 2u && ring_w - ring_r < RING; k++) {
+    for (uint32_t k = 0; k < RING_BATCH && ring_w - ring_r < (neu == 1 ? render_limit() : RING_NORMAL); k++) {
         const int pct = (int)(ravg / (BLK_TICKS / 100u));
         if (neu == 1) {
             uint8_t was[M2K_TRACKS];
             for (int t = 0; t < M2K_TRACKS; t++) was[t] = trk[t].held;
-            int got = m2k_guard(pct, (int)(ring_w - ring_r), (int)RING, (int)shorts);
+            int got = m2k_guard(pct, (int)(ring_w - ring_r), (int)render_limit(), (int)shorts);
             if (got >= 0) note_step(got, trk[got].held && !was[got] ? 3 : cpu.what == GR_VOICE ? 2 : 1, *renders);
         } else if (!neu) {
-            int got = old_guard(pct, (ring_w - ring_r <= RING / 3u && pct > 95) || (shorts != shed_shorts && pct > 70));
+            int got = old_guard(pct, (ring_w - ring_r <= RING_NORMAL / 3u && pct > 95) || (shorts != shed_shorts && pct > 70));
             shed_shorts = shorts;
             note_step(got, 3, *renders);
         }
@@ -367,16 +366,17 @@ static res_t run(const trace_t *trc, int is_new, const char *wavdir)
         for (int i = 0; i < 44100 / (int)BLK; i++) render(b);
     }
     T = 0; ring_w = ring_r = isr_k = shorts = shed_shorts = 0;
-    ravg = 0; busy_ticks = 0; busy_t0 = 0; frame_gap = 33;
-    for (uint32_t i = 0; i < RING; i++) ravg = ravg - (ravg >> 3) + (render(fring[ring_w++]) >> 3);   /* (the ring full) */
+    reserve_time = 0; ravg = 0; busy_ticks = 0; busy_t0 = 0; frame_gap = 33;
+    for (uint32_t i = 0; i < RING_NORMAL; i++) ravg = ravg - (ravg >> 3) + (render(fring[ring_w++]) >> 3);   /* (the ring full) */
     nout = 0; nmax = (int)(sizeof out / sizeof out[0] / (2 * BLK));
     int renders = 0, strips = 0;
     uint64_t frame_t = 0, lcd_free = 0, end = US(1e6 * SECS);
     int next_flash = trc->flash_every, next_stall = trc->stall_every;
     while (T < end) {
         uint64_t t0 = T;
+        if (neu == 1) advance(US(20));          /* panel and MIDI first on the FM-1 */
         render_ahead(&renders);
-        advance(US(20));                                         /* the panel, MIDI */
+        if (neu != 1) advance(US(20));          /* original order in the reference */
         render_ahead(&renders);
         const uint32_t since = (uint32_t)((T - frame_t) / (1000u * TPU));
         if (!strips && pace_frame_due(since, ring_w - ring_r)) {   /* a frame: drawn whole, then its strips */
@@ -439,6 +439,21 @@ int main(int argc, char **argv)
     pace_rendered(BLK_TICKS / 2);
     check(first && peak > BLK_TICKS && ravg == peak - (peak >> 3) + ((BLK_TICKS / 2) >> 3),
           "detect sustained overload in two renders and keep the original decay");
+    ravg = BLK_TICKS * 4 / 5;
+    pace_rendered(BLK_TICKS * 8 / 5);
+    check(ravg > BLK_TICKS, "detect a large burst in one render");
+    reserve_time = 0;
+    pace_rendered(BLK_TICKS * 85u / 100u);
+    int normal = render_limit() == 6;
+    pace_rendered(BLK_TICKS * 85u / 100u + 1u);
+    int busy = render_limit() == 8 && !pace_frame_due(33, 3) && pace_frame_due(33, 4);
+    for (int i = 0; i < 200; i++) pace_rendered(BLK_TICKS / 2);
+    pace_rendered(BLK_TICKS);
+    for (int i = 0; i < 344; i++) pace_rendered(BLK_TICKS / 2);
+    int kept = render_limit() == 8;
+    pace_rendered(BLK_TICKS / 2);
+    check(normal && busy && kept && render_limit() == 6 && pace_frame_due(33, 3),
+          "reserve two blocks until one quiet second after the last busy render");
     ravg = busy_ticks = 0;
     calibrate();
     printf("the CPU guard on an FM-1 simulated (DENSE's render = its real time; 1 ms frames, 10 strips each)\n");

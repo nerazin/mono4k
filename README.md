@@ -120,76 +120,84 @@ For a saw into FX-CHORS, keep both tracks light. Start with the other tracks sil
 
 ## What it costs
 
-On one FM-1, all 16 single-machine tests and three tests with a saw feeding an effect ran without
-a rest or a post-setup render-ring underrun. Each used a moving filter envelope, resonance, EQ and DIST. Peak
-half-second CPU readings were 34% for the saw, 50% for SWAV-ENS, 60% for VO-6 and 90%, 85% and 67%
-for the saw into FX-CHORS, FX-RING and FX-DYNMX respectively. Settings, routing and timing matter.
+On one FM-1 at the stock clock, the normal build shares chorus tap reads and one stereo filter
+channel with the second core. Plain mono wet-only routing also skips a silent mixer pass. SYN machine
+marks use one still pose on the FM-1. The Move keeps its twelve frame marks.
 
-| Factory pattern | Tracks that rested in 24 s | Render-ring underruns after setup |
-| --- | --- | ---: |
-| A01 CIRCUIT | T6 | 0 |
-| A02 TIDE | T5 | 0 |
-| A03 SUSPEND | T5 and T6 | 0 |
-| A04 LANTERN | None, 78 tails shortened | 8 |
+| Playing during the sweep | Peak CPU without USB audio | Peak CPU with 48 kHz USB audio | 95th percentile command round trip with USB |
+| --- | ---: | ---: | ---: |
+| Saw + chorus | 64% | 65% | 10.8 ms |
+| Saw + chorus, kick, hat, snare and sine | 69% | 71% | 12.1 ms |
+| Saw + chorus and a short FM+PAR part | 67% | 70% | 11.1 ms |
+| FM+STAT + chorus | 72% | 75% | 17.6 ms |
+| SWAV-ENS + chorus | 79% | 81% | 17.6 ms |
+| Stereo GND-NOIS + chorus | 78% | 80% | 17.6 ms |
+| VO-6 + chorus | 89% | 92% | 24.4 ms |
 
-These are single runs of a temporary instrumented build with saving and speaker output disabled.
-The harness reinitialises the engine for each test. The render-ring count excludes the first 48 blocks
-(about 139 ms at real time). Each of the four runs had one additional ring underrun in that window.
-USB streaming was off for these factory-pattern runs. In the six-track DENSE test T2, T4 and T5 rested.
-The guard follows large load increases faster now.
+Each row used 508 DEL changes in 8 seconds without USB audio and 762 changes in 12 seconds with
+USB audio. Every scene reached both ends of DEL. There were no track rests, tail cuts or
+post-setup render underruns in these seven scenes. The USB capture reported no underruns, overruns,
+missed packets or stalls. One control request took 760 ms in a dry run because the host had to
+retry a USB-MIDI response. That timeout did not interrupt audio or the screen.
 
-With the saw and chorus alone, both tracks stayed active for 90 s without USB audio, 23 s
-streaming at 44.1 kHz and 60 s streaming at 48 kHz. The core's render-ring counter recorded one
-setup-time event per run and none after the first 48 blocks. The USB packet counters stayed at zero
-on both USB-streamed runs. The busiest core peaked at 91%, 93% and 97% respectively. Use 44.1 kHz
-for more headroom when recording. The 48 kHz resampler still uses all 12 taps.
+A 60 second saw, band and chorus soak at 48 kHz made 5,080 DEL changes. It reached 72% peak CPU,
+had no rests, no post-setup render underruns and no USB stream errors. Its 95th percentile command
+round trip was 17.1 ms. The harness retry timeout explains the occasional much longer single
+observation.
 
-- **Memory.** The normal image uses 489,260 of 581,564 bytes of flash and 98,032 of 98,304 bytes of
-  main RAM. The pool including worker stacks uses all 331,520 bytes. The flash routines, worker loop and
-  selected audio routines share 12,244 of 12,544 bytes of executable RAM. Reusing the space for buffers
-  at the bottom of RAM preserved all controls, animation frames, patterns and delay lengths.
-- Each FX-capable track has a 12 KiB stereo delay packed at 24 bits. Its memory is shared with that track's
-  SWAV-ENS line. The display reuses existing buffers. Each machine has six frames of animation, following
-  the earlier space savings that also removed the moving teeth on SWAV-SAW.
-- **One table is copied from the OS**, with the owner's OK: the oscillators' 515-word band-limited impulse, which no
-  formula gives. Every other table is built from a formula (`tools/gen_mm.c`).
+The adaptive audio reserve keeps six blocks ready in the normal case. After a render above 85% of
+its block budget it can fill two more blocks for about one second. This adds at most 5.8 ms of
+playback latency while the reserve is active. It does not alter a rendered sample. A repeated
+A04 LANTERN run had two post-setup underruns and 77 shortened tails. A separate run had no
+post-setup underruns and 78 shortened tails. The guard kept all tracks playing in both. Five
+chorus tracks remain beyond the comfortable range. That test ended with five tracks rested and
+23 setup underruns.
+
+| Factory pattern | Tracks rested in the run | Tails shortened | Post-setup render underruns |
+| --- | --- | ---: | ---: |
+| A01 CIRCUIT | T2 and T3 | 3 | 0 |
+| A02 TIDE | T5 and T6 | 0 | 0 |
+| A03 SUSPEND | T5 | 0 | 0 |
+| A04 LANTERN | None | 78 | 0 to 2 |
+
+The factory tests used a temporary diagnostic image with saving disabled and the speaker muted.
+The engine is reinitialised for each scene. The first 48 blocks, about 139 ms, are setup and are
+excluded from the post-setup count. The automated DEL messages use the same encoder handler as the
+panel. They measure USB and host timing, not a physical knob turn or the LCD transfer.
+
+- **Memory.** The normal image uses 467,308 of 581,564 bytes of flash and 98,056 of 98,304 bytes
+  of main RAM. The pool including worker stacks uses all 331,520 bytes. The flash routines, worker
+  loop and selected audio routines share 12,480 of 12,544 bytes of executable RAM. High buffers use
+  15,252 of 15,696 bytes. The extra two audio slots use 1,024 bytes of that high buffer only while
+  the reserve is active. Controls, patterns and delay lengths remain unchanged.
+- Each FX capable track has a 12 KiB stereo delay packed at 24 bits. Its memory is shared with that
+  track's SWAV-ENS line. The chorus tap worker uses one additional 184 byte buffer shared across
+  tracks. The worker's longest direct call path is estimated at 2,956 bytes from the disassembly.
+- The FM-1 SYN marks use one still pose per machine. The Move keeps its twelve frame marks. SWAV-SAW's
+  animated teeth remain removed.
+- **One table is copied from the OS**, with the owner's OK. It is the 515 word band limited impulse
+  used by the oscillators. Every other table is rebuilt from a formula in tools/gen_mm.c.
 
 ## How it was checked
 
-- Each exact machine and the amp envelope against the reference cores' hashes, plain and under ASan and UBSan.
-- The filter with matching input, pitch index and controls against OS 1.32B in the emulator. All 5,760,000
-  channel samples **before AMP** matched across 260,000 blocks, along with the envelope, cutoff positions and
-  EQ coefficients. The comparison covers active tracks. It does not cover the final mix, sleep or changing machines.
-  `host/m2k_filter_test.c` also checks the curves, every headroom class, fractional controls and a GND-NOIS
-  track switching between mono and stereo while ringing.
-- The full-track fidelity suite (`tools/ref/regress.py check`) has 881 passes and 30 known gaps. The same
-  inputs and tolerances now pass 39 previously failing cases, including all high-pass saturation checks.
-  Three new cases are marked as known gaps. On C6 noise, the HPQ 64 peak location differs by 0.80 percentage points
-  and LPQ 127 peaks 2.15 dB higher. The fits vary with the noise segment. At DIST 112, DIGI-WAV is 1.48 dB
-  louder on a different waveform. Its clean reference already differs by 9.5 dB.
-- Its self-test on six and eight tracks, the screens, the CPU guard's bench and mutant tests, and one core against two.
-- FX-CHORS also ran against OS 1.32B in the emulator for 200,000 blocks. Given identical input and controls,
-  all 6,400,000 channel samples matched, along with the checked state and delay memory. This comparison ends
-  at the machine output. The surrounding track and mix still follow MONO4K's routing and processing.
-- The FM-1 package passed the compiler's instruction checks and simulated updates on both supported flash chips.
-  On hardware the pi32v2 routines matched C for 1,048,576 filter samples including checks of the state
-  after each block, and 1,048,576 three-tap sums. In a separate run with track shedding disabled, the
-  first 24,576 stereo frames of each of 39 tests matched the host render by checksum. Four blocks per
-  test also matched byte for byte. The heaviest patterns ran slower than real time in this comparison.
-  These tests compare the FM-1 with the portable MONO4K code. They do not establish an exact final mix
-  against a Monomachine or test the analog output.
-- The 60 s USB recording of the saw and chorus at 48 kHz matched the portable C render through the
-  original resampler for 2,880,017 consecutive stereo frames. The test build used fixed quarter gain.
-  In separate runs of seven short excerpts per rate, three at 44.1 kHz and three at 48 kHz had an
-  extra 128 frames of silence at the engine rate after the first block during setup. Accounting for
-  those gaps, every frame matched. The host test checks the USB filter on 2,278,218 stereo frames
-  across all 160 phases.
-- The wave-bank check against the older track chain still differs. Both its log and the bus-curve log
-  were identical to the ones from the preceding filter build.
-- The separate bus curve test in `tools/check.sh` still fails against upstream's mix. The source tracks
-  now sound different and the master unity correction also changes the measured values. Replaying a fixed
-  pre-bus mix with identical master gain through both builds produced matching output hashes at every
-  ADPC and DRIV value. The original bus reference and tolerances are unchanged.
+- Each exact machine and the amp envelope match the reference cores' hashes, plain and under ASan and
+  UBSan. The filter emulator comparison matched all 5,760,000 pre amp channel samples and the checked
+  state. FX CHORS matched OS 1.32B for 6,400,000 channel samples and the checked delay state.
+- The moving DEL self test compares output, chorus state, both 24 bit rings and the full join path
+  across one core, two cores, an early publication, a refused worker job and the general stereo mixer.
+  The output matched across 4,194,304 samples.
+- The FM-1 package passed the compiler instruction checks and simulated updates on both supported flash
+  chips. On hardware the pi32v2 routines matched C for 1,048,576 filter samples with state checks,
+  and 1,048,576 three tap sums. The guard disabled comparison matched the first 192 stereo blocks
+  of each of 39 scenes by checksum and four blocks per scene byte for byte.
+- The 39 scene hash and panel checks passed. The screen test registered all 144 DEL turns in two
+  scenes with no retries. The 60 second USB soak had no stream faults. Host sanitizer builds for six
+  and eight tracks passed. The Intel x86_64 host builds, guard bench, USB test and 160 phase
+  resampler test passed.
+- The full track fidelity suite has 881 PASS, 30 known XFAIL and 0 FAIL. The upstream wave bank and
+  bus curve comparisons still fail with the same differences as the preceding filter build. Those
+  reference files were not changed. These comparisons do not establish an exact Monomachine final
+  mix or the FM-1 analog output.
 
 # MONO2K
 

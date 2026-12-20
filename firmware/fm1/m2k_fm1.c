@@ -27,8 +27,20 @@
 
 /* ---- the sound: the ring the main loop fills and the audio interrupt empties */
 #define BLK 128u                                /* frames a render */
-#define RING 6u                                 /* blocks: 17 ms ahead of the interrupt's own 5.8 ms */
-static int16_t ring[RING][BLK * 2u];           /* (RAM, not the pool: the core's buffers fill that) */
+#define BLK_TICKS (BLK * 10000u / 441u * FM1_TICKS_PER_US)   /* a render's real time: 2.9 ms */
+#define PACE_TICKS_MS (1000u * FM1_TICKS_PER_US)
+#include "m2k_pace.h"
+
+/* HIGH_BUF is not zeroed at boot. Each block is filled before RING_PUBLISH.
+ * Always index all eight slots, even while aiming for six blocks of audio.
+ * Switching the modulus with the target would overwrite unread audio. */
+static int16_t ring_base[RING_NORMAL][BLK * 2u];
+static int16_t ring_extra[RING - RING_NORMAL][BLK * 2u] HIGH_BUF;
+static inline int16_t *audio_slot(uint32_t n)
+{
+    uint32_t i = n % RING;
+    return i < RING_NORMAL ? ring_base[i] : ring_extra[i - RING_NORMAL];
+}
 static volatile uint32_t ring_w, ring_r;        /* blocks written / read, free-running */
 static volatile uint32_t ring_short;            /* halves the interrupt found the ring short for */
 
@@ -40,7 +52,7 @@ static void app_audio(int32_t *out, uint32_t n)
             ring_short++;
             return;
         }
-        const int16_t *b = ring[ring_r % RING];
+        const int16_t *b = audio_slot(ring_r);
         for (i = 0; i < BLK * 2u; i++)
             out[f * 2u + i] = b[i];
         ring_r++;
@@ -48,7 +60,7 @@ static void app_audio(int32_t *out, uint32_t n)
     }
 }
 
-/* at most half the ring a pass: were the core slower than the sound, the loop still reaches the panel and the
+/* at most three blocks per pass: were the core slower than the sound, the loop still reaches the panel and the
  * watchdog (the sound would stutter, the FM-1 would not reset) */
 static uint32_t load_ticks, load_frames;        /* render time against the frames rendered, the meter's */
 
@@ -56,17 +68,13 @@ static uint32_t load_ticks, load_frames;        /* render time against the frame
  * blocks ahead and the shorts, and lightens the sound a step at a time when the render is what runs it short (a tail,
  * then a track, as GLO > PLAY's REST says), or has the screen give way when a short could be the screen's or a flash
  * write's (its frames further apart: pace_frame_due). The pacing is m2k_pace.h's, which the host's guard bench runs */
-#define BLK_TICKS (BLK * 10000u / 441u * FM1_TICKS_PER_US)   /* a render's real time: 2.9 ms */
-#define PACE_TICKS_MS (1000u * FM1_TICKS_PER_US)
-#include "m2k_pace.h"
-
 static void render_ahead(void)
 {
     uint32_t k;
-    for (k = 0; k < RING / 2u && ring_w - ring_r < RING; k++) {
+    for (k = 0; k < RING_BATCH && ring_w - ring_r < render_limit(); k++) {
         pace_guard(ring_w - ring_r, ring_short);
         uint32_t t0 = fm1_ticks(), dt;
-        m2k_render(ring[ring_w % RING], (int)BLK);
+        m2k_render(audio_slot(ring_w), (int)BLK);
         dt = fm1_ticks() - t0;
         pace_rendered(dt);
         load_ticks += dt;
@@ -81,13 +89,25 @@ static void render_ahead(void)
 #if DINGHY_DUAL_CORE
 static void (*par_fn)(void);
 static void par_tramp(void *c) { (void)c; par_fn(); }
-static int par_begin(void (*job)(void)) { par_fn = job; return audio_worker_submit(par_tramp, 0); }
+static fm1_aw_word par_early;
+static int par_begin(void (*job)(void))
+{
+    par_fn = job;
+    par_early = 0;     /* submitted with the job by audio_worker_submit's release store */
+    return audio_worker_submit(par_tramp, 0);
+}
 static uint32_t job_ticks;                      /* the second core's time on jobs, for the meter */
+static void par_publish(void) { fm1_aw_store(&par_early, 1); }
+static int par_ready(int early)
+{
+    if (early) return (int)fm1_aw_load(&par_early);
+    return fm1_aw_load(&audio_worker.complete) == fm1_aw_load(&audio_worker.request);
+}
 static void par_end(void) { audio_worker_join(); job_ticks += audio_worker.last_job_ticks; }
 #endif
 
 /* ---- MIDI out (GLO > MIDI's clock and notes, IN's thru): each message once the interrupt has taken the sound it
- * belongs to (the ring runs ahead of the speaker; sent at render time it would run 17 ms ahead of the sound). USB only:
+ * belongs to (the ring runs ahead of the speaker; up to 23 ms under load). USB only:
  * the FM-1's TRS jack is an input */
 static void midi_drain(void)
 {
@@ -333,7 +353,7 @@ static uint32_t bench_render(void)          /* 2 s of sound: its time as a share
 {
     /* The audio ring is still empty. Both benchmarks can use its unpublished
      * first block, which render_ahead overwrites before playback. */
-    int16_t *b = ring[0];
+    int16_t *b = audio_slot(0);
     uint32_t f, t = 0, t0;
     for (f = 0; f < 2u * 44100u; f += BLK) {
         t0 = fm1_ticks();
@@ -372,7 +392,7 @@ static void bench(void)
         uint32_t t0, best = 0xFFFFFFFFu, ms = 4000u + i * 400u;
         if (PB[i] >= 0) { m2k_button(PB[i], 1); m2k_button(PB[i], 0); }
         for (k = 0; k < 6u; k++) {
-            int16_t *b = ring[0];
+            int16_t *b = audio_slot(0);
             m2k_render(b, (int)BLK); m2k_render(b, (int)BLK);
             ms += 40u;
             t0 = fm1_ticks();
@@ -423,7 +443,12 @@ static uint32_t clock_ticks(void) { return fm1_ticks(); }   /* (the core's clock
 static void app_init(void)
 {
 #if DINGHY_DUAL_CORE
-    if (audio_worker_online) { m2k_par_begin = par_begin; m2k_par_end = par_end; }
+    if (audio_worker_online) {
+        m2k_par_begin = par_begin;
+        m2k_par_end = par_end;
+        m2k_par_publish = par_publish;
+        m2k_par_ready = par_ready;
+    }
 #endif
     m2k_clock = clock_ticks;
     m2k_clock_per_ms = FM1_TICKS_PER_US * 1000u;
@@ -442,8 +467,10 @@ static void app_loop(void)
 {
     int fresh = meter_tick();
     if (M2K_FM1_DIAG) diag_tick(fresh);
-    render_ahead();
+    /* Accept panel and MIDI input before the next audio fill. An encoder change need not wait
+     * for another batch of render blocks. */
     take_panel();
+    render_ahead();
     midi_drain();
     render_ahead();
     midi_drain();

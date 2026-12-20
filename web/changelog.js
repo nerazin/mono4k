@@ -7,6 +7,14 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-20", title: "More room for chorus on the FM-1",
+    items: [
+      ["sound", "FX-CHORS shares the work between the two cores when playing. DEL, feedback, stereo filtering and all three taps per side keep their original sound."],
+      ["workflow", "The FM-1 reads knob changes before filling its audio buffer."],
+      ["screen", "SYN keeps one still pose per machine. The Move keeps its animated marks."],
+    ],
+  },
+  {
     date: "2026-12-20", title: "More room for filters and chorus on the FM-1",
     items: [
       ["sound", "The FM-1 now runs the same filter and chorus math faster. A filtered saw feeding FX-CHORS played on the test unit with both tracks active. Dense patterns can still run out of time."],

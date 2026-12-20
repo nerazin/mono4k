@@ -1644,17 +1644,79 @@ static void bus_run(brec_t *b, int16_t *out)
  * (par_L ...); it touches no MIDI (a gate's end only marked, its note-off sent by the first core after both) */
 int (*m2k_par_begin)(void (*job)(void));
 void (*m2k_par_end)(void);
+void (*m2k_par_publish)(void);
+int (*m2k_par_ready)(int early);
 static uint8_t par_mask;
 static int32_t par_L[M2K_SUB], par_R[M2K_SUB], par_rs[M2K_SUB], par_ds[M2K_SUB];
 static int16_t *par_out;
 
-static void par_job(void)
+/* Main core only. At a stereo filter the worker may already be finished with
+ * its bus or tracks. Never delay the left channel waiting for a busy worker. */
+static int par_pending_job;
+static mm_filter_t *par_filter;
+static const mm_coeff_t *par_coeff;
+static int32_t *par_right;
+
+static void par_join(void)
+{
+    if (par_pending_job) m2k_par_end();
+    par_pending_job = 0;
+}
+
+static void par_channel(void)
+{
+    mm_channel(&par_filter->ch[1], par_coeff, par_filter->eq, par_right);
+}
+
+static int par_right_begin(mm_filter_t *s, const mm_coeff_t *k, int32_t *right)
+{
+    if (!m2k_par_begin) return 0;
+    for (int t = 0; t < M2K_TRACKS; t++) if (s == &trk[t].filter) {
+        /* par_mask is fixed before dispatch. The worker must not touch the
+         * main core's pending flag, even if its own track is stereo. */
+        if ((par_mask >> t & 1) || (par_pending_job && !m2k_par_ready(0))) return 0;
+        par_join();
+        par_filter = s;
+        par_coeff = k;
+        par_right = right;
+        return m2k_par_begin(par_channel);
+    }
+    return 0;
+}
+
+/* Read the rings before the bus and other tracks. Once published, the worker
+ * never touches this chorus again. The main core can start mixing it immediately. */
+static void par_read(void)
+{
+    const trk_t *t = &trk[par_ch];
+    int32_t ctl[6];
+    for (int k = 0; k < 6; k++) ctl[k] = P8(t, P_SYN + k) << 8;
+    ch_read.state = t->mm.h;
+    mm_ch_read(&ch_read.state, mach_line(par_ch)->ch, ctl, ch_read.taps);
+    if (m2k_par_publish) m2k_par_publish();
+}
+
+static void par_mix(void)
 {
     bus_run(&brec[bcur ^ 1], par_out);
     m_set(par_L, 0, sizeof par_L);
     m_set(par_R, 0, sizeof par_R);
     m_set(par_rs, 0, sizeof par_rs);
     for (int t = 0; t < M2K_TRACKS; t++) if (par_mask >> t & 1) run_track(t, par_L, par_R, par_rs, par_ds);
+}
+
+static void par_job(void)
+{
+    if (par_ch >= 0) par_read();
+    par_mix();
+}
+
+static int par_chorus(void)
+{
+    for (int t = 1; t < M2K_TRACKS; t++)
+        if (rmach[t] == M_FXC && !(par_mask >> t & 1) && trk[t].mach == M_FXC &&
+            trk[t].sounding && !trk[t].xf && !trk[t].mm.h.fill && trk[t - 1].sounding) return t;
+    return -1;
 }
 
 /* which tracks the second core takes beside the bus: any set of them, as the tracks' sums are plain adds (the same
@@ -1768,17 +1830,24 @@ void m2k_render(int16_t *lr, int frames)
         if (m2k_par_begin) {
             par_mask = par_split();
             par_out = lr + 2 * f;
+            par_ch = par_chorus();
             two = m2k_par_begin(par_job);
+            if (!two) par_ch = -1;
         }
         if (!two) bus_run(&brec[bcur ^ 1], lr + 2 * f);
         PROF(4);
+        par_pending_job = two;
         for (int t = 0; t < M2K_TRACKS; t++) {
             if (two && (par_mask >> t & 1)) continue;
+            /* If the taps are still in flight, use the normal bounded join.
+             * A late worker never makes the main core spin on a second flag. */
+            if (t == par_ch && par_pending_job && (!m2k_par_ready || !m2k_par_ready(1))) par_join();
             run_track(t, rc->L, rc->R, rc->rs, ds);
             PROF(3);
         }
-        if (two) {
-            m2k_par_end();
+        par_join();
+        par_ch = -1;
+        if (two && par_mask) {
             for (int i = 0; i < M2K_SUB; i++) { rc->L[i] += par_L[i]; rc->R[i] += par_R[i]; rc->rs[i] += par_rs[i]; }
         }
         mx_gates_out();                /* the gates ended on either core: their notes out, in track order */
