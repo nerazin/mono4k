@@ -47,10 +47,91 @@ static void put8(const char *name, const char *what, const int *t, int n, int bi
 }
 static int knob(double v) { return v < 0 ? 0 : v > 127 ? 127 : (int)floor(v + 0.5); }
 
+/* Eight consecutive values in 13 bytes. A signed 24-bit base and first difference, a 16-bit
+ * second difference, then five signed bytes. Check every difference before narrowing. */
+static void curve(const char *name, const int32_t *y, int n)
+{
+    printf("static const uint8_t %s[%d * 13] = {\n", name, n / 8);
+    for (int i = 0; i < n; i += 8) {
+        int32_t a[8];
+        for (int j = 0; j < 8; j++) a[j] = y[i + j];
+        for (int d = 0; d < 3; d++) for (int j = 7; j > d; j--) a[j] -= a[j - 1];
+        printf("   ");
+        for (int j = 0; j < 8; j++) {
+            const int bytes = j < 2 ? 3 : j == 2 ? 2 : 1;
+            const int limit = 1 << (8 * bytes - 1);
+            if (a[j] < -limit || a[j] >= limit) {
+                fprintf(stderr, "%s[%d] difference %d out of range\n", name, i + j, a[j]);
+                exit(1);
+            }
+            printf(" ");
+            for (int k = 0; k < bytes; k++) printf("%u,", ((uint32_t)a[j] >> (8 * k)) & 255);
+        }
+        printf("\n");
+    }
+    printf("};\n\n");
+}
+
+static int32_t fraction(double x)
+{
+    const double v = rint(8388608.0 * x);
+    return v > 0x7fffff ? 0x7fffff : (int32_t)v;
+}
+
+static double omega(int step)
+{
+    return 2 * 3.14159265358979323846 * 440 * pow(2, 13 / 12.0 + (step - 1024) / 128.0) / 88200;
+}
+
+static void filter_tables(void)
+{
+    /* 128 steps per octave at twice the sample rate. VO-6 uses these same cosines from 139 up. */
+    int32_t c[1728], s[1608], pole[1728], radius[2240], width[1200];
+    for (int i = 0; i < 1728; i++) {
+        const double w = omega(i), a = 1 - cos(w), m = sqrt(2.0) - 1;
+        c[i] = fraction(cos(w));
+        if (i < 1608) s[i] = (int32_t)rint(8388607 * sin(w));
+        pole[i] = fraction((sqrt(a * a + 2 * a * m) - a) / m);
+    }
+    c[1396]++;                         /* opposite rounding */
+    /* Radius is limited after interpolation. Below -639 both neighbours already exceed the limit. */
+    for (int i = -639; i <= 1600; i++) radius[i + 639] = fraction(exp(-omega(i) / 1.1));
+    if (radius[1] < 0x7fffa4) exit(1);
+    for (int i = 0; i < 1200; i++) width[i] = fraction(tan(0.25538075778 * omega(i + 527)));
+    printf("/* Track filter curves in groups of eight. See mm_curve. */\n");
+    curve("MM_FCOS", c, 1728);
+    curve("MM_FSIN", s, 1608);
+    curve("MM_FPOLE", pole, 1728);
+    curve("MM_FRAD", radius, 2240);
+    curve("MM_EQW", width, 1200);
+
+    int32_t drive[256], comp[58], cut[64], dry[128], ap[128];
+    for (int i = 0; i < 256; i++)
+        drive[i] = fraction(exp(-0.09531018589 - 0.0388485254 * (255 - i)));
+    for (int i = 0; i < 58; i++) {
+        const double p = 1 + 60.6867447 * (i / 256.0) * (i / 256.0);
+        comp[i] = fraction(fmax(sqrt(0.125), fmax(1 / p, 1 / sqrt(2 * p))));
+    }
+    comp[2]--; comp[4]++; comp[6]--; comp[8]--; comp[11]++; comp[12]++;
+    comp[19]++; comp[20]++; comp[21]++; comp[29]--; comp[56]++;
+    for (int i = 0; i < 128; i++) {
+        const double x = pow(2, 5.0 * (i - 63) / 64), h = (x - 1) * (i < 63 ? 0.5 : 1);
+        if (i < 64) cut[i] = fraction(x);
+        dry[i] = (int32_t)rint(61589.173 * (1 + h));
+        ap[i] = (int32_t)rint(-61589.173 * h);
+    }
+    put3("MM_FDRIVE", "DIST gain before the low-pass", drive, 256);
+    put3("MM_FCOMP", "DIST compensation after the clip, constant from 57", comp, 58);
+    put3("MM_EQCUT", "EQ cut, unity from 63", cut, 64);
+    put3("MM_EQDRY", "EQ direct gain", dry, 128);
+    put3("MM_EQAP", "EQ all-pass gain", ap, 128);
+}
+
+
 int main(void)
 {
     static int32_t sine[0x2000], ex[0x800], tone[128], decay[129], leak[256], dc[1600], detune[4 * 129], interval[2 * 128];
-    static int32_t vcos[1556], vgain[4 * 1568], vlog[256], fast[128], slow[128], attack[128];
+    static int32_t vgain[4 * 1568], vlog[256], fast[128], slow[128], attack[128];
     /* sin(k pi / 4096): the boot code's 48-bit recurrence */
     const int32_t c1 = 0x7ffffd, c0 = 0x885869;                 /* round(cos(pi/4096) x 2^47) */
     const int64_t top = ((int64_t)1 << 47) - 1;
@@ -126,14 +207,7 @@ int main(void)
         }
     }
 
-    /* VO-6's formants on the track filter's axis (128 steps an octave, step 1024 = 932.33 Hz, at 88.2 kHz): the
-     * cosines from its step 139 on, and each resonator's input gain: a two-pole of 50, 75, 100 and 150 Hz whose peak
-     * sits at the asked frequency, scaled to a noise gain of 1 */
-    for (int i = 0; i < 1556; i++) {
-        const double r = rint(cos(2 * pi * 440 * pow(2, 13 / 12.0 + (i + 139 - 1024) / 128.0) / 88200) * 8388608.0);
-        vcos[i] = r > 0x7fffff ? 0x7fffff : (int32_t)r;
-    }
-    vcos[1396 - 139] += 1;                                       /* the OS's rounds this one the other way */
+    /* VO-6 resonator gains for 50, 75, 100 and 150 Hz bands, scaled to a noise gain of 1. */
     static const double band[4] = {50, 75, 100, 150};
     for (int k = 0; k < 4; k++) {
         const double r2 = exp(-2 * pi * band[k] / 44100), pole = 2 * r2 / (1 + r2);
@@ -217,7 +291,7 @@ int main(void)
     put3("MM_DC", "SWAVE: the DC blocker by pitch", dc, 1600);
     put3("MM_DETUNE", "SWAV-SAW's detune by UNIW, four rows of 129", detune, 4 * 129);
     put("MM_INTERVAL", "SWAV-ENS's intervals by PCHx: periods, then frequencies", interval, 2 * 128);
-    put3("MM_VCOS", "VO-6: the formants' cosines, the track filter's from its step 139", vcos, 1556);
+    filter_tables();
     put3("MM_VGAIN", "VO-6: the four resonators' input gains by frequency, four rows of 1568", vgain, 4 * 1568);
     put("MM_VLOG", "VO-6 and FX-DYNAMIX: log2(512 / (257 + i)) x 2^24", vlog, 256);
     put("MM_FAST", "FX-DYNAMIX: ATK's and RMS's one-pole", fast, 128);

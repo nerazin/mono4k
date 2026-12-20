@@ -63,7 +63,7 @@ static uint32_t run(int k)
         for (int i = 0; i < 4; i++) hash(mv_gain[i], 1568);
         hash(mv_log, 256);
 #else
-        for (int i = 0; i < 1556; i++) { const int32_t v = mm_t3(MM_VCOS, i); hash(&v, 1); }      /* (packed: mm_t3) */
+        for (int i = 0; i < 1556; i++) { const int32_t v = mm_curve(MM_FCOS, 139 + i); hash(&v, 1); }
         for (int i = 0; i < 4 * 1568; i++) { const int32_t v = mm_t3(MM_VGAIN, i); hash(&v, 1); }
         hash(MM_VLOG, 256);
 #endif

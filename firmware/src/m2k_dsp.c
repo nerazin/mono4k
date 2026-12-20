@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K's tracks: a machine, then the Monomachine's chain: HP and LP filters (base / width), amp envelope with
- * distortion, a parametric EQ band, sample rate reduction, the destroy stage (bits, fold, xor), pan, and sends to
- * the track's delay and the bus reverb. Machines are clean-room designs after what is published about the
- * Monomachine's machine families, not ports of its code. Control rate: every M2K_SUB samples. */
+/* MONO4K tracks. The machine feeds the 24-bit EQ, filters and DIST (m2k_filter.c).
+ * AMP, the extra effects, SRR, pan and sends follow. Control rate is one block of 16. */
 
 typedef struct { int32_t s1, s2, g, k, d; } svf_t;
 
@@ -31,9 +29,7 @@ static inline int32_t svf_tick(svf_t *f, int32_t x, int32_t *hp_out, int32_t *bp
     return lp;
 }
 
-/* the track filter's parts, after the Monomachine's (measured, README: Calibration): a ZDF two-pole and a ZDF one-pole
- * on Q24 coefficients and 64-bit products, their states held in range. Each update carries its remainder to the next
- * sample, so a low cutoff settles exactly instead of sticking a few hundred steps off zero */
+/* The snare and the modulation effects still use MONO2K's ZDF sections. */
 #define ZS_MAX (1 << 28)
 /* the remainders are under 2^30 (2^24): a word each, the FM-1's adds and stores 32-bit */
 typedef struct { int32_t s1, s2, a1, a2, a3, k; uint32_t r1, r2; } zsvf_t;  /* a1 a2 a3 Q30, k Q24; r: remainders */
@@ -41,8 +37,8 @@ typedef struct { int32_t s, G; uint32_t r; } zop_t;                         /* G
 
 /* g, k Q24 (g = tan(pi fc / fs), k = 1 / Q); the one division a block is 32-bit. 1 / den from it alone holds 14
  * bits, and a low cutoff's damping is g k ~1e-5 of den: at 131 Hz HPQ 127 rounded to no damping at all. One Newton
- * step (multiplies only) takes it to Q30. Every value a word: g under 2^26 and k under 2^29 (T_FG, T_EQG; the EQ's
- * deepest cut), den under 2^31, a1 at most 2^30, the step's error e under 2^20 */
+ * step (multiplies only) takes it to Q30. Every value a word, g under 2^26, den under 2^31,
+ * a1 at most 2^30, the step's error e under 2^20 */
 static void zsvf_set(zsvf_t *f, uint32_t g, uint32_t k)
 {
     int32_t den = (1 << 24) + (int32_t)mul_sh((int32_t)g, (int32_t)(g + k), 24);   /* Q24, 1 .. ~110 */
@@ -91,7 +87,7 @@ static inline int32_t op_lp(zop_t *f, int32_t x)
     return f->s;
 }
 
-/* a Q24 coefficient at a filter position (1/96 octave over MIDI note 0, Q8), between table entries (T_FG or T_FG1:
+/* a Q24 coefficient at a filter position (1/96 octave over MIDI note 0, Q8), between table entries (T_FG:
  * rising, steps under 2^21, so the step's share is a word) */
 static uint32_t fg_at(const uint32_t *T, int32_t pos)
 {
@@ -128,21 +124,9 @@ typedef struct {
     int32_t xms[6];
     int32_t xlev;                      /* the amp when it began (Q15): the old fade from no louder than it was heard */
     int32_t acc;                       /* the accent's gain the last block (256 none) */
-    /* the chain: EQ, the filter (LP1 before the clip, the HP's two-pole, its one-pole and LP2 after), SRR */
-    zsvf_t eq, lp1, hp2;
-    zop_t hp1, lp2a, lp2b;
-    int32_t eqc;                       /* the EQ band's mix, Q24 */
-    /* what the chain's coefficients were worked out from (k_ok: they were): the same, they are the same, and the
-     * division and the products a block are skipped (a still knob, most tracks, most of the time) */
-    int32_t k_lpc, k_hpc, k_pl, k_ph, k_eqv, k_eqf;
-    uint32_t k_lpk, k_hpk;
-    uint8_t k_ok, k_side, k_eq;
+    mm_filter_t filter;               /* EQ through both DC blockers, before the amp */
     uint32_t srr_acc;
     int32_t srr_hold, srr_prev;
-    /* SWAV-ENS's side (its chorus across the stereo) through the same chain, linear: the clip's ceiling holds it, the
-     * fold and the XOR (MONO2K's own) leave it */
-    zsvf_t eqs, lp1s, hp2s;
-    zop_t hp1s, lp2as, lp2bs;
     int32_t srr_holds, srr_prevs;
     /* delay: a sum line, and a difference line while the send is positive (ping-pong) */
     uint8_t *dl;
@@ -180,6 +164,7 @@ typedef struct {
     uint32_t drng;                     /* SWAV-SAW's drift: its own generator (either core, in any order) */
     union { mm_gnd_t g; mm_fm_t f; mm_sw_t s; mm_ring_t r; mm_vo_t v; mm_dx_t x; mm_ch_t h; } mm;   /* the Monomachine's own machine (m2k_mm.c) */
     uint8_t mm_trig;                   /* a trig for it, taken with its next block */
+    uint8_t mix_rem[2];                /* fractional mixer counts, Q8 */
     uint8_t mm_idle;                   /* the track rested since its last block (VO-6: its vowel's level fell to 0) */
     uint32_t aprev;                    /* the amp as the last block left it (Q30): VO-6 reads it, as the Monomachine's */
     mm_amp_t amp;                      /* the Monomachine's amp envelope (m2k_mm.c): aenv and astage follow it */
@@ -225,10 +210,8 @@ static int16_t blk[M2K_TRACKS][M2K_SUB];      /* machine output of this block */
 static int16_t tout[M2K_TRACKS][M2K_SUB];     /* each track's output, after its amp, before its VOL: an FX machine's input */
 static int16_t tside[M2K_TRACKS][M2K_SUB];    /* the side at tout, for FX-CHORUS */
 static int16_t tvol[M2K_TRACKS][M2K_SUB];     /* and after its VOL, its clip and its LEV, as the Monomachine's FX hear it (FX-RING) */
-static int16_t eside[M2K_TRACKS][M2K_SUB];    /* a machine's side out of it, before the chain (none of MONO2K's has one now) */
-/* the Monomachine's own machines (m2k_mm.c) hand the chain their 24 bits, not blk's 16: the middle, and SWAV-ENS's and
- * GND-NOIS's side (GND-SIN's quarter of full scale is 2^21: blk's 32767) */
-static int32_t mmo[M2K_TRACKS][M2K_SUB], mms[M2K_TRACKS][M2K_SUB];
+/* Both 24-bit channels through the nonlinear filter. The scope still takes blk's mono mix. */
+static int32_t mml[M2K_TRACKS][M2K_SUB], mmr[M2K_TRACKS][M2K_SUB];
 static int32_t tpan[M2K_TRACKS];              /* each track's PAN as its last block took it (Q8): FX-RING hears the track
                                                * before panned, as the Monomachine's does (the track's own block sets it:
                                                * the same on one core and two) */
@@ -237,6 +220,14 @@ static inline int mm_machine(int m)
     return m == M_GSIN || m == M_GNOI || m == M_FMS || m == M_FMD || m == M_FMP || m == M_SAW || m == M_PUL || m == M_ENS ||
            m == M_FXR || m == M_VOX || m == M_FXD || m == M_FXC;
 }
+
+static inline int filter_tune(int m)
+{
+    return (mm_machine(m) && (m < M_FXC || m > M_FXD)) || m == M_SID;
+}
+
+/* 128 steps per octave at step 1024 = 932.33 Hz, on the 20 Hz .. 20 kHz axis. */
+static inline int filter_screen(int step) { return CLAMP(((step * 815) >> 10) - 250, 0, 1016); }
 
 /* a parameter with its modulation, 0..127*256 */
 static inline int32_t P8(const trk_t *t, int id)
@@ -472,7 +463,7 @@ static inline int32_t gprc_colr(int32_t c, int low)
     return low ? T_OP[CLAMP(127 + c * 3 / 2, 20, 127)] : T_OP[CLAMP(c * 8 / 5, 0, 102)];
 }
 
-#define MM_OUT(i, v) (mmo[ti][i] = (v), o[i] = (int16_t)sat16(mmo[ti][i] >> 6))   /* its 24 bits; blk's 16 for who looks */
+#define MM_OUT(i, v) (mml[ti][i] = (v), o[i] = (int16_t)sat16(mml[ti][i] >> 6))   /* its 24 bits; blk's 16 for who looks */
 
 /* Keep the stereo buffers in one frame, off the other machines' stacks. FX-RING hears the neighbour
  * after VOL, clipping and LEV. DYNAMIX and CHORUS hear it before VOL so VOL 0 leaves only the effect.
@@ -483,7 +474,7 @@ MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
     trk_t *t = &trk[ti];
     int16_t *o = blk[ti];
     if (!ti && m == M_FXC) {
-        for (int i = 0; i < M2K_SUB; i++) { MM_OUT(i, 0); mms[ti][i] = 0; }
+        for (int i = 0; i < M2K_SUB; i++) { MM_OUT(i, 0); mmr[ti][i] = 0; }
         return;
     }
     int32_t ctl[8], in[2][M2K_SUB], y[2][M2K_SUB];
@@ -510,8 +501,8 @@ MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
         mm_ring_block(&t->mm.r, ring, mm_pitch(pitch, 64 * 256), in, ex, alike, y);
     }
     for (int i = 0; i < M2K_SUB; i++) {
-        MM_OUT(i, (y[0][i] + y[1][i]) >> 1);
-        mms[ti][i] = (y[0][i] - y[1][i]) >> 1;
+        mml[ti][i] = y[0][i]; mmr[ti][i] = y[1][i];
+        o[i] = (int16_t)sat16((y[0][i] + y[1][i]) >> 7);
     }
 }
 
@@ -614,13 +605,13 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
     }
     case M_GNOI: {                     /* ST RED STON - - - - TUNE */
         /* the Monomachine's GND-NOIS, bit for bit (m2k_mm.c): the same at every note (the filter follows the note and
-         * TUNE). Its left and right as the chain's middle and side */
+         * TUNE). Keep both channels at 24 bits */
         const int32_t syn[3] = {P8(t, P_SYN + 0) << 8, P8(t, P_SYN + 1) << 8, P8(t, P_SYN + 2) << 8};
         int32_t x[2][M2K_SUB];
         mm_nois(&t->mm.g, syn, x);
         for (int i = 0; i < M2K_SUB; i++) {
-            MM_OUT(i, (x[0][i] + x[1][i]) >> 1);
-            mms[ti][i] = (x[0][i] - x[1][i]) >> 1;
+            mml[ti][i] = x[0][i]; mmr[ti][i] = x[1][i];
+            o[i] = (int16_t)sat16((x[0][i] + x[1][i]) >> 7);
         }
         break;
     }
@@ -711,20 +702,12 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
         break;
     }
     case M_ENS: {                      /* PCH2 PCH3 PCH4 WAVE PW CHRL CHRW TUNE */
-        /* the Monomachine's SWAVE-ENS, bit for bit (m2k_mm.c), and its chorus's own arithmetic: there it comes after
-         * the amp and SRR, on the panned sound; here ahead of MONO2K's chain, in the middle (PAN 64's gains), its
-         * left and right the chain's middle and side */
-        int32_t syn[7], x[2][M2K_SUB];
-        const int32_t pan[2] = MM_PAN_MID;
+        /* ENS is mono into the filter. Its own stereo chorus follows the filter below. */
+        int32_t syn[7], x[M2K_SUB];
         for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
-        mm_sw_block(&t->mm.s, MM_ENS, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), 0, x[0]);
+        mm_sw_block(&t->mm.s, MM_ENS, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), 0, x);
         t->mm_trig = 0;
-        m_cpy(x[1], x[0], sizeof x[0]);
-        mm_chorus(&t->mm.s, syn, pan, ens_line(ti), x);
-        for (int i = 0; i < M2K_SUB; i++) {
-            MM_OUT(i, (x[0][i] + x[1][i]) >> 1);
-            mms[ti][i] = (x[0][i] - x[1][i]) >> 1;
-        }
+        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
         break;
     }
     case M_WAV: {                      /* WAVE SCAN STIM SYNC BITS DTUN MIX2 STEP */
@@ -1026,19 +1009,13 @@ static void env_amp(trk_t *t)
     t->amp_ae = t->aenv;
 }
 
-/* the envelopes of a sound with a sustain (format 22: SUS or FSUS past 0, or an LFO on one), out of line: env_block's
- * own stays as it was for every sound before, what they cost included. The amp: SUS past 0 an ADSR, the decay falling
- * on DEC's own law toward SUS's level ((v / 127)^2 of full, T_SUS) and holding it while the note lasts, the note's end
- * (a key let go, the step's gate run out) the release from wherever it is, in any stage (HOLD 127 and DEC 127 keep
- * their meaning: full while the note lasts); SUS 0 here as env_block's one-shot. The filter: FSUS past 0, for a trig in
- * a note (the gate open: fnote), the decay stops at FSUS's share of full and holds it while the note lasts, the note's
- * end a straight release to zero on FDEC's law, timed by FREL (127: stays); FSUS 0 as env_block's AD. A stage left for
- * the release holds its level that block (as the hold's end always has) */
+/* The amp's sustain extension holds the decay at SUS (squared). Releasing the key
+ * or reaching the end of the gate enters release from the current level. The filter
+ * has its own linear envelope and sustain below. */
 static __attribute__((noinline)) void env_adsr(trk_t *t)
 {
     const int32_t s8 = P8(t, P_SUS), end = t->let_go || !t->gate;
-    if (!(t->eff[P_SUS] | t->mod[P_SUS])) env_amp(t);          /* (no sustain of the amp's: the Monomachine's own) */
-    else switch ((t->amp_on = 0, t->astage)) {    /* (its trig taken here: not the Monomachine's envelope's later) */
+    switch ((t->amp_on = 0, t->astage)) {    /* (its trig taken here: not the Monomachine's envelope's later) */
     case 1:
         if (t->dip) { t->aenv -= t->aenv / t->dip--; break; }   /* the last note out first (voice_trig) */
         if (s8 && end) { t->astage = 4; break; }
@@ -1080,15 +1057,22 @@ static __attribute__((noinline)) void env_adsr(trk_t *t)
         break;
     }
     env_park(t);
+}
+
+/* The unit's attack and linear decay in Q30 (a 24-bit word times 128). ATK truncates,
+ * DEC rounds up at the first fractional knob step. FSUS and FREL extend this on MONO4K. */
+static void env_filter(trk_t *t)
+{
     const int32_t fs8 = t->fnote ? P8(t, P_FSUS) : 0;
+    const int end = t->let_go || !t->gate;
     if (t->fstage == 1) {
         if (fs8 && end) t->fstage = 3;
         else {
-            t->fenv += T_FATK_INC[t->eff[P_FATK]];
-            if (t->fenv >= (1u << 30)) { t->fenv = 1u << 30; t->fstage = 2; }
+            t->fenv += T_AATK_INC[P7(t, P_FATK)];
+            if (t->fenv >= (1u << 30)) { t->fenv = MM_ONE * 128u; t->fstage = 2; }
         }
     } else if (t->fstage == 2) {
-        uint32_t d = tq_u32(T_FDEC_DEC, P8(t, P_FDEC));
+        uint32_t d = T_FDEC_DEC[(P8(t, P_FDEC) + 255) >> 8];
         if (!fs8) t->fenv = t->fenv > d ? t->fenv - d : 0;
         else if (end) t->fstage = 3;
         else {                         /* to the sustain and no further (or up to it, should an LFO lift it) */
@@ -1103,22 +1087,9 @@ static __attribute__((noinline)) void env_adsr(trk_t *t)
 
 static void env_block(trk_t *t)
 {
-    /* a sound with a sustain, the amp's or the filter's (or an LFO on one): its own path (format 22, env_adsr). The
-     * check's cost on the rest measured at the noise of m2k_draw --cpu (+0..9 Mac instructions a sample) */
-    if (__builtin_expect((t->eff[P_SUS] | t->eff[P_FSUS] | t->mod[P_SUS] | t->mod[P_FSUS]) != 0, 0)) { env_adsr(t); return; }
-    env_amp(t);
-    env_park(t);
-    /* filter: a straight attack, a straight decay to zero (127: stays), timed as the Monomachine's (measured) */
-    if (t->fstage == 1) {
-        t->fenv += T_FATK_INC[t->eff[P_FATK]];
-        if (t->fenv >= (1u << 30)) { t->fenv = 1u << 30; t->fstage = 2; }
-    } else if (t->fstage == 2) {
-        uint32_t d = tq_u32(T_FDEC_DEC, P8(t, P_FDEC));
-        t->fenv = t->fenv > d ? t->fenv - d : 0;
-    } else if (t->fstage == 3) {       /* (an ADSR's release on, its FSUS since gone to 0: env_adsr's) */
-        uint32_t d = tq_u32(T_FDEC_DEC, P8(t, P_FREL));
-        t->fenv = t->fenv > d ? t->fenv - d : 0;
-    }
+    if (t->eff[P_SUS] || t->mod[P_SUS]) env_adsr(t);
+    else { env_amp(t); env_park(t); }
+    env_filter(t);
 }
 
 /* ---------------------------------------------------------------------------------------------- the LFOs */
@@ -1400,52 +1371,25 @@ static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int typ
     t->mph = mph;
 }
 
-#define EQ_K 7626007                   /* 1 / 2.2, Q24: the EQ band's damping */
 #define T_CLIP 32244                   /* a track's ceiling, per channel after the pan: just under full at LEV 127 */
 
-/* b g >> sh for a 16-bit sample b, DIST's gain g (0 .. 2^31) and sh 16 .. 31, in words: b by each half of g fits one,
- * and (b gh 2^16 + b gl) >> sh is (b gh + (b gl >> 16)) >> (sh - 16) exactly */
-static inline int32_t dist_in(int32_t b, int32_t g, int sh)
+/* The unit's ENS chorus follows AMP and SRR. Here the filter feeds it directly at
+ * the centre pan gains, before MONO4K's amp, SRR and final pan. */
+MM_BLOCK ens_after_filter(int ti, trk_t *t)
 {
-    return (b * (g >> 16) + ((b * (g & 0xFFFF)) >> 16)) >> (sh - 16);
+    const int32_t pan[2] = MM_PAN_MID;
+    const int32_t syn[7] = {0, 0, 0, 0, 0, P8(t, P_SYN + 5) << 8, P8(t, P_SYN + 6) << 8};
+    int32_t x[2][M2K_SUB];
+    m_cpy(x[0], mml[ti], sizeof x[0]);
+    m_cpy(x[1], mml[ti], sizeof x[1]);
+    mm_chorus(&t->mm.s, syn, pan, ens_line(ti), x);
+    m_cpy(mml[ti], x[0], sizeof x[0]);
+    m_cpy(mmr[ti], x[1], sizeof x[1]);
 }
 
-/* the chain's filter over a block, a stage at a time (each filter's state in registers through its 16 samples: a
- * filter hears only its own input, so the order of the stages within a block changes nothing): EQ, LP1, the clip, the
- * HP's two-pole (its resonance held by the ceiling too), its one-pole, LP2 */
-static void chain_filter(int32_t *x, int eq_on, int32_t eqc, int32_t ceil, zsvf_t *eq, zsvf_t *lp1, zsvf_t *hp2,
-                         zop_t *hp1, zop_t *lp2a, zop_t *lp2b)
-{
-    if (eq_on) {
-        zsvf_t f = *eq;
-        for (int i = 0; i < M2K_SUB; i++) {
-            int32_t b;
-            zsvf_tick(&f, x[i], 0, &b, 0);
-            int32_t y = x[i] + (int32_t)mul_sh(b, eqc, 24);
-            x[i] = CLAMP(y, -(1 << 26), 1 << 26);
-        }
-        *eq = f;
-    }
-    {
-        zsvf_t f = *lp1;
-        for (int i = 0; i < M2K_SUB; i++) { int32_t v; zsvf_tick(&f, x[i], &v, 0, 0); x[i] = CLAMP(v, -ceil, ceil); }
-        *lp1 = f;
-    }
-    {
-        zsvf_t f = *hp2;
-        for (int i = 0; i < M2K_SUB; i++) {
-            int32_t u;
-            zsvf_tick(&f, x[i], 0, 0, &u);
-            f.s1 = CLAMP(f.s1, -ceil, ceil);
-            f.s2 = CLAMP(f.s2, -ceil, ceil);
-            x[i] = u;
-        }
-        *hp2 = f;
-    }
-    zop_t h = *hp1, la = *lp2a, lb = *lp2b;
-    for (int i = 0; i < M2K_SUB; i++) { int32_t u = x[i]; u -= zop_lp(&h, u); x[i] = zop_lp(&lb, zop_lp(&la, u)); }
-    *hp1 = h; *lp2a = la; *lp2b = lb;
-}
+/* The unit's filter inverts. With MONO4K's existing VOL and pan gains the reference
+ * sine is 0.84 dB low at 1/32. Restore that level with a single Q12 trim (24 x 8 bits). */
+static inline int32_t filter_level(int32_t v) { return (2048 - v * 141) >> 12; }
 
 /* what a sounding track costs, Mac instructions a sample counted as the FM-1's budget is (CLAUDE.md): its machine and
  * the chain on the kit's defaults (one track held, less the idle render), then the machine's dearer settings and each
@@ -1454,20 +1398,20 @@ static void chain_filter(int32_t *x, int eq_on, int32_t eqc, int32_t ceil, zsvf_
  * m2k_draw --library's cost of a sound of each, less what it was; FX-RING and FX-CHORS counted with a held saw, less the saw alone) */
 static const uint16_t T_MCOST[M_COUNT] = {
     /* GSIN GPRC SID  FMS  FMD  SAW  ENS  WAV  VOX  FMP  PUL  FXC  FXR  FXD  GNOI DKIK DSNR DHAT DCYM */
-       325, 275, 275, 750, 720, 365, 330, 290, 805, 915, 445,1080, 845, 505, 540, 290, 300, 320, 285
+       735, 720, 720,1185,1160, 685, 855, 735,1345,1425, 830,1460,1370, 990, 985, 740, 755, 765, 730
 };
 #define C_UNI_SAW 140                  /* SWAV-SAW's unison */
 #define C_UNI_PUL 10                   /* SWAV-PULS's */
 #define C_ENS_V 23                     /* SWAV-ENS: a voice past the root */
-#define C_RING2 340                    /* FX-RING's second side (the track before it panned) */
+#define C_RING2 490                    /* FX-RING's second side (the track before it panned) */
 #define C_DYN2 215                     /* FX-DYNMX's */
 #define C_ENS_CH 100                   /* its chorus taps */
-#define C_EQ 40                        /* the EQ band */
 #define C_MOD 135                      /* MOD's chorus or flanger, and its side */
 #define C_PHAS 75                      /* MOD's phaser */
 #define C_CRUSH 40                     /* SRR or BITS */
 #define C_FOLD 15                      /* FOLD or XOR */
-#define C_SIDE 140                     /* a machine's side through the chain */
+#define C_SIDE 475                     /* a second 2x filter and the stereo mix */
+#define C_ENS_SIDE 105                 /* ENS widens after its mono filter */
 
 /* one control block of one track: modulation, envelopes, the machine, then the chain, summed into lr */
 static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_t *restrict dsend, int32_t *restrict rsend)
@@ -1493,6 +1437,12 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     if (!t->sounding && t->astage == 0) {
         t->amp0 = t->amp1 = 0;
         t->peak = 0;
+        /* A sleeping track does not keep processing silence. Clear its ringing state
+         * once so a resonant tail cannot come back with the next note minutes later. */
+        if (!t->mm_idle) {
+            m_set(t->filter.ch, 0, sizeof t->filter.ch);
+            t->filter.stereo = 0;
+        }
         t->mm_idle = 1;
         /* An asleep track costs the guard almost nothing. Advance the delay with silence so a
          * later trig cannot bring back an old note. A fresh assignment still primes for 2048 samples. */
@@ -1524,69 +1474,26 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     PROF(2);
     if (t->xf) xf_block(ti, m, pitch);
     else mach_block(ti, m, pitch);
+    t->mm_idle = 0;
     PROF_M(m);
 
-    /* the filter follows the note (and the tuned pitch): a cutoff 2^((step - 16) / 8) x f0, HP at BASE, LP at BASE + WDTH; the envelope adds
-     * 7 d|d| / 256 steps at full (d: BOFS / WOFS from their centre). Positions in 1/96 octave over note 0, Q8 */
-    int32_t fe = (int32_t)(t->fenv >> 15);
-    int32_t db = PB8(t, P_BOF), dw = PB8(t, P_WOF);
-    int32_t ob = (((7 * db * (db < 0 ? -db : db)) >> 16) * fe) >> 15;     /* 7 x 2^28 at most, then 2^15 by 2^15 */
-    int32_t ow = (((7 * dw * (dw < 0 ? -dw : dw)) >> 16) * fe) >> 15;
-    int32_t sb = P8(t, P_BASE) + ob, sl = sb + P8(t, P_WDTH) + ow;          /* steps, Q8 */
-    int32_t key = t->note * 8 * 256;
-    if (m == M_GSIN || m == M_GNOI) key += (PB8(t, P_SYN + 7) >> 7) * 32;   /* and their TUNE (chain_tune13, gnoi42) */
-    int32_t ph = key + 12 * (sb - 16 * 256), pl = key + 12 * (sl - 16 * 256);
-    int32_t lq = P8(t, P_LPQ), hq = P8(t, P_HPQ);                        /* (an LFO glides the resonances too) */
-    int32_t lpc = pl + tq_i16(T_LPC, lq), hpc = ph + tq_i16(T_HPC, hq);
-    uint32_t lpk = tq_u32(T_LPK, lq), hpk = tq_u32(T_HPK, hq);
-    int side = m == M_FXC || (m == M_ENS && P8(t, P_SYN + 5) && P8(t, P_SYN + 6))       /* SWAV-ENS's chorus across the stereo, */
-               || (m == M_GNOI && P7(t, P_SYN + 2) >= 64 && P8(t, P_SYN + 0))     /* GND-NOIS's second noise */
-               || ((m == M_FXR || m == M_FXD) && ti && tpan[ti - 1] != 64 * 256);  /* FX-RING, FX-DYNMX on a panned track */
-    int moved = !t->k_ok || lpc != t->k_lpc || hpc != t->k_hpc || pl != t->k_pl || ph != t->k_ph || lpk != t->k_lpk ||
-                hpk != t->k_hpk;
-    if (moved) {
-        zsvf_set(&t->lp1, fg_at(T_FG, lpc), lpk);
-        zsvf_set(&t->hp2, fg_at(T_FG, hpc), hpk);
-        t->lp2a.G = t->lp2b.G = (int32_t)fg_at(T_FG1, pl + F_LP2 * 256);
-        t->hp1.G = (int32_t)fg_at(T_FG1, ph + F_HP1 * 256);
-        t->k_lpc = lpc; t->k_hpc = hpc; t->k_pl = pl; t->k_ph = ph; t->k_lpk = lpk; t->k_hpk = hpk;
-        t->k_ok = 1;
-        t->k_side &= (uint8_t)~1u;
-    }
-    if (side && !(t->k_side & 1)) {    /* (the side's the same, set when it is on and they moved) */
-        t->lp1s.a1 = t->lp1.a1; t->lp1s.a2 = t->lp1.a2; t->lp1s.a3 = t->lp1.a3; t->lp1s.k = t->lp1.k;
-        t->hp2s.a1 = t->hp2.a1; t->hp2s.a2 = t->hp2.a2; t->hp2s.a3 = t->hp2.a3; t->hp2s.k = t->hp2.k;
-        t->lp2as.G = t->lp2bs.G = t->lp2a.G;
-        t->hp1s.G = t->hp1.G;
-        t->k_side |= 1;
-    }
-    mon.cut_hp[ti] = CLAMP(((ph >> 8) * 1087 >> 10) - 132, 0, 1016);       /* on the screen's 20 Hz .. 20 kHz */
-    mon.cut_lp[ti] = CLAMP(((pl >> 8) * 1087 >> 10) - 132, 0, 1016);
-    /* DIST: headroom below 64, a gain into the clip above 72; the clip's ceiling falls from +5.8 dB to -3.2 dB of a
-     * full-scale GND-SIN between 64 and 80, and each machine has its own, as the Monomachine's do (SWAV-SAW's 10.5 dB
-     * under GND-SIN's, whatever goes in: chain_dist21). Between steps, interpolated */
-    int32_t d8 = P8(t, P_DIST), di = d8 >> 8, df = d8 & 255, dn = di < 127 ? di + 1 : 127;
-    int32_t dh = (int32_t)(T_DIST_H[di] + mulu_hi(T_DIST_H[dn] - T_DIST_H[di], (uint32_t)df, 8));   /* rising, under 2^30 */
-    int32_t ceil = ((T_DIST_C[di] + (((T_DIST_C[dn] - T_DIST_C[di]) * df) >> 8)) * T_DIST_M[m]) >> 12;   /* 2^17 by 2^13 */
-    /* EQ: a band added to the signal, Q 2.2, +36 / -31 dB; a cut is the inverse of a boost as deep (its band widened
-     * by the gain) */
-    int32_t eqv = P8(t, P_EQG);
-    int eq_on = eqv != 64 * 256;
-    if (eq_on) {
-        int32_t eqf = P8(t, P_EQF);
-        if (!t->k_eq || eqv != t->k_eqv || eqf != t->k_eqf) {
-            uint32_t gb = tq_u32(T_EQGAIN, eqv), ef = tq_u32(T_EQG, eqf);
-            uint32_t k = eqv > 64 * 256 ? EQ_K : mulu_hi(EQ_K, gb, 16);
-            zsvf_set(&t->eq, ef, k);
-            int32_t c = (int32_t)mul_sh((int32_t)(gb - 65536), EQ_K, 16);
-            t->eqc = eqv > 64 * 256 ? c : -c;
-            t->k_eqv = eqv; t->k_eqf = eqf; t->k_eq = 1;
-            t->k_side &= (uint8_t)~2u;
-        }
-        if (side && !(t->k_side & 2)) {
-            t->eqs.a1 = t->eq.a1; t->eqs.a2 = t->eq.a2; t->eqs.a3 = t->eq.a3; t->eqs.k = t->eq.k;
-            t->k_side |= 2;
-        }
+    /* Both filters follow the pitch. An FX track has INP in place of TUNE. */
+    int hp, lp;
+    mm_positions(P8(t, P_BASE), P8(t, P_WDTH), P8(t, P_BOF), P8(t, P_WOF), (int32_t)(t->fenv >> 7),
+                 mm_pitch(pitch, filter_tune(m) ? P8(t, P_SYN + 7) : 64 * 256), &hp, &lp);
+    mon.cut_hp[ti] = filter_screen(hp);
+    mon.cut_lp[ti] = filter_screen(lp);
+    /* Once the sides diverge, let the right resonators ring through a return to mono input. */
+    int side = m == M_FXC ||
+               (m == M_GNOI && (t->filter.stereo || (P7(t, P_SYN + 2) >= 64 && P8(t, P_SYN)))) ||
+               ((m == M_FXR || m == M_FXD) && (t->filter.stereo || (ti && tpan[ti - 1] != 64 * 256)));
+    if (!mm_machine(m))
+        for (int i = 0; i < M2K_SUB; i++) mml[ti][i] = blk[ti][i] * 64;
+    mm_filter(&t->filter, m, hp, lp, P8(t, P_HPQ), P8(t, P_LPQ), P8(t, P_DIST),
+              P8(t, P_EQF), P8(t, P_EQG), mml[ti], side ? mmr[ti] : 0);
+    if (m == M_ENS) {
+        ens_after_filter(ti, t);
+        side = t->mm.s.level && P8(t, P_SYN + 6);
     }
     /* amp */
     t->amp0 = t->amp1;
@@ -1613,7 +1520,6 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     int32_t mmix = PK(t, P_MODM, 2), mdep = PK(t, P_MODD, mtype == 2 ? 206 : mtype ? 200 : 441);
     uint32_t minc = tq_u32(T_MOD_INC, P8(t, P_MODR));
     int32_t pk = 0;
-    const int m24 = mm_machine(m);                                          /* the Monomachine's own: 24 bits in */
     t->dsent = ds != 0;
     {                                  /* what this block cost, for the next one's split */
         int32_t c = T_MCOST[m];
@@ -1623,27 +1529,28 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             c += P7(t, P_SYN + 5) ? C_ENS_CH : 0;
         }
         else if (m == M_FXR || m == M_FXD) c += side ? (m == M_FXR ? C_RING2 : C_DYN2) : 0;
-        c += (eq_on ? C_EQ : 0) + (mmix ? (mtype == 2 ? C_PHAS : C_MOD) : 0) + (srr || bits < 16 ? C_CRUSH : 0)
-             + (fold || xr ? C_FOLD : 0) + (side ? C_SIDE : 0);
+        c += (mmix ? (mtype == 2 ? C_PHAS : C_MOD) : 0) + (srr || bits < 16 ? C_CRUSH : 0)
+             + (fold || xr ? C_FOLD : 0) + (side ? (m == M_ENS ? C_ENS_SIDE : C_SIDE) : 0);
         t->ccost = (uint16_t)c;
     }
-    /* the chain a stage at a time over the block: the filter (and the side's), MONO2K's own breakage and the amp, the
-     * MOD effect, then VOL, SRR, BITS, the sides, the pan and the sends */
+    /* Convert from the inverted filter output to MONO4K's mixer level. Keep headroom
+     * for the amp, folds and sends. Form mid and side only after the nonlinear stages. */
     int32_t x[M2K_SUB], xs[M2K_SUB], msd[M2K_SUB];
-    if (m24) for (int i = 0; i < M2K_SUB; i++) x[i] = (int32_t)CLAMP(mul_sh(mmo[ti][i], dh, 30), -(1 << 24), 1 << 24);
-    else for (int i = 0; i < M2K_SUB; i++) x[i] = CLAMP(dist_in(blk[ti][i], dh, 24), -(1 << 24), 1 << 24);
-    chain_filter(x, eq_on, t->eqc, ceil, &t->eq, &t->lp1, &t->hp2, &t->hp1, &t->lp2a, &t->lp2b);
-    if (side) {                        /* the side through the same filters, amp, VOL and SRR, added after the pan */
-        if (m24) for (int i = 0; i < M2K_SUB; i++) xs[i] = (int32_t)CLAMP(mul_sh(mms[ti][i], dh, 30), -(1 << 24), 1 << 24);
-        else for (int i = 0; i < M2K_SUB; i++) xs[i] = CLAMP(dist_in(eside[ti][i], dh, 24), -(1 << 24), 1 << 24);
-        chain_filter(xs, eq_on, t->eqc, ceil, &t->eqs, &t->lp1s, &t->hp2s, &t->hp1s, &t->lp2as, &t->lp2bs);
-    }
-    int32_t a0 = t->amp0, da = t->amp1 - t->amp0;
-    for (int i = 0; i < M2K_SUB; i++) {               /* MONO2K's own breakage, then the amp */
-        int32_t s = x[i];
-        if (fold) s = fold16((sat16(s) * (256 + fold)) >> 8);
-        if (xr) s = (int32_t)(int16_t)((uint16_t)sat16(s) ^ (uint16_t)xm);
-        x[i] = (int32_t)mul_sh(s, a0 + ((da * i) >> 4), 15);
+    const int plain = !srr && bits >= 16 && !side && !(mmix && mtype != 2);
+    const int32_t a0 = t->amp0, da = t->amp1 - a0;
+    if (plain && !fold && !xr && !mmix) {
+        /* Retain eight fractional bits through AMP, VOL, PAN and LEV. At very low
+         * DIST an entire filtered sine can span just a few dozen mixer counts. */
+        for (int i = 0; i < M2K_SUB; i++)
+            x[i] = (int32_t)mul_sh(-141 * mml[ti][i], a0 + ((da * i) >> 4), 12 + 15 - 8);
+    } else {
+        for (int i = 0; i < M2K_SUB; i++) {
+            int32_t s = filter_level(side ? (mml[ti][i] + mmr[ti][i]) >> 1 : mml[ti][i]);
+            if (side) xs[i] = filter_level((mml[ti][i] - mmr[ti][i]) >> 1);
+            if (fold) s = fold16((sat16(s) * (256 + fold)) >> 8);
+            if (xr) s = (int32_t)(int16_t)((uint16_t)sat16(s) ^ (uint16_t)xm);
+            x[i] = (int32_t)mul_sh(s, a0 + ((da * i) >> 4), 15);
+        }
     }
     if (mmix) {
         int16_t *mb = mod_mem[ti];
@@ -1656,13 +1563,15 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             tside[ti][i] = (int16_t)sat16(v + (mmix ? msd[i] : 0));
         }
     }
+    if (plain && (fold || xr || mmix))
+        for (int i = 0; i < M2K_SUB; i++) x[i] *= 256;
     int16_t *to = tout[ti], *tv = tvol[ti];
     int hto = heard;                   /* (an FX machine hears it before VOL: its tout below, but not where taken here) */
     if (a_0 != acc) {                  /* an accent coming or going on a sounding note: across this block from the last
                                         * one's, as the amp's ramp (a step at the block's edge clicked): what VOL scales,
                                         * scaled by its share of this one's (a block now and then: its divisions too) */
         for (int i = 0; i < M2K_SUB; i++) {
-            if (heard) to[i] = (int16_t)sat16(x[i]);
+            if (heard) to[i] = (int16_t)sat16(plain ? x[i] >> 8 : x[i]);
             int32_t r = ((a_0 + (((acc - a_0) * i) >> 4)) << 15) / acc;      /* Q15, under 2^16 */
             x[i] = (int32_t)mul_sh(x[i], r, 15);
             if (side) xs[i] = (int32_t)mul_sh(xs[i], r, 15);
@@ -1670,40 +1579,30 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         }
         hto = 0;
     }
-    if (!srr && bits >= 16 && !side && !(mmix && mtype != 2)) {
-        if (!ds && !rs && !heard) {
-            /* and nothing sent, no FX machine hearing it (its tout and tvol stand cleared, its sends at 0) */
-            for (int i = 0; i < M2K_SUB; i++) {
-                int32_t s = (int32_t)mul_sh(x[i], vol, 15);
-                uint64_t lr = mul2_q15(s, gl, gr);
-                int32_t l = CLAMP((int32_t)lr, -T_CLIP, T_CLIP), r = CLAMP((int32_t)(lr >> 32), -T_CLIP, T_CLIP);
-                int32_t as = l < 0 ? -l : l, ar = r < 0 ? -r : r;
-                if (ar > as) as = ar;
-                if (as > pk) pk = as;
-                L[i] += (l * lev) >> 15;
-                R[i] += (r * lev) >> 15;
+    if (plain) {
+        int32_t el = t->mix_rem[0], er = t->mix_rem[1];
+        for (int i = 0; i < M2K_SUB; i++) {
+            const int32_t s = (int32_t)mul_sh(x[i], vol, 15);
+            const uint64_t lr = mul2_q15(s, gl, gr);
+            const int32_t l = CLAMP((int32_t)lr, -T_CLIP * 256, T_CLIP * 256);
+            const int32_t r = CLAMP((int32_t)(lr >> 32), -T_CLIP * 256, T_CLIP * 256);
+            int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+            if (ar > al) al = ar;
+            if ((al >> 8) > pk) pk = al >> 8;
+            /* Feed the remainder into the next sample. Silence stays silent. */
+            const uint64_t scaled = mul2_q15(lev, l, r);
+            el += (int32_t)scaled; er += (int32_t)(scaled >> 32);
+            L[i] += el >> 8; R[i] += er >> 8;
+            el &= 255; er &= 255;
+            if (ds || rs || heard) {
+                const int32_t mm = CLAMP(s >> 8, -T_CLIP, T_CLIP);
+                if (hto) to[i] = (int16_t)sat16(x[i] >> 8);
+                if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
+                dsend[i] = (mm * ds) >> 15;
+                rsend[i] += (((mm * rs) >> 15) * lev) >> 15;
             }
-            t->peak = pk;
-            if (pk > mon.peak[ti]) mon.peak[ti] = pk;
-            PROF(2);
-            return;
         }
-        for (int i = 0; i < M2K_SUB; i++) {           /* the common case: no SRR, BITS or side, the same steps as below */
-            int32_t s = x[i];
-            if (hto) to[i] = (int16_t)sat16(s);
-            s = (int32_t)mul_sh(s, vol, 15);
-            uint64_t lr = mul2_q15(s, gl, gr);
-            int32_t l = CLAMP((int32_t)lr, -T_CLIP, T_CLIP), r = CLAMP((int32_t)(lr >> 32), -T_CLIP, T_CLIP);
-            int32_t as = l < 0 ? -l : l, ar = r < 0 ? -r : r;
-            if (ar > as) as = ar;
-            if (as > pk) pk = as;
-            L[i] += (l * lev) >> 15;
-            R[i] += (r * lev) >> 15;
-            int32_t mm = CLAMP(s, -T_CLIP, T_CLIP);
-            if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
-            dsend[i] = (mm * ds) >> 15;
-            rsend[i] += (((mm * rs) >> 15) * lev) >> 15;
-        }
+        t->mix_rem[0] = (uint8_t)el; t->mix_rem[1] = (uint8_t)er;
         t->peak = pk;
         if (pk > mon.peak[ti]) mon.peak[ti] = pk;
         PROF(2);

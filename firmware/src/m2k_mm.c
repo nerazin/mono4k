@@ -53,6 +53,27 @@ static inline int32_t mm_t3(const uint8_t *t, int i)
     const uint8_t *p = t + 3 * i;
     return (int32_t)(p[0] | (uint32_t)p[1] << 8) + (int8_t)p[2] * 65536;
 }
+/* The filter and VO-6 share the cosine curve. First three differences per group from gen_mm.c.
+ * After the first two steps the remaining differences fit a signed byte each. */
+static int32_t mm_curve(const uint8_t *table, int i)
+{
+    const uint8_t *p = table + (i >> 3) * 13;
+    int32_t y = mm_t3(p, 0), d = mm_t3(p, 1);
+    int32_t dd = p[6] + (int8_t)p[7] * 256;
+    int j = i & 7;
+    if (!j) return y;
+    y += d;
+    if (j == 1) return y;
+    d += dd;
+    y += d;
+    for (int k = 3; k <= j; k++) {
+        dd += (int8_t)p[k + 5];
+        d += dd;
+        y += d;
+    }
+    return y;
+}
+
 /* x times a 48-bit long word, the upper 48 bits */
 static inline mm_acc mm_dmul(int32_t x, mm_acc y) { return (mm_mpysu(x, mm_lo(y)) >> 24) + mm_mpy(x, mm_hi(y)); }
 
@@ -1197,7 +1218,7 @@ static void mm_vbiquad(const int32_t *c, int32_t *xs, int32_t *ys, const int32_t
 static void mm_formant(mm_vo_t *v, int chain, int k, int32_t freq, const int32_t *in, int32_t *out, int sum)
 {
     const int32_t f = freq < 0 ? 0 : freq;     /* (the routines keep it at or above 0) */
-    const mm_acc coef = mm_mpy(mm_t3(MM_VCOS, mm_hi(mm_mpy(f, 0x614))), MM_VCOSK[k]);
+    const mm_acc coef = mm_mpy(mm_curve(MM_FCOS, 139 + mm_hi(mm_mpy(f, 0x614))), MM_VCOSK[k]);
     const int32_t gain = mm_t3(MM_VGAIN, k * 1568 + mm_hi(mm_mpy(f, 0x620)));
     int32_t *last = v->ramp[chain][k];
     const mm_acc dg = mm_shl(mm_sat(mm_w(gain) - mm_w(last[0])), 20), dc = mm_shl(mm_sat(coef - mm_w(last[1])), 20);

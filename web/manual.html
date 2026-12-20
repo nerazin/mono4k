@@ -391,10 +391,11 @@
     <figure class="fig"><canvas data-scr="45_amp_chain"></canvas><figcaption>AMP 2: drive, level, pan, glide.</figcaption></figure>
   </div>
   <h2 id="filter">Filter</h2>
-  <p>A high-pass and a low-pass as one band: BASE is the bottom of the band, WDTH its width (at the top, BASE alone is a high-pass; at the bottom, WDTH alone is a low-pass), HPQ and LPQ their resonance. The filter follows the note.</p>
+  <p>Every track has a high-pass and a low-pass that follow the note. BASE sets the lower edge and WDTH sets the distance to the upper edge. Raise HPQ or LPQ to hear the resonance at either edge. The picture sketches the response. The two handles show the cutoff positions.</p>
+  <p>Try a short SWAV-SAW note with BASE low, WDTH near 1.6 octaves, LPQ 43 and W-OF +41. Raise DIST from 0 to +23 on the display. Start quietly because the resonances can get loud. Heavy stereo effects and large chords can make the CPU guard shorten tails or rest tracks.</p>
   <ul>
-    <li><b>FILT 2</b> is its envelope, an ADSR too: ATCK and DEC, SUS the share held while the note lasts, REL its fall once the note ends. At SUS 0 it rises and falls to zero whatever the note's length, as before 1.10.</li>
-    <li><b>FILT 3</b>: B-OF and W-OF, how far the envelope moves the base and the width, either way.</li>
+    <li>On <b>FILT 2</b>, leave SUS at zero for the Monomachine attack and decay. The envelope rises and falls regardless of note length. Raise SUS to hold part of the envelope while the note lasts. REL sets how quickly it falls when you let go.</li>
+    <li>On <b>FILT 3</b>, B-OF moves both edges together. W-OF moves the upper edge. Both can move up or down with the envelope.</li>
   </ul>
   <div class="figs">
     <figure class="fig"><canvas data-scr="47_filt_adsr"></canvas><figcaption>FILT 2: the filter's ADSR under the band it moves.</figcaption></figure>
@@ -442,7 +443,7 @@
   </div>
   <h2 id="track-fx">On the track: FX</h2>
   <ul>
-    <li><b>FX:</b> EQF and EQG, one band of EQ; SRR reduces the sample rate.</li>
+    <li>On <b>FX</b>, EQF and EQG control one band of EQ before the filters. For a flat response set EQG to −1 (raw 63). SRR reduces the sample rate.</li>
     <li><b>DELAY:</b> the track's own (DTIM, DSND, DFB, DBAS, DWID), in 8-bit mu-law.</li>
     <li><b>DSTR:</b> BITS crushes, FOLD folds the wave over itself, XOR mangles the samples, VERB sends the track to the bus's reverb.</li>
     <li><b>MOD:</b> a chorus, a flanger or a phaser across the stereo.</li>
@@ -998,7 +999,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=2"></script>
-<script src="changelog.js?v=69"></script>
-<script src="manual.js?v=72"></script>
+<script src="changelog.js?v=70"></script>
+<script src="manual.js?v=73"></script>
 </body>
 </html>

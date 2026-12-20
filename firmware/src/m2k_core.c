@@ -82,6 +82,13 @@ MUL_FN uint64_t mul2_q15(int32_t s, int32_t a, int32_t b)
     return (uint64_t)(uint32_t)(((int64_t)s * b) >> 15) << 32 | (uint32_t)(((int64_t)s * a) >> 15);
 }
 
+/* A signed fractional dot product. The device compiler emits a multiply, a MAC
+ * and a double-word shift. All factors are at most 25 bits. */
+MUL_FN int64_t mm_mac2(int32_t x, int32_t a, int32_t y, int32_t b)
+{
+    return (int64_t)((uint64_t)((int64_t)x * a + (int64_t)y * b) << 1);
+}
+
 /* soft saturation: -131072..131072 in, full scale out */
 static inline int32_t sat_soft(int32_t x)
 {
@@ -131,6 +138,7 @@ static uint32_t prof_t;
 #endif
 
 #include "m2k_mm.c"                    /* the Monomachine's own machines, bit for bit */
+#include "m2k_filter.c"
 #include "m2k_dsp.c"
 #ifdef M2K_SPU                         /* the Move's builds alone: GRIT and the chip's reverb (m2k_spu.c) */
 #include "m2k_spu.c"

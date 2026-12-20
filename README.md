@@ -24,7 +24,7 @@ values, pitches and trigs (`host/m2k_mm_test.c`).
 | FM+DYN | Exact | |
 | SWAV-SAW | Exact | The DRFT knob is MONO2K's addition |
 | SWAV-PUL | Exact | |
-| SWAV-ENS | Exact | Its chorus is the unit's arithmetic but runs before the filter and the amp, at centre pan; the unit's runs after them |
+| SWAV-ENS | Exact | Its chorus follows the filter at centre pan. The Monomachine applies it after the amp and SRR to the panned signal. |
 | VOX-6 | Exact, consonants and V-SW too | It rests while its track is silent and starts from cleared memory when assigned |
 | FX-RING | Exact | It hears the track before it out of MONO2K's 16-bit chain; EXT is the track before that one (the FM-1 has no audio input) |
 | FX-DYNMX | Exact | It hears the track before it ahead of that track's VOL, as MONO2K's did; the unit hears it after VOL and LEVEL |
@@ -49,6 +49,33 @@ FB goes from nearly zero to almost full negative feedback. When first assigned, 
 samples (46.4 ms) to start. Retriggering leaves them running. When the FX track sleeps, the sweep pauses
 and the delay lines advance with silence. Hold the FX track open to keep the feedback ringing.
 
+## Playing the filters
+
+Every track, including an FX track, goes through the Monomachine EQ, low-pass and high-pass filters and DIST.
+For a short resonant bass, start with SWAV-SAW, set SYN A through D to zero and play short notes around D2.
+Set filter SUS to zero. Set EQG to −1 on the display (raw 63) for a flat EQ. Turn up DIST slowly and listen
+to how the edge of each note changes as the filter closes.
+
+These are raw 0–127 values. The bipolar knobs show the raw number minus 64.
+
+| Sound | BASE | WDTH | HPQ | LPQ | ATCK | DEC | B-OF | W-OF | DIST |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Saw bass | 0 | 13 | 0 | 43 | 0 | 38 | 64 | 105 | 64 |
+| Driven saw | 0 | 13 | 0 | 43 | 0 | 38 | 64 | 105 | 87 |
+| Stereo noise sweep | 17 | 18 | 58 | 65 | 64 | 81 | 100 | 64 | 60 |
+
+For the sweep, use GND-NOIS with ST 120, STON 100 and VOL 45. Hold a note. With B-OF raised,
+the envelope moves both resonances together. W-OF changes the distance between them.
+
+- The EQ precedes the resonators. The filter runs at 88.2 kHz internally with the original saturation,
+  machine-dependent headroom and 16-sample coefficient ramps. The screen sketches the response.
+  Its handles follow the DSP cutoffs.
+- With filter SUS at zero, ATCK and DEC follow the Monomachine envelope. Raising SUS enables
+  MONO4K's sustain and release. A sleeping voice clears its ringing state to save CPU.
+- This change leaves pattern and lock values intact. Earlier sounds can get louder or quieter, particularly
+  with high resonance or drive. Start with the volume down. Only the factory version of S028 NOISHAT
+  has a lower VOL to keep it below the track ceiling.
+
 ## Around the machines
 
 - **The amp envelope is exact**, on the Monomachine's knob laws: ATCK a straight rise (0.15 s at 64, 29 s at 127),
@@ -57,8 +84,9 @@ and the delay lines advance with silence. Hold the FX track open to keep the fee
   it is still MONO2K's ADSR, running on the Monomachine's times.
 - **Knobs** reach a machine at once; the Monomachine's main CPU slews them over a few milliseconds.
 - **The pitch glide and PTCH** are MONO2K's, turned into the Monomachine's pitch index each block.
-- **The filter, EQ and DIST, SRR, the delay and the LFOs** are MONO2K's measured models. The Monomachine's own cost
-  three to five times what the FM-1 has for six tracks.
+- **SRR, delay, LFOs and the mixer** retain MONO2K's processing. The clean mono path carries eight more
+  fractional bits through level and pan to preserve quiet notes. Master 100 now gives exact unity gain.
+  Stereo effects and the final output still go through a 16-bit mix.
 
 ## Patterns and sounds from earlier versions
 
@@ -80,32 +108,44 @@ The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs also follow the Monomachi
 
 ## What it costs
 
-- **CPU**: an exact machine costs more than MONO2K's (an FM+ track about twice, VOX-6 about 1.6 times, FX-RING three
-  to four times). A pattern full of them fills the CPU sooner and the guard rests a track. Six POLY voices of VOX-6
-  are about a third more than the FM-1 carries.
-- **Flash**: the new tables and code were about 80 KB more than the FM-1's 581 KB slot had left. To fit, a machine's
-  mark moves in six frames of MONO2K's twelve, SWAV-SAW's mark no longer raises its teeth, and five tables are packed.
-  The chorus build stores all 114 existing frames losslessly. The linked image uses 559,144 of 581,564 bytes.
-- **Chorus cost.** A held saw into FX-CHORS added about 1,218 host instructions per sample, up from 490.
-  This is a relative cost on a Mac. Source and effect run on the same core. Stacking effects can trip the CPU guard.
-  Each FX-capable track has a 12 KiB stereo delay packed at 24 bits. The memory is shared with that track's SWAV-ENS
-  line. The display reuses existing buffers. No controls or animation frames were removed for the chorus.
+- **CPU.** The filter adds about 380 host instructions per sample to a held saw and 713 to stereo
+  GND-NOIS. A saw feeding FX-CHORS now costs about 1,937 extra instructions per sample for the effect track.
+  On the dense stress pattern, the busier core went from 3,196 to 4,193 instructions per sample on a Mac.
+  These figures compare builds. The actual FM-1 load needs a hardware test. With many voices or stereo effects,
+  the CPU guard can shorten tails or rest tracks. Its recovery now accounts for a drop in load after a spike.
+- **Memory.** The filter build adds 7,840 bytes of flash and 384 bytes of main RAM over the chorus build.
+  The linked app uses 566,984 of 581,564 bytes and main RAM uses 98,032 of 98,304 bytes. The pool including
+  the worker stacks uses 343,296 of 344,064 bytes. The filter tables are calculated from formulas and packed
+  losslessly. VO-6 shares the cosine table. No controls or animation frames were removed for the filters.
+- Each FX-capable track has a 12 KiB stereo delay packed at 24 bits. Its memory is shared with that track's
+  SWAV-ENS line. The display reuses existing buffers. Each machine has six frames of animation, following
+  the earlier space savings that also removed the moving teeth on SWAV-SAW.
 - **One table is copied from the OS**, with the owner's OK: the oscillators' 515-word band-limited impulse, which no
   formula gives. Every other table is built from a formula (`tools/gen_mm.c`).
 
 ## How it was checked
 
 - Each exact machine and the amp envelope against the reference cores' hashes, plain and under ASan and UBSan.
-- MONO2K's own fidelity suite, measured from the real OS (`tools/ref/regress.py check`): 845 pass, 66 known gaps,
-  0 fails. MONO2K 1.13 stands at 819 and 92.
+- The filter with matching input, pitch index and controls against OS 1.32B in the emulator. All 5,760,000
+  channel samples **before AMP** matched across 260,000 blocks, along with the envelope, cutoff positions and
+  EQ coefficients. The comparison covers active tracks. It does not cover the final mix, sleep or changing machines.
+  `host/m2k_filter_test.c` also checks the curves, every headroom class, fractional controls and a GND-NOIS
+  track switching between mono and stereo while ringing.
+- The full-track fidelity suite (`tools/ref/regress.py check`) has 881 passes and 30 known gaps. The same
+  inputs and tolerances now pass 39 previously failing cases, including all high-pass saturation checks.
+  Three new cases are marked as known gaps. On C6 noise, the HPQ 64 peak location differs by 0.80 percentage points
+  and LPQ 127 peaks 2.15 dB higher. The fits vary with the noise segment. At DIST 112, DIGI-WAV is 1.48 dB
+  louder on a different waveform. Its clean reference already differs by 9.5 dB.
 - Its self-test on six and eight tracks, the screens, the CPU guard's bench and mutant tests, and one core against two.
 - FX-CHORS also ran against OS 1.32B in the emulator for 200,000 blocks. Given identical input and controls,
   all 6,400,000 channel samples matched, along with the checked state and delay memory. This comparison ends
   at the machine output. The surrounding track and mix still follow MONO4K's routing and processing.
 - The FM-1 package passed the compiler's instruction checks and simulated updates on both supported flash chips.
   Real CPU load, display timing, audio and installation on hardware remain unverified.
-- The separate bus curve test still fails against upstream's reference mix. All 511 measurements match the
-  preceding MONO4K commit (`1ef5a2c`) byte for byte.
+- The separate bus curve test in `tools/check.sh` still fails against upstream's mix. The source tracks
+  now sound different and the master unity correction also changes the measured values. Replaying a fixed
+  pre-bus mix with identical master gain through both builds produced matching output hashes at every
+  ADPC and DRIV value. The original bus reference and tolerances are unchanged.
 
 # MONO2K
 

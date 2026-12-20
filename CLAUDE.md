@@ -32,8 +32,8 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   (`mm_sw_block`, ENS's chorus `mm_chorus`), VO-6 (`mm_vo_block`: consonants and V-SW too), FX-RINGMOD
   (`mm_ring_block`). `mach_block` gives them the knobs as block
   words (`P8 << 8`) and the pitch as the kernel's index (`mm_pitch`: a whole note lands on the unit's own index) and
-  hands the chain their 24 bits (`MM_OUT`, `mmo`; a stereo machine's side in `mms`; `mm_machine(m)`: the chain's input
-  is then `mul_sh(.., dh, 30)`, GND-SIN's quarter of full scale being blk's 32767). A track's state is `trk_t.mm`;
+  hands the filter their 24 bits in `mml` and `mmr`. Machines outside `mm_machine` feed it their 16-bit
+  samples scaled by 64. A track's state is `trk_t.mm`;
   `mm_trig` hands FM+, SWAV-PULS and VO-6 their trig. They run on through a trig: none arms the `xf` crossfade (DIGI-WAV and
   SID's PWRS still do).
 - Tables: `tools/gen_mm.c` -> `firmware/gen/m2k_mm_tables.h` (the sine's 48-bit recurrence, the pitch table and its
@@ -48,8 +48,8 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   for two of one coefficient, a shift for x 1/2, a zero gain's product left out, RINGMOD's second side left out while
   it is the first's) is fine while the hashes hold; anything else is an approximation and is said so here.
 - What is NOT the Monomachine's around them (the approximations): a knob reaches the machine at once (the unit's main
-  CPU slews it); the glide and PTCH are MONO2K's, turned into the pitch index a block; SWAV-ENS's chorus runs ahead of
-  the chain at PAN 64's gains (the unit's runs after the amp and SRR, on the panned sound); FX-RING hears the track
+  CPU slews it); the glide and PTCH are MONO2K's, turned into the pitch index a block; SWAV-ENS's chorus follows the
+  filter before the amp at PAN 64's gains (the unit's runs after the amp and SRR, on the panned sound); FX-RING hears the track
   before from `tvol` (16 bits, `RG_IN` 256: full scale to full scale, held by ring45's clipped cases) panned by the
   unit's quarter sine at that track's `tpan`, its EXT the track before that one (the unit's is its audio input), and
   at PAN 64 one side stands for both (the unit's two differ by 1.3 % there); a stereo machine's side is panned as the
@@ -70,10 +70,8 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   Bank A and DENSE have no VO-6: the same with it. Six POLY voices of VO-6 are ~134 % of the FM-1 (`--poly-cpu` P6
   VO6 7522 / 4081; the guard bench's POLY traces scaled to their stated loads again, 0.86 and 1.42).
   Flash +124 KB, RAM +16 KB (armv7m object: 634 -> 758 KB, 2108 -> 2124 KB; `ens_mem` is 32-bit now, +12 KB of pool).
-- What cannot be exact on the FM-1, measured the same way (a whole exact track is 1250 .. 2900 a sample with the
-  products inline, MONO2K's 300 .. 450; the FM-1 holds about 5000 for all six and the bus): the filter with EQ and DIST
-  1002 (mono), the delay 479 and 131 KB a track, SRR 312. They stay MONO2K's measured models. The amp's envelope (80)
-  and the pitch glide would fit; they are MONO2K's own laws since format 16 and need a format conversion: not done.
+- Earlier estimates for unported stages in Mac instructions per sample were 479 for delay (131 KB per
+  track) and 312 for SRR. See the more recent filter and amp entries below for the stages that fit.
 - **The FM-1's flash** (2026-12-19: it did not fit; cut to fit the same day, at the owner's "Yes, cut those"). The
   cuts: a machine's mark six frames of its twelve (`tools/gen_icons.py`'s `KEEP`, the Move's keeps twelve; the screen
   shows each two frames long, `icon_ph >> 9`: 57 KB), SWAV-SAW's teeth gone (`SAW_TEETH`, `SAW_MASK`, 24 KB: the
@@ -157,9 +155,26 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     explicitly initialised buffers. See `app.ld`. Keep LCD DMA idle before reusing `cv_px`. The current six
     frames of each machine icon compress losslessly with one occupancy mask per row. The self-test hashes
     every decoded byte. Keep large DSP functions out of line on the device (`MM_BLOCK`) to bound CPU1 stack use.
+- The EQ, resonant filters and DIST now run in `m2k_filter.c` with Q8 knob inputs and the pitch index from
+  `mm_pitch`. The two sides share ramps and have separate state. The first stereo block copies the mono history.
+  Keep both sides running after a return to mono input until sleep. The track clears its filter history once on
+  rest. `env_filter` uses the AMP attack and its own linear decay. FSUS above zero enables the extended envelope.
+  No format change. Factory S028 alone has lower VOL. Master 100 now multiplies by exactly one.
+  - `tools/gen_mm.c` packs eight curve entries in 13 bytes. `mm_curve` reconstructs them by adding differences.
+    VO-6 reads the same cosine table. Keep `mm_mac2` in the core's out-of-line multiply helpers.
+  - `host/m2k_filter_test.c` checks the curves, five classes of headroom, the envelope and the stereo path on
+    a live track. The separate emulator check matched all 5,760,000 pre-AMP samples on 13 inputs. It uses
+    the same pitch, controls and machine output. The mixer, sleep and assignment changes are outside that check.
+  - The filter build adds 384 bytes of main RAM and 7,840 bytes of flash to the chorus build. The device image
+    uses 566,984 bytes, main RAM 98,032, pool 343,296. Mac instructions per sample on the busier core were
+    about 1,685 / 2,617 / 2,968 / 3,394 for A01–A04 and 4,193 for DENSE. Watch CPU on stereo FX and POLY.
+    `grd_return_cost` estimates a parked voice's cost after a spike using measured active tracks. The guard
+    bench includes the unscaled A04 stress case. Actual FM-1 load still needs a hardware test.
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
   DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
-- The fidelity suite (`regress.py check`): 845 PASS, 66 XFAIL, 0 FAIL since the amp's envelope (below); with the machines
+- The filter build has 881 PASS, 30 XFAIL and 0 FAIL in `regress.py check`. The old tolerances caught three
+  new gaps (two noise fits at C6 and DIGI-WAV at DIST 112) and 39 prior gaps closed. The separate upstream
+  bus curve reference still fails. On the earlier amp and chorus builds there were 845 PASS and 66 XFAIL. With the machines
   alone it was 835 PASS, 76 XFAIL, 0 FAIL (MONO2K 1.13: 819 / 92 / 0). Nineteen
   known gaps closed (FM+ feedback off the note; SWAV-SAW's subs, SWAV-ENS's WAVE 127 and its chorus, SWAV-PULS's PWAD
   sweep, which is the unit's wrap again, not MONO2K's bounce; FX-RING's carrier); three new XFAILs with their reasons
@@ -173,7 +188,8 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 - The first JieLi build with FX-CHORS supersedes the earlier estimates. The app uses 559,144 of 581,564 bytes,
   main RAM 97,648 of 98,304, pool including CPU1 stacks 343,296 of 344,064, low RAM 24,200 of 24,576 and high
   RAM 14,044 of 15,696. The instruction check and simulated update passed. No hardware run yet.
-  The host bus curve test still disagrees with upstream. Its output matches 1ef5a2c byte for byte.
+  That chorus build matched 1ef5a2c on the host bus curve test. The filter build changes its source mix
+  and master unity. Replaying a fixed mix with matched master gain gave identical ADPC and DRIV hashes.
 
 ## Build, test
 

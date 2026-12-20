@@ -357,7 +357,12 @@ static void lib_sound(int i, m2k_sound_t *d)
     kit_default(&pat_tmp, 0, s->m);
     feel_kit_v15(k);
     for (const uint8_t *kv = s->kv; kv[0] != KV_END; kv += 2) k[kv[0]] = kv[1];
-    if (!lib_raw && !m2k_laws) amp_kit_m4k(k);   /* (MONO4K: written on MONO2K's amp laws, turned to the Monomachine's) */
+    if (!lib_raw && !m2k_laws) {
+        amp_kit_m4k(k);
+        /* NOISHAT's resonant high-pass and EQ boost together reach the track ceiling.
+         * Trim the new factory audition only. No edit to a sound read from a store. */
+        if (i == 27) k[P_VOL] = 78;
+    }
     m_set(d, 0, sizeof *d);
     m_cpy(d->name, s->name, 8);
     d->machine = s->m;

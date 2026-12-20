@@ -7,12 +7,21 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-20", title: "MONO4K brings in the Monomachine filters",
+    items: [
+      ["sound", "Every track now uses the Monomachine EQ, resonant filters and DIST. Try a short saw with LPQ raised, then turn up DIST. SWAV-ENS now puts its chorus after the filter."],
+      ["sound", "Filter SUS at zero gives the original attack and decay. Raise SUS for the extended envelope. The filter picture follows the new cutoff positions."],
+      ["patterns", "Saved values stay as they are. Check levels on resonant or driven sounds. Only the factory NOISHAT has been turned down."],
+      ["sound", "Stereo effects and large chords use more CPU. The guard can shorten tails or rest tracks and now brings tracks back more reliably after a spike."],
+    ],
+  },
+  {
     date: "2026-12-19", title: "MONO4K brings in the Monomachine's chorus, synths and amp envelope",
     items: [
       ["machines", "FX-CHORS now has the Monomachine's six moving taps and stereo feedback. For a wide chord start with INIT. For a metallic ring, try a short DEL and raise FB slowly on an FM+PAR pluck."],
       ["sound", "The chorus uses about 2.5 times as many instructions in host tests. Use the source track's VOL at zero to hear only the FX track."],
       ["patterns", "Older chorus sounds, kits and locks convert on load. The fastest sweeps slow down, feedback is always negative and LP now filters the repeats. Back up first. Earlier MONO4K versions cannot open new chorus patterns."],
-      ["machines", "GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS and FX-RINGMOD are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The filter, the amp, SRR and the delay after them are still MONO2K's."],
+      ["machines", "GND-SIN's sine, GND-NOIS, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PULS, SWAV-ENS and FX-RINGMOD are now the Monomachine's own arithmetic, bit for bit out of the machine. Their pages are the same. The final mix, SRR and the delay still use MONO2K's processing."],
       ["sound", "They run on through a trig as the Monomachine's do: a new note does not restart an oscillator, only FM+'s envelopes and SWAV-PULS's PW sweep with PWRS on. FM+ feedback turned up goes off the note and into noise as the original does."],
       ["sound", "SWAV-PULS's PWAD sweeps round through the silent ends again, as the Monomachine's (MONO2K's bounced between 4 % and 96 %)."],
       ["sound", "FX-RINGMOD is the Monomachine's two-sided ring: it hears the track before it as it is panned, and its INP is unity near 48 (it was 45). SWAV-ENS's chorus, GND-NOIS's stereo and FX-RINGMOD's two sides follow the track's PAN side by side."],

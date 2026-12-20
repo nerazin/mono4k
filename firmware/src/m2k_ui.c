@@ -320,12 +320,16 @@ static char *s_pat(char *d, int n)
 }
 static char *s_note(char *d, int n) { d = s_cpy(d, NOTE_N[n % 12]); return s_int(d, n / 12 - 1); }
 
-/* where a filter step sits on the screen's 20 Hz .. 20 kHz axis (0..1016): the filter follows the track's last note */
-static int filt_q3(int t, int32_t steps_q8)
+/* Static handles and the full envelope reach use the same positions as the DSP.
+ * The live handles read the audio thread's pitch, envelope and modulated controls. */
+static void filt_handles(int t, const uint8_t *k, int32_t env, int *hp, int *lp)
 {
-    int note = trk[t].note ? trk[t].note : 60;
-    int32_t pos = (note * 8 * 256 + 12 * (steps_q8 - 16 * 256)) >> 8;
-    return CLAMP((pos * 1087 >> 10) - 132, 0, 1016);
+    const int note = trk[t].note ? trk[t].note : 60;
+    const int tune = filter_tune(PAT(cur_pat)->machine[t]) ? k[P_SYN + 7] : 64;
+    mm_positions(k[P_BASE] << 8, k[P_WDTH] << 8, k[P_BOF] << 8, k[P_WOF] << 8, env,
+                 mm_pitch(note * 64, tune * 256), hp, lp);
+    *hp = filter_screen(*hp);
+    *lp = filter_screen(*lp);
 }
 
 /* an LFO's cycle at SPD v and MULT 2^mu (format 16: 2^((84 - v) / 12 - mu) beats of the LFOs' clock, whatever the
@@ -438,7 +442,7 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
         break;
     case K_FATK: case K_FDEC: case K_FREL: {
         if (pi->kind != K_FATK && v == 127) { s_cpy(out, "INF"); break; }
-        uint32_t ms10 = pi->kind == K_FATK ? T_FATK_MS10[v] : T_FDEC_MS10[v];
+        uint32_t ms10 = pi->kind == K_FATK ? T_AATK_MS10[v] : T_FDEC_MS10[v];
         if (ms10 < 100) { s_dec1(out, (int)ms10); *unit = "MS"; }
         else if (ms10 < 10000) { s_int(out, (int)(ms10 / 10)); *unit = "MS"; }
         else { s_dec1(out, (int)(ms10 / 1000)); *unit = "S"; }
@@ -923,11 +927,33 @@ static int grd_rest(int rs)
     return best;
 }
 
+/* A stereo filter or a heavy FM voice can be parked at the height of a CPU
+ * spike. Price its return with the current cost per unit from the other active
+ * voices. Its measured cost at the cut is an upper bound. Reuse up to a quarter
+ * of that budget when the spike subsides. */
+static int32_t grd_return_cost(int t)
+{
+    const int32_t was = trk[t].park_cost;
+    if (!m2k_clock || !was) return was;
+    int32_t weight = 0, ticks = 0;
+    for (int i = 0; i < M2K_TRACKS; i++) {
+        const trk_t *k = &trk[i];
+        if (i == t || !k->sounding || !k->ccost || !par_meas[i] || k->ccost != par_mcc[i]) continue;
+        if ((par_meas[i] >> 4) > 65535) return was;    /* ignore a clock stall */
+        weight += k->ccost + (k->dsleep ? 0 : k->dmode ? C_DLY2 : C_DLY);
+        ticks += par_meas[i] >> 4;
+    }
+    if (!weight || !ticks) return was;
+    /* At most seven other tracks of 65535 ticks and a voice weight below 4096. */
+    const int32_t now = ticks * trk[t].ccost / weight;
+    return CLAMP(now * 16, was - was / 4, was);
+}
+
 static void grd_back(int t)
 {
     trk[t].held = 0;
     grd.back_t = grd.tick;
-    grd.credit -= cores_q8(cost_q8(trk[t].park_cost));                /* (its cost to come) */
+    grd.credit -= cores_q8(cost_q8(grd_return_cost(t)));                /* (its cost to come) */
     int j = 0;
     for (int i = 0; i < grd.n; i++) if (grd.rest[i] != t) grd.rest[j++] = grd.rest[i];
     grd.n = (uint8_t)j;
@@ -977,7 +1003,7 @@ int m2k_guard(int load_pct, int ahead, int ring, int shorts)
     if (!sound) {                                                      /* room: the last to rest, back */
         if (grd.n) {
             const int t = grd.rest[grd.n - 1];
-            if (grd.slow + cores_q8(cost_q8(trk[t].park_cost)) >= (85 << 8)) grd.calm_t = now;   /* (no room for it yet) */
+            if (grd.slow + cores_q8(cost_q8(grd_return_cost(t))) >= (85 << 8)) grd.calm_t = now;   /* (no room for it yet) */
             if (rs == REST_NONE || (now - grd.calm_t >= (grd.calm ? grd.calm : GRD_SEC) && ahead * 2 >= ring)) {
                 grd_back(t);
                 grd.settle = GRD_SETTLE;
@@ -4224,8 +4250,8 @@ static void filt_picture(int busy, const uint8_t *k, int fk)
 {
     const trk_t *t = &trk[ui.trk];
     const int FW = STW - 4;             /* (the curve's handles inside the picture) */
-    int db = k[P_BOF] - 64, dw = k[P_WOF] - 64, ob = 7 * db * (db < 0 ? -db : db), ow = 7 * dw * (dw < 0 ? -dw : dw);
-    int hp0 = filt_q3(ui.trk, k[P_BASE] << 8), lp0 = filt_q3(ui.trk, (k[P_BASE] + k[P_WDTH]) << 8);
+    int hp0, lp0;
+    filt_handles(ui.trk, k, 0, &hp0, &lp0);
     int hq = k[P_HPQ], lq = k[P_LPQ];
     /* one curve, never two: the band the knobs set, and while the track sounds where its envelope (and LFOs) have it
      * now, so it moves as it plays */
@@ -4233,8 +4259,8 @@ static void filt_picture(int busy, const uint8_t *k, int fk)
     int hp = live ? mon.cut_hp[ui.trk] : hp0, lp = live ? mon.cut_lp[ui.trk] : lp0, yh, yl;
     if (ui.sub) {
         const int env = ui.sub == 1;    /* FILT 2: its four the envelope's segments; FILT 3: B-OF and W-OF */
-        int hp1 = filt_q3(ui.trk, (k[P_BASE] << 8) + ob);
-        int lp1 = filt_q3(ui.trk, ((k[P_BASE] + k[P_WDTH]) << 8) + ob + ow);
+        int hp1, lp1;
+        filt_handles(ui.trk, k, MM_ONE, &hp1, &lp1);
         if (!env && (fk == 0 || fk == 1)) { hp = hp1; lp = lp1; }
         const int top = 68, yb = 112;
         filt_curve(SX0, FW, top, yb, hp, lp, hq, lq, env && fk >= 0, &yh, &yl);

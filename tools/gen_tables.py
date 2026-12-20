@@ -238,13 +238,6 @@ def dist_c(d):
     return 0.6 + interp([(64, 5.79), (68, 3.94), (72, 0.0), (76, -2.27), (80, -3.24)], d)
 out.append(arr("T_DIST_H", "uint32_t", [round(2 ** 24 * 10 ** (dist_h(d) / 20)) for d in range(128)], 8))
 out.append(arr("T_DIST_C", "int32_t", [round(32767 * 10 ** (dist_c(d) / 20)) for d in range(128)], 8))
-# and the ceiling machine by machine (tools/ref/chain_dist21.spec): the Monomachine clips each machine against a
-# ceiling of its own, whatever the level going in (a saw alone, with its subs or its unison all clip to the same level;
-# a chord of one voice or four; a sine full or cut 15 dB). Against GND-SIN's, dB; Q12. In the machines' order
-DIST_M = {"GSIN": 0.0, "GPRC": 0.0, "SID": 0.0, "FMS": -1.4, "FMD": 0.0, "SAW": -10.5, "ENS": 1.7, "WAV": -7.0, "VOX": -1.4,
-          "FMP": 0.3, "PUL": -2.75, "FXC": 0.0, "FXR": 0.0, "FXD": 0.0, "GNOI": 0.0,
-          "DKIK": 0.0, "DSNR": 0.0, "DHAT": 0.0, "DCYM": 0.0}
-out.append(arr("T_DIST_M", "uint16_t", [round(4096 * 10 ** (v / 20)) for v in DIST_M.values()], 14))
 # the DRM- machines (voice design after the Erica Synths LXR drum voices, GPL-3.0-only): its time law, (127 + K v) /
 # (2 (127 - v)) of its 64-sample blocks (at least one), as a ramp's fall per 16-sample block, Q30: K 198 for the
 # sweeps, the attacks and the clap's spacing, K 1998 for the amp's decays; 127 as 126 (the LXR's 127 never moves) but
@@ -296,7 +289,7 @@ def fpos(i):
     return 8.1758 * 2 ** (min(i, F_TOP) / 96)
 out.append("#define F_TOP %d\n" % F_TOP)
 out.append(arr("T_FG", "uint32_t", [round(2 ** 24 * math.tan(math.pi * fpos(i) / SR)) for i in range(F_TOP + 1)], 8))
-out.append(arr("T_FG1", "uint32_t", [round(2 ** 24 * math.tan(math.pi * fpos(i) / SR) / (1 + math.tan(math.pi * fpos(i) / SR))) for i in range(F_TOP + 1)], 8))
+# For the screen sketch only. The audio path uses the 2x filter in m2k_filter.c.
 # the LP: a resonant two-pole (LP1) before the clip, two one-poles at 1.55 x the cutoff after it (LP2). LP1 sits at
 # 1.35 x the cutoff with Q 0.74 at LPQ 0 and moves onto the cutoff as the Q rises (fits to the stepped sine and to
 # noise with headroom); the HP alike: a resonant two-pole at 1.24 .. 1.0 x, and a one-pole at 1.75 x after the clip.
@@ -314,7 +307,6 @@ out.append(arr("T_LPK", "uint32_t", [round(2 ** 24 / interp(LPQ, q, True)) for q
 out.append(arr("T_HPK", "uint32_t", [round(2 ** 24 / interp(HPQ, q, True)) for q in range(128)], 8))
 out.append(arr("T_LPC", "int16_t", [round(96 * 256 * math.log2(interp(LPC, q))) for q in range(128)], 16))
 out.append(arr("T_HPC", "int16_t", [round(96 * 256 * math.log2(interp(HPC, q))) for q in range(128)], 16))
-out.append("#define F_LP2 %d\n#define F_HP1 %d\n" % (round(96 * math.log2(1.55)), round(96 * math.log2(1.75))))
 # the EQ: a band added to the signal, Q 2.2, a cut the exact inverse of a boost as deep; its
 # centre 13.5 steps an octave, 808 Hz at 64 (fit to the measured centres). g Q24, the linear gain Q16, Hz for the screen
 EQC = [(16, 65), (20, 75), (24, 105), (28, 132), (32, 172), (36, 191), (40, 223), (44, 301), (48, 353), (52, 468),
@@ -325,12 +317,10 @@ _sxx = sum(v * v for v, _ in EQC); _sxy = sum(v * math.log2(f) for v, f in EQC)
 EQ_B = (_n * _sxy - _sx * _sy) / (_n * _sxx - _sx * _sx); EQ_A = (_sy - EQ_B * _sx) / _n
 def eqf(v):
     return 2 ** (EQ_A + EQ_B * v)
-out.append(arr("T_EQG", "uint32_t", [round(2 ** 24 * math.tan(math.pi * min(eqf(v), 18000) / SR)) for v in range(128)], 8))
 # its gain, measured (a curve, not a straight line in dB): boost to +36.1 dB, cut to -31.1 dB
 EQUP = [(0, 0), (8, 7.1), (16, 12.0), (24, 16.8), (32, 21.3), (40, 24.7), (48, 29.1), (56, 32.6), (63, 36.1)]
 EQDN = [(0, 0), (8, 5.3), (16, 8.6), (24, 12.5), (32, 16.0), (40, 19.8), (48, 24.6), (56, 26.9), (64, 31.1)]
-out.append(arr("T_EQGAIN", "uint32_t", [round(65536 * 10 ** (interp(EQUP if v > 64 else EQDN, abs(v - 64)) / 20)) for v in range(128)], 8))
-out.append(arr("T_EQHZ", "uint16_t", [round(eqf(v)) for v in range(128)]))
+out.append(arr("T_EQHZ", "uint16_t", [round(220 * 2 ** (13/12 + (527 + (v * 1199 // 128) - 1024)/128)) for v in range(128)]))
 # SRR: a sample and hold whose period runs from 1 sample (0) to 15.7 (127, 2.8 kHz); measured, smooth between. Q16
 SRRP = [(0, 1.0), (16, 2.823), (24, 3.765), (32, 4.706), (40, 5.647), (48, 6.589), (56, 7.467), (64, 8.471), (72, 9.290),
         (80, 10.182), (88, 11.078), (96, 12.003), (104, 13.001), (112, 14.0), (120, 15.0), (127, 15.677)]
@@ -354,10 +344,12 @@ def f_atk(v):
     return interp(FATK, v, True) / 1000
 def f_dec(v):
     return 0.863 * 1.565 ** ((v - 64) / 8)
-out.append(arr("T_FATK_INC", "uint32_t", [min(1 << 30, round((1 << 30) * SUB / (f_atk(v) * SR))) for v in range(128)], 8))
-out.append(arr("T_FDEC_DEC", "uint32_t", [0 if v == 127 else max(1, round((1 << 30) * SUB / (f_dec(v) * SR))) for v in range(128)], 8))
-out.append(arr("T_FATK_MS10", "uint32_t", [round(f_atk(v) * 10000) for v in range(128)], 8))
-out.append(arr("T_FDEC_MS10", "uint32_t", [round(f_dec(v) * 10000) for v in range(128)], 8))
+# f_atk / f_dec above are still needed to import version 5. The track uses the same attack
+# as AMP. Filter decay is linear, in 24-bit steps rounded from six decimal places.
+def u_fall(k):
+    return (math.floor(15625 * math.exp(-0.05647235686528125 * k) + 0.5) * 8388608 + 500000) // 1000000
+out.append(arr("T_FDEC_DEC", "uint32_t", [u_fall(v) << 7 for v in range(127)] + [0], 8))
+out.append(arr("T_FDEC_MS10", "uint32_t", [round(-(-8388607 // u_fall(v)) * BLK * 10000) for v in range(128)], 8))
 # ---- patterns saved before version 5 (MONO2K's own chain) onto the Monomachine's: each old setting to the new one
 # that gives the same Hz, dB or time. The filter's positions need the track's note, so they go as old positions in
 # 1/96 octave over note 0 (T_V5_FPOS) and the code places them
@@ -417,8 +409,9 @@ out.append(arr("T_V5_VOL", "uint8_t", [round(v * math.sqrt(0.62 / 1.758) * 10 **
 # volume with the Monomachine's scale: a full-scale sine at VOL 64, LEV 100, centre, peaks at -14.8 dBFS (after the
 # filter's 0.6 dB on the note at BASE 0). Q15
 out.append(arr("T_VOLK", "uint16_t", [round(32767 * 1.758 * (v / 127.0) ** 2) for v in range(128)]))
-# the master: unity at 100, Q15
-out.append(arr("T_MVOL", "uint16_t", [min(65535, round(32767 * (v / 100.0) ** 2)) for v in range(128)]))
+# Exact unity at 100. In Q15, 32767 followed by a truncating shift drops one count
+# from every quiet positive sample, adding odd harmonics to the filter's stopband.
+out.append(arr("T_MVOL", "uint16_t", [32768 if v == 100 else min(65535, round(32767 * (v / 100.0) ** 2)) for v in range(128)]))
 # the bus limiter: straight to 0.75 of full scale, then a tanh knee to full. Input -131072..131072 in 257 steps
 def lim(x):
     a = abs(x)

@@ -175,6 +175,14 @@ clang $SAN -w $I -o "$B/m2k_mm_test_san" host/m2k_mm_test.c && "$B/m2k_mm_test_s
 rep=$(grep -E "runtime error|ERROR: AddressSanitizer|DIFFERS|WRONG" "$B/mm_san.log" | sort | uniq -c)
 if [ -n "$rep" ]; then echo "$rep"; FAIL=1; else echo "  the same under ASan + UBSan: clean"; fi
 
+echo "== MONO4K filter, EQ, DIST and filter envelope"
+if out=$(clang -O2 $W $I -DM2K_MUL_OUT -o "$B/filter_test" host/m2k_filter_test.c 2>&1) && [ -z "$out" ]; then
+    "$B/filter_test" || FAIL=1
+else
+    printf "%s\n" "$out"; FAIL=1
+fi
+clang $SAN -fno-sanitize-recover=all $I -o "$B/filter_san" host/m2k_filter_test.c && "$B/filter_san" || FAIL=1
+
 echo "== the CPU guard"
 rm -f "$B/m2k_guard_bench" "$B/m2k_guard_bench_san"
 if out=$(clang -O2 $W $I -Ifirmware/fm1 -o "$B/m2k_guard_bench" host/m2k_guard_bench.c 2>&1); then

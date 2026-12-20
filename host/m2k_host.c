@@ -2125,7 +2125,7 @@ static int selftest(void)
                 histories &= !t || !trk[t].mm.h.fill;
                 voice_on(t, 48, 127, 0);
                 mach_fx(t, M_FXC, 0);
-                histories &= t ? !trk[t].mm.h.fill && mms[t][0] > 1000 : !mmo[t][0] && !mms[t][0];
+                histories &= t ? !trk[t].mm.h.fill && mml[t][0] - mmr[t][0] > 2000 : !mml[t][0] && !mmr[t][0];
             }
             int prev = 0;
             for (int t = 1; t < M2K_TRACKS; t++) {
@@ -2164,28 +2164,34 @@ static int selftest(void)
                    rr[0] - rl[0], rr[1] - rl[1], rr[2] - rr[1]);
             CHECK(fabs(rr[0] - rl[0]) < 1.0 && fabs(rr[1] - rr[0]) > 1.0 && rr[2] - rr[1] < -60,
                   "FX-RING: the source as it is at MIX 0 (INP 48), rung at 127, silent at the source's LEV 0");
-            double spread[2];
-            for (int c = 0; c < 2; c++) {
-                FXPAT(M_FXD, M_GSIN, 0);
-                for (int s_ = 0; s_ < 16; s_ += 4) pat[fp].step[0][s_].note = 36;
-                pat[fp].kit[0][P_VOL] = 0;
-                /* (MONO4K: the Monomachine's page; the values MONO2K's test had, through dyn_knob) */
-                pat[fp].kit[1][P_SYN + 4] = dyn_knob(4, c ? 127 : 0);    /* RAT */
-                pat[fp].kit[1][P_SYN + 2] = dyn_knob(2, 40);             /* THRS */
-                pat[fp].kit[1][P_SYN + 5] = dyn_knob(5, c ? 90 : 0);     /* GAIN */
-                pat[fp].kit[0][P_DEC] = T_AMP_M4K[1][37];                /* 0.18 s (format 15's 30, 16's 37) */
-                /* the second and fourth hits 8 dB lower going in (MONO2K's INP 40 of 100): a DIST under 64 at the
-                 * source lowered them by 3 to 15 dB, as the sine's phase at the hit fell */
-                lk(&pat[fp], 1, 4, P_SYN + 7, dyn_knob(7, 40));
-                lk(&pat[fp], 1, 12, P_SYN + 7, dyn_knob(7, 40));
-                fx_measure(fp, 0x3F, 2.0, kb, &pk, &rm);
-                int a0 = 0, a1 = 0;
-                int step = M2K_SR / 8;                                   /* a sixteenth at the blank's 120 bpm, in frames */
-                for (int i = 0; i < 2 * step; i++) { int v = abs(kb[2 * i]); if (v > a0) a0 = v; v = abs(kb[2 * (i + 4 * step)]); if (v > a1) a1 = v; }
-                spread[c] = 20 * log10((a0 + 1.0) / (a1 + 1.0));
+            /* At zero attack the resonant filter passes a short spike before the compressor
+             * catches up. Measure the body after one bass cycle, and the entire note with
+             * a slower onset. The separate onset test below measures the raw first peak. */
+            for (int rise = 0; rise < 2; rise++) {
+                double spread[2];
+                for (int c = 0; c < 2; c++) {
+                    FXPAT(M_FXD, M_GSIN, 0);
+                    for (int s_ = 0; s_ < 16; s_ += 4) pat[fp].step[0][s_].note = 36;
+                    pat[fp].kit[0][P_VOL] = 0;
+                    if (rise) pat[fp].kit[0][P_ATK] = 48;
+                    /* (MONO4K: the Monomachine's page; the values MONO2K's test had, through dyn_knob) */
+                    pat[fp].kit[1][P_SYN + 4] = dyn_knob(4, c ? 127 : 0);    /* RAT */
+                    pat[fp].kit[1][P_SYN + 2] = dyn_knob(2, 40);             /* THRS */
+                    pat[fp].kit[1][P_SYN + 5] = dyn_knob(5, c ? 90 : 0);     /* GAIN */
+                    pat[fp].kit[0][P_DEC] = T_AMP_M4K[1][37];                /* 0.18 s (format 15's 30, 16's 37) */
+                    /* the second and fourth hits 8 dB lower going in (MONO2K's INP 40 of 100): a DIST under 64 at the
+                     * source lowered them by 3 to 15 dB, as the sine's phase at the hit fell */
+                    lk(&pat[fp], 1, 4, P_SYN + 7, dyn_knob(7, 40));
+                    lk(&pat[fp], 1, 12, P_SYN + 7, dyn_knob(7, 40));
+                    fx_measure(fp, 0x3F, 2.0, kb, &pk, &rm);
+                    int a0 = 0, a1 = 0;
+                    int step = M2K_SR / 8;                                   /* a sixteenth at the blank's 120 bpm, in frames */
+                    for (int i = rise ? 0 : M2K_SR / 60; i < 2 * step; i++) { int v = abs(kb[2 * i]); if (v > a0) a0 = v; v = abs(kb[2 * (i + 4 * step)]); if (v > a1) a1 = v; }
+                    spread[c] = 20 * log10((a0 + 1.0) / (a1 + 1.0));
+                }
+                printf("     FX-DYNAMIX: %s loud against soft %.1f dB at RAT 0, %.1f dB at RAT 127\n", rise ? "whole note" : "body", spread[0], spread[1]);
+                CHECK(spread[1] < spread[0] - 3 && spread[1] < 2, "FX-DYNAMIX: brings a soft hit up to a loud one");
             }
-            printf("     FX-DYNAMIX: loud against soft %.1f dB at RAT 0, %.1f dB at RAT 127\n", spread[0], spread[1]);
-            CHECK(spread[1] < spread[0] - 3 && spread[1] < 2, "FX-DYNAMIX: brings a soft hit up to a loud one");
             /* its quick attack (MACH_DEF's ATK) holds a note's first peak as it holds the next: one note from silence on
              * a plain SWAV-SAW (its high-pass leaves a spike at each of the saw's resets), the peak at its first reset
              * against its second. A block's gain ramped from the block before passed the first ~6-10 dB over */
@@ -7034,7 +7040,7 @@ static int selftest(void)
         adsr_probe(KV(P_DEC, 127, P_SUS, 50, P_REL, 32), 600, -1, -1, N);    /* DEC 127: no decay */
         hinf &= amp_ae[598] == 32768 && amp_ae[620] < 32768;
         adsr_probe(KV(P_FDEC, 127, P_FSUS, 50, P_FREL, 127), 400, -1, -1, N);   /* FDEC 127 full, FREL 127 stays */
-        int finf = adsr_fe[398] == 32768 && adsr_fe[N - 1] == 32768;
+        int finf = adsr_fe[398] == 32767 && adsr_fe[N - 1] == 32767;  /* 0x7fffff at full */
         adsr_probe(AD, 100, -1, 700, N);                          /* a FILTER trig at 700, the note over: its AD */
         int fad = adsr_fe[702] > 0 && !adsr_fe[N - 1];
         printf("     ADSR: SUS 0 one-shot %d; decay to SUS %d, held %d (released %.1f dB in REL's time), filter released %d; "
@@ -7469,12 +7475,12 @@ static int selftest(void)
             static const int P[4] = {P_VOL, P_PAN, P_LPQ, P_HPQ};
             for (int j = 0; j < 4; j++) trk[0].mod[P[j]] = i * 128;   /* (no LFO: it stays) */
             voice_on(0, 60, 100, 0);
-            m2k_render(eng_out, M2K_SUB);
-            m2k_render(eng_out, M2K_SUB);
+            /* Let the oversampled filter and amp settle before measuring the pan ratio. */
+            for (int block = 0; block < 10; block++) m2k_render(eng_out, M2K_SUB);
             int32_t l = 0, r = 0;
             for (int j = 0; j < M2K_SUB; j++) { l += abs(eng_out[2 * j]); r += abs(eng_out[2 * j + 1]); }
             vq[i] = l + r; pq[i] = (int32_t)((int64_t)l * 4096 / (r + 1));
-            lq[i] = trk[0].lp1.k; hq[i] = trk[0].hp2.k;
+            lq[i] = trk[0].filter.lp.shifted; hq[i] = trk[0].filter.hp.shifted;
             trk[0].mod[P_DEC] = i * 128;
             trk[0].eff[P_DEC] = 60; trk[0].astage = 3; trk[0].aenv = 1u << 30;
             env_block(&trk[0]);

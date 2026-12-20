@@ -704,18 +704,23 @@ static void g_stage(ms_view_t *v, const m2k_scr_t *s)
         st->amp.lv = mon.aenv[t];
         break;
     case MS_FILT: case MS_FILT2: {                    /* the cutoffs where the knobs have them, or the voice's now */
-        const int base = ms_value(s, t, P_BASE), wdth = ms_value(s, t, P_WDTH);
-        const int db = ms_value(s, t, P_BOF) - 64, dw = ms_value(s, t, P_WOF) - 64;
-        const int ob = 7 * db * (db < 0 ? -db : db), ow = 7 * dw * (dw < 0 ? -dw : dw);
-        const int hp0 = filt_q3(t, base << 8), lp0 = filt_q3(t, (base + wdth) << 8);
+        uint8_t k[P_COUNT] = {0};
+        k[P_BASE] = (uint8_t)ms_value(s, t, P_BASE);
+        k[P_WDTH] = (uint8_t)ms_value(s, t, P_WDTH);
+        k[P_BOF] = (uint8_t)ms_value(s, t, P_BOF);
+        k[P_WOF] = (uint8_t)ms_value(s, t, P_WOF);
+        k[P_SYN + 7] = (uint8_t)ms_value(s, t, P_SYN + 7);
+        int hp0, lp0;
+        filt_handles(t, k, 0, &hp0, &lp0);
         const int live = trk[t].sounding && (mon.cut_hp[t] != hp0 || mon.cut_lp[t] != lp0);
         st->filt.hp = (int16_t)(live ? mon.cut_hp[t] : hp0);
         st->filt.lp = (int16_t)(live ? mon.cut_lp[t] : lp0);
         st->filt.hq = (uint8_t)ms_value(s, t, P_HPQ);
         st->filt.lq = (uint8_t)ms_value(s, t, P_LPQ);
         st->filt.hp1 = st->filt.lp1 = -1;
-        if (ob || ow) {                                /* how far the envelope takes them */
-            const int hp1 = filt_q3(t, (base << 8) + ob), lp1 = filt_q3(t, ((base + wdth) << 8) + ob + ow);
+        if (k[P_BOF] != 64 || k[P_WOF] != 64) {
+            int hp1, lp1;
+            filt_handles(t, k, MM_ONE, &hp1, &lp1);
             if (hp1 != hp0) st->filt.hp1 = (int16_t)hp1;
             if (lp1 != lp0) st->filt.lp1 = (int16_t)lp1;
         }
