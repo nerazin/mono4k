@@ -257,7 +257,7 @@ static const uint16_t RV_LEN[4] = {683, 797, 907, 1031}, RD_LEN[2] = {149, 211};
 #define RV_N 4096u
 static const uint16_t RV_AT[6] = {685, 685 + 799, 685 + 799 + 909, 685 + 799 + 909 + 1033,
                                   685 + 799 + 909 + 1033 + 151, 685 + 799 + 909 + 1033 + 151 + 213};   /* (3790) */
-static int16_t rv_buf[RV_N] POOL;
+static int16_t rv_buf[RV_N] LOW_BUF;
 static const int8_t ADPCM_IDX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
 
 static struct {

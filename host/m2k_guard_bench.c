@@ -337,7 +337,11 @@ static void render_ahead(int *renders)
         last_dt = dt;
         if (since_n++ >= 0) since_sum += dt * 100.0 / BLK_TICKS;   /* (the fade's render left out) */
         advance(dt);
-        pace_rendered(dt);
+        if (neu == 1) pace_rendered(dt);
+        else {  /* Keep the 1.7 reference on its original eight-render average. */
+            ravg = ravg - (ravg >> 3) + (dt >> 3);
+            busy_ticks += dt;
+        }
         ring_w++;
         (*renders)++;
     }
@@ -425,6 +429,17 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-v")) verbose = 1;
         else if (!strcmp(argv[i], "--only")) { while (i + 1 < argc && argv[i + 1][0] != '-' && nonly < NTR) only[nonly++] = argv[++i]; }
     }
+    /* Leave four renders for a fade before the ring runs out. The average
+     * needs to flag a burst within two renders, without speeding up recovery. */
+    ravg = BLK_TICKS * 4 / 5;
+    pace_rendered(BLK_TICKS * 3 / 2);
+    int first = ravg < BLK_TICKS;
+    pace_rendered(BLK_TICKS * 3 / 2);
+    uint32_t peak = ravg;
+    pace_rendered(BLK_TICKS / 2);
+    check(first && peak > BLK_TICKS && ravg == peak - (peak >> 3) + ((BLK_TICKS / 2) >> 3),
+          "detect sustained overload in two renders and keep the original decay");
+    ravg = busy_ticks = 0;
     calibrate();
     printf("the CPU guard on an FM-1 simulated (DENSE's render = its real time; 1 ms frames, 10 strips each)\n");
     printf("  %-10s %-5s %7s %6s %6s %6s %6s %9s %8s %5s %7s %7s  %s\n", "trace", "rule", "shorts", "silent", "tails", "voices", "rests",

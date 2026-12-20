@@ -12,6 +12,7 @@
 #     installer's), the FM-1's update screen (host/upd_screen_draw.c: the app's and the update loader's), every screen (and the text audit: on the tour's frames and a sweep of every
 #     page, machine and knob value, no two texts touch and none is cut), every bank A track, every reference spec and
 #     the power test's loop under ASan + UBSan; any report fails the run
+#     Compare the unrolled FM-1 USB audio path against scalar convolution at all 160 phases.
 #  3b. eight tracks: the host of eight's self-test, screens and text sweep under the sanitizers; its renders of bank A,
 #     DENSE and a pattern of six (--render-hash) the same as the six-track host's
 #  3c. the Move's GRIT and PS1-era reverb (M2K_SPU, host/m2k_spu_test.c): its self-test with no warning and under ASan +
@@ -81,11 +82,11 @@ if clang --target=armv7m-none-eabi -mfloat-abi=soft -ffreestanding -O2 -w -DM2K_
         case "$name" in .text|.rodata*|.data) fl=$((fl + sz)) ;; esac
         case "$name" in .pool) pool=$sz ;; .bss) bss=$sz ;; .low_buf) low=$sz ;; .high_buf) high=$sz ;; esac
     done
-    # LCD canvas, alignment and CPU1 stacks; platform BSS and .data; flash driver and boot records.
+    # LCD canvas, alignment and CPU1 stacks; platform BSS and .data; boot records. The JieLi link checks RAM code separately.
     pool=$(( (pool + 8640 + 31) / 32 * 32 + 8192 )); bss=$((bss + 27136 + 112))
-    low=$((low + 3720)); high=$((high + 76))
-    echo "  FM-1 estimate: pool $pool/344064, RAM $bss/98304, low $low/24576, high $high/15696 B; code and tables $((fl - 659938)) B vs MONO2K 1.13"
-    [ "$pool" -le 344064 ] && [ "$bss" -le 98304 ] && [ "$low" -le 24576 ] && [ "$high" -le 15696 ] ||
+    high=$((high + 76))
+    echo "  FM-1 estimate: pool $pool/331520, RAM $bss/98304, low $low/32256, high $high/15696 B; code and tables $((fl - 659938)) B vs MONO2K 1.13"
+    [ "$pool" -le 331520 ] && [ "$bss" -le 98304 ] && [ "$low" -le 32256 ] && [ "$high" -le 15696 ] ||
         { echo "  the pool or the static RAM is over"; FAIL=1; }
     [ $((fl - 659938)) -le 25960 ] ||
         { echo "  THE IMAGE WILL NOT FIT THE FM-1'S SLOT: about $((fl - 659938 - 25960)) B over (25960 B were free)"; FAIL=1; }
@@ -119,6 +120,11 @@ h1=$("$B/m2k_host_san" --bank-hash 2>/dev/null); h2=$(grep "bank hash" "$B/san.l
 [ -n "$h1" ] && [ "$h1" = "$h2" ] || echo "LINK FAILED: bank A through the cache ($h2) is not the browser's ($h1)" >> "$B/san.log"
 rep=$(grep -E "runtime error|ERROR: AddressSanitizer|SELFTEST FAILED|LINK FAILED|FLASH TEST FAILED|UPDATE SCREEN FAILED|^FAIL|^TEXT " "$B/san.log" | sort | uniq -c)
 if [ -n "$rep" ]; then echo "$rep"; FAIL=1; else echo "  self-test, the FM-1 link, the flash on both chips, the update screen, screens and their text, bank A, $(ls tools/ref/*.spec | wc -l | tr -d ' ') specs, the power loop: clean"; fi
+
+echo "== FM-1 USB audio at 48 kHz"
+# The register header assumes a 32-bit target. Only the audio ring producer runs here.
+clang $SAN -fno-sanitize-recover=all $W -Werror -Wno-int-to-pointer-cast -o "$B/fm1_uac_san" host/fm1_uac_test.c &&
+    "$B/fm1_uac_san" || FAIL=1
 
 echo "== eight tracks (M2K_TRACKS=8, the Move's build)"
 # its self-test (format 21 both ways: the build of six reads its bytes, FMT21; both pack a pattern of six alike), every

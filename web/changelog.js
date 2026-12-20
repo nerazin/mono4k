@@ -7,6 +7,13 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-20", title: "More room for filters and chorus on the FM-1",
+    items: [
+      ["sound", "The FM-1 now runs the same filter and chorus math faster. A filtered saw feeding FX-CHORS played on the test unit with both tracks active. Dense patterns can still run out of time."],
+      ["workflow", "When CPU FULL appears, open GLO > PLAY to see which tracks are resting. REST marks a track, CUT a shortened tail or voice. Knob 2 sets which track should rest first."],
+    ],
+  },
+  {
     date: "2026-12-20", title: "MONO4K brings in the Monomachine filters",
     items: [
       ["sound", "Every track now uses the Monomachine EQ, resonant filters and DIST. Try a short saw with LPQ raised, then turn up DIST. SWAV-ENS now puts its chorus after the filter."],

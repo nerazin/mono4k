@@ -39,13 +39,18 @@ static inline mm_acc mm_long(int32_t hi, uint32_t lo) { return mm_w(hi) | (lo & 
 static inline mm_acc mm_raw(mm_acc a) { return mm_long(mm_hi(a), mm_lo(a)); }
 static inline int32_t mm_sat(mm_acc a)
 {
-    const mm_acc v = a >> 24;
-    return v > MM_ONE ? MM_ONE : v < -MM_ONE - 1 ? -MM_ONE - 1 : (int32_t)v;
+    /* Fits a signed 48-bit word iff its high half fits signed 16 bits.
+     * Keep the unsigned bias and comparison in one register on the FM-1. */
+    const int32_t hi = (int32_t)(a >> 32);
+    if ((uint32_t)hi + 32768u < 65536u) return (int32_t)(a >> 24);
+    return (hi >> 31) ^ MM_ONE;
 }
 static inline mm_acc mm_sat48(mm_acc a)
 {
     const mm_acc top = ((mm_acc)1 << 47) - 1;
-    return a > top ? top : a < -top - 1 ? -top - 1 : a;
+    const int32_t hi = (int32_t)(a >> 32);
+    if ((uint32_t)hi + 32768u < 65536u) return a;
+    return (mm_acc)(hi >> 31) ^ top;
 }
 /* a table packed three bytes a word, low first (tools/gen_mm.c's put3: those read once a block or less) */
 static inline int32_t mm_t3(const uint8_t *t, int i)
@@ -1660,6 +1665,10 @@ static void mm_ch_init(mm_ch_t *h, int32_t del)
     h->fill = MM_CH_LEN / M2K_SUB;
 }
 
+#ifdef M2K_PI32_DSP
+_Static_assert(MM_CH_LEN == 2048 && __builtin_offsetof(mm_ch_line_t, lo) == 4096, "FM-1 tap layout");
+extern int32_t m4k_taps(const mm_ch_line_t *r, const mm_acc *delay, int32_t span, const int32_t *phases);
+#else
 static inline int32_t mm_ch_tap(const mm_ch_line_t *r, mm_acc d, int32_t span, int32_t phase)
 {
     const mm_acc at = d + (mm_mpy(phase, span) >> 8);
@@ -1667,6 +1676,7 @@ static inline int32_t mm_ch_tap(const mm_ch_line_t *r, mm_acc d, int32_t span, i
     const int32_t a = r->hi[j] * 256 + r->lo[j], b = r->hi[k] * 256 + r->lo[k];
     return a + (int32_t)mul_sh(b - a, mm_lo(at), 24);
 }
+#endif
 
 /* DEL DEP SPD MIX FB WID LP INP. The right pair is rotated by WID before making its 120 and 240 degree phases. */
 MM_BLOCK mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
@@ -1712,9 +1722,14 @@ MM_BLOCK mm_ch_block(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p,
                     y = mm_sat(2 * dot(rc >> 4, sn, -(rs >> 4), cs));
                 }
                 const mm_acc a = mm_w(-x) >> 1, b = mm_mpy(0x6ed9ec, y);
+#ifdef M2K_PI32_DSP
+                const int32_t phases[] = {x, mm_sat(a + b), mm_sat(a - b)};
+                const int32_t sum = m4k_taps(&line[c], &d, span >> 4, phases);
+#else
                 const int32_t sum = mm_ch_tap(&line[c], d, span >> 4, x)
                                   + mm_ch_tap(&line[c], d, span >> 4, mm_sat(a + b))
                                   + mm_ch_tap(&line[c], d, span >> 4, mm_sat(a - b));
+#endif
                 wet = mm_sat(mm_mpy(0x2aaaaa, sum));   /* (1/3 x the open gate), truncated before the sum */
             }
             const int32_t dry = mm_sat(mm_mpy(in[c][i], gain) * 4);

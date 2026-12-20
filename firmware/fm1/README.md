@@ -1,4 +1,4 @@
-# MONO2K on the M-VAVE FM-1
+# MONO4K on the M-VAVE FM-1
 
 The FM-1 build: MONO2K's core (`firmware/src`, the same code the browser and the host run) on the open FM-1
 platform. `m2k_fm1.c` is MONO2K's own glue (its pacing of the sound and the screen, the CPU guard's side, in
@@ -20,16 +20,25 @@ package) and, on a Mac, a container runtime that runs linux/amd64 (colima with R
 (`web/installer.html`: Connect, then a package from this computer). `tools/fm1/gen_sense.py` makes
 `gen/sense_tables.h`.
 
-The build checks what Felucca's and CS-1's check: the entry at the XIP address, no code in RAM calling out of it, no
-reference to the chip's ROM, no float or 64-bit division helper (the FM-1 has no FPU and the build no libgcc), no
-64-bit multiply beside a load (the CPU's fault, felucca-bsp docs/CPU.md: the core's are out of line, `M2K_MUL_OUT`), and
-the sizes: the image within the app slot (581 KB), `.data + .bss` within 96 KiB, the pool within 336 KiB.
+The linker checks the 581,564-byte application slot, 96 KiB of static RAM, the large buffer pool and
+the two scratch areas. The firmware uses one contiguous region of executable RAM. Before
+`_dsp_start` the flash routines and the parked worker must run with flash unavailable. The build
+rejects direct calls from this range to any other code. From `_dsp_start` onward the audio routines
+run with flash readable. The entry point, ROM references, stack allocation, forbidden helpers and
+long multiplies near loads are checked on the linked program, including the assembly.
 
 ## How it runs
 
-- Two cores: each 16-sample block the core hands tracks [split, 6) to the second (CS-1's audio worker, its loop in
-  RAM) and renders the rest, then the bus; the split keeps every FX machine with the track it hears and shares the
-  sounding tracks out. `DUAL=0` in the environment builds one core.
+- The stock-clock build uses compact loops and keeps frequently executed audio code in RAM.
+  `m2k_dsp.S` implements the channel filter stages and the three-tap chorus sum. The portable
+  references are in `firmware/src/m2k_filter.c` and `firmware/src/m2k_mm.c`. DSP changes must
+  agree on the output and on the filter history passed to the next block.
+- The application unrolls the stereo 48 kHz USB audio filter in both coefficient directions.
+  Keep all 12 terms in order. The update loader only uses MIDI. The host test
+  `host/fm1_uac_test.c` checks the real ring producer against a scalar convolution.
+- The second core processes the previous block's bus output alongside a set of tracks from the
+  current block. The split keeps each effect with its sources and balances measured render times.
+  `DUAL=0` builds the single-core variant.
 - The core runs in the main loop alone, as it runs in the browser's worklet. The loop renders the sound ahead into a
   ring (six blocks of 128 frames, 17 ms) and the audio interrupt only copies it out, so no interrupt lands inside an
   edit. A pass renders at most half the ring, so a core slower than the sound stutters but never starves the panel
@@ -61,7 +70,7 @@ the sizes: the image within the app slot (581 KB), `.data + .bss` within 96 KiB,
   in a 46 KB working image beside a 46 KB saved one, a blank pattern taking no bytes, so bank A's demos and some 20
   to 30 patterns of one's own fit; a pattern that would not leave room opens no more, and says so. The counts are
   build settings (`M2K_PATTERNS`, `M2K_PAT_SLOTS`, `M2K_PROJECTS`, `M2K_IMG_DATA` in `tools/fm1/build.py`).
-- Key velocity (MONO2K plays every note alike), USB audio stays as the platform has it.
+- Key velocity (MONO2K plays every note alike).
 - MASTER is the FM-1's level pot, not an encoder: a held step's trig type (GRID, a step held, MASTER on the web) is
   set in the browser for now.
 - A save cut short by the power (the header is written last, but the sectors before it are erased as it goes) leaves

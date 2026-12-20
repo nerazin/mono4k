@@ -8,12 +8,14 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
 - Target: JieLi AC791N (a single-precision FPU, by fm1-base's flags, but no libgcc): integer DSP only, so the FM-1,
   the browser and the host render bit for bit alike, **no 64-bit division**, no floats in `firmware/src`.
   Tables come from `tools/gen_tables.py`.
-- **64-bit multiplies only through m2k_core.c's helpers** (`mul_sh`, `mulu_hi`, `mul64_sh`, `dot`, `mul2_q15`): on the
+- **64-bit multiplies only through the out-of-line core helpers** (`mul_sh`, `mulu_hi`, `mul64_sh`, `dot`, `mul2_q15`): on the
   FM-1 a 32 x 32 -> 64-bit multiply inlined beside a load now and then leaves a register a bit off (crashes, garbage:
   felucca-bsp docs/CPU.md), so there (`M2K_MUL_OUT`) they are out of line and use the product at once, and
   `tools/fm1/build.py` fails a build with any 64-bit multiply beside a load (`mul64_check`). A product that provably
   fits 32 bits stays a plain multiply, its range in a comment. (The format conversions at load and `track_place` keep
-  a few inline, clear of loads as the check finds them.)
+  a few inline, clear of loads as the check finds them.) The FM-1's filter and chorus helpers in
+  `firmware/fm1/m2k_dsp.S` follow the same load separation and immediate product use. Keep the instruction
+  check active on both the RAM code and XIP. The assembly only runs with `M2K_PI32_DSP`.
 - Memory: big buffers are `POOL` (Felucca's .pool section on the device). Keep RAM use in mind: delays 96 KB,
   glitch 64 KB, patterns ~31 KB.
 - MONO4K (this fork, nerazin/mono4k; upstream is MONO2K): as close to the Monomachine as the FM-1 allows. A machine
@@ -151,7 +153,7 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     chorus sound. `ch_m4k` and `ch_kit_m4k` convert earlier patterns, locks and sounds on read. No new locks.
     The old positive feedback changes sign, speed tops out near 2 Hz, LP moves to feedback and WID offsets
     the LFOs. The level conversion assumes uncorrelated taps at centre pan. See the README for playing tips.
-  - The FM-1 uses the space between RAM code and debug RAM and between retained records and boot data for
+  - The FM-1 uses low RAM before the debug status word and space between retained records and boot data for
     explicitly initialised buffers. See `app.ld`. Keep LCD DMA idle before reusing `cv_px`. The current six
     frames of each machine icon compress losslessly with one occupancy mask per row. The self-test hashes
     every decoded byte. Keep large DSP functions out of line on the device (`MM_BLOCK`) to bound CPU1 stack use.
@@ -169,7 +171,24 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     uses 566,984 bytes, main RAM 98,032, pool 343,296. Mac instructions per sample on the busier core were
     about 1,685 / 2,617 / 2,968 / 3,394 for A01–A04 and 4,193 for DENSE. Watch CPU on stereo FX and POLY.
     `grd_return_cost` estimates a parked voice's cost after a spike using measured active tracks. The guard
-    bench includes the unscaled A04 stress case. Actual FM-1 load still needs a hardware test.
+    bench includes the unscaled A04 stress case. See the hardware results below.
+- FM-1 performance update on mm-exact. The device build uses -Os with loop unrolling disabled. The compiler
+  puts the flash routines, idle worker and frequently used audio routines in one RAM window (app.ld).
+  Only the code below _dsp_start may run while flash is busy. pat_tmp and rv_buf join LOW_BUF. Do not rely
+  on zero initialisation there. Stock clocks, both cores, no cuts to controls, tables, history or animations.
+  The normal package uses 489,260 B of flash, 98,032 B of main RAM, 331,520 B of pool including CPU1 stacks,
+  32,256 B of low buffers, 14,044 B of high buffers and 12,244 B of RAM code. The worker's longest direct
+  path was estimated at 2,940 B from disassembly. Recheck the real link after any change.
+  - One instrumented FM-1 matched the C reference for 65,536 filter blocks including state, 1,048,576
+    three-tap sums and the first 192 stereo blocks of 39 scenes by checksum with guard action disabled.
+    Normal guard on, saw into FX-CHORS sustained for 90 s with no post-setup underruns. The 24 s factory tests
+    still rested tracks on A01 to A03 and A04 still dropped audio. See README. The guard follows rises faster
+    above 110% and keeps the old decay for the credit estimate. The guard bench preserves 1.7's old averaging.
+  - The app unrolls the 12-tap 48 kHz USB loop. Keep the loader unchanged. With USB audio flowing,
+    saw into FX-CHORS peaked at 93% at 44.1 kHz and 97% at 48 kHz. A minute at 48 kHz gave no rests
+    and one setup underrun. See the README for limits on interpreting the device measurements.
+  - Both wave_check.py and bus_curves.py still differ from the upstream mix. The before/after failure logs
+    matched byte for byte. Do not update the older reference data to hide these differences.
 - Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
   DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
 - The filter build has 881 PASS, 30 XFAIL and 0 FAIL in `regress.py check`. The old tolerances caught three
@@ -187,7 +206,7 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
 - The first JieLi build with FX-CHORS supersedes the earlier estimates. The app uses 559,144 of 581,564 bytes,
   main RAM 97,648 of 98,304, pool including CPU1 stacks 343,296 of 344,064, low RAM 24,200 of 24,576 and high
-  RAM 14,044 of 15,696. The instruction check and simulated update passed. No hardware run yet.
+  RAM 14,044 of 15,696. That build passed the instruction check and simulated update before the hardware tests.
   That chorus build matched 1ef5a2c on the host bus curve test. The filter build changes its source mix
   and master unity. Replaying a fixed mix with matched master gain gave identical ADPC and DRIV hashes.
 

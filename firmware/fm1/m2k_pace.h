@@ -20,7 +20,13 @@ static void pace_guard(uint32_t ahead, uint32_t shorts)
 /* after it: its time */
 static void pace_rendered(uint32_t dt)
 {
-    ravg = ravg - (ravg >> 3) + (dt >> 3);
+    /* A run of long renders can empty six blocks before the normal
+     * average catches up. Follow the rise faster past 110%, then use
+     * the same eight-render decay as the guard's saving estimate. */
+    if (dt > BLK_TICKS * 110u / 100u && dt > ravg)
+        ravg += (dt - ravg) >> 2;
+    else
+        ravg = ravg - (ravg >> 3) + (dt >> 3);
     busy_ticks += dt;
 }
 

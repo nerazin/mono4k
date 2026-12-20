@@ -331,7 +331,9 @@ static void bench_start(int p)
 
 static uint32_t bench_render(void)          /* 2 s of sound: its time as a share of 2 s, % */
 {
-    static int16_t b[BLK * 2u];
+    /* The audio ring is still empty. Both benchmarks can use its unpublished
+     * first block, which render_ahead overwrites before playback. */
+    int16_t *b = ring[0];
     uint32_t f, t = 0, t0;
     for (f = 0; f < 2u * 44100u; f += BLK) {
         t0 = fm1_ticks();
@@ -370,7 +372,7 @@ static void bench(void)
         uint32_t t0, best = 0xFFFFFFFFu, ms = 4000u + i * 400u;
         if (PB[i] >= 0) { m2k_button(PB[i], 1); m2k_button(PB[i], 0); }
         for (k = 0; k < 6u; k++) {
-            static int16_t b[BLK * 2u];
+            int16_t *b = ring[0];
             m2k_render(b, (int)BLK); m2k_render(b, (int)BLK);
             ms += 40u;
             t0 = fm1_ticks();

@@ -457,7 +457,7 @@ static void img_clear(m2k_img_t *im, const char *name)
     m_set(im->len, 0, sizeof im->len);
 }
 
-static m2k_pattern_t pat_tmp POOL;           /* scratch: the factory's blank, an old demo read back */
+static m2k_pattern_t pat_tmp LOW_BUF;           /* scratch: the factory's blank, an old demo read back */
 static void pattern_init_blank(m2k_pattern_t *p);
 
 /* a blank pattern (INIT) packed: in an image it takes no bytes (its length 0), as an empty slot reads */

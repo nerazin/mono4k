@@ -163,7 +163,7 @@ DUAL = 0 if os.environ.get("DUAL") == "0" else 1
 # packed in a 46 KB working image (README: the FM-1 build); the core's 64-bit products out of line (M2K_MUL_OUT,
 # m2k_core.c: the CPU's fault beside loads, mul64_check)
 CORE = ["-DM2K_FW=1", "-DM2K_PATTERNS=64", "-DM2K_PAT_SLOTS=2", "-DM2K_PROJECTS=1", "-DM2K_IMG_DATA=47104",
-        "-DM2K_MUL_OUT=1"]
+        "-DM2K_MUL_OUT=1", "-DM2K_PI32_DSP=1"]
 
 
 def build_app():
@@ -173,17 +173,18 @@ def build_app():
     tc_all(("cc", f"-DDINGHY_DUAL_CORE={DUAL}", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
            ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
            ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
+           ("cc", "-c", FW / "m2k_dsp.S", "-o", OUT / "dsp.o"),
            ("cc", *flags, "-c", FW / "m2k_fm1.c", "-o", OUT / "mono2k.o"),
-           ("cc", *[f for f in CFLAGS if f != "-Os"], "-O2", *CORE, "-Ifirmware/src", "-Ifirmware/gen", "-c",   # the core
-            ROOT / "firmware" / "src" / "m2k_core.c",                                                              # for speed
-            "-o", OUT / "core.o"))
+           # Small loops reduce flash traffic and keep the render and filters in RAM.
+           ("cc", *CFLAGS, "-fno-unroll-loops", *CORE, "-Ifirmware/src", "-Ifirmware/gen", "-c",
+            ROOT / "firmware" / "src" / "m2k_core.c", "-o", OUT / "core.o"))
     undef = tc("common/bin/objdump", "-t", OUT / "mono2k.o") + tc("common/bin/objdump", "-t", OUT / "core.o")
     bad = sorted({m.group(0) for m in BANNED.finditer(undef)})
     if bad:
         raise SystemExit(f"the app needs helpers the FM-1 has not: {', '.join(bad)} (a float or a 64-bit division)")
     elf = OUT / "mono2k.elf"
     tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", "-T", FW / "app.ld", OUT / "crt0.o", OUT / "fm1_vec.o",
-       OUT / "fm1_isr.o", OUT / "mono2k.o", OUT / "core.o", "-o", elf, "-Map", OUT / "mono2k.map")
+       OUT / "fm1_isr.o", OUT / "dsp.o", OUT / "mono2k.o", OUT / "core.o", "-o", elf, "-Map", OUT / "mono2k.map")
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
     *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
@@ -281,16 +282,27 @@ def check(img, syms, dis, rt):
         errors.append(f"_start is not at {APP_XIP:#x}")
     if img[:4] != bytes.fromhex("04818000"):
         errors.append(f"the image starts with {img[:4].hex()}, not the entry stub")
-    rt_calls = []                   # code in RAM runs with the flash off: no calls out of RAM (and calls between XIP
-    for ln in rt.splitlines():      # and RAM are out of a direct call's reach: through a pointer, FL_FAR)
+    # The flash driver and parked worker must stay below _dsp_start.
+    # DSP code uses flash, and only runs while the chip is readable.
+    start, dsp, end = sym("_rt_start"), sym("_dsp_start"), sym("_rt_end")
+    if not 0x01C70F00 == start < dsp < end <= 0x01C74000:
+        errors.append("invalid RAM code layout")
+    for name in ("m4k_eq", "m4k_up", "m4k_lp", "m4k_hp", "m4k_smooth", "m4k_down", "m4k_dc", "m4k_taps"):
+        if not dsp <= sym(name) < end:
+            errors.append(f"{name} must be in the DSP part of .ram_text")
+    rt_calls = []
+    for ln in rt.splitlines():
+        a = LINE.match(ln)
+        if a and int(a.group(1), 16) >= dsp:
+            continue
         mc = re.search(r"\bcall\s+-?\d+\s+<([^:>]*):\s+([0-9a-f]+)\s*>", ln)
         if mc:
-            if not 0x01C00000 <= int(mc.group(2), 16) < sym("_rt_end"):
+            if not start <= int(mc.group(2), 16) < dsp:
                 rt_calls.append(ln)
         elif re.search(r"\bcall\s+-?\d+", ln):
             rt_calls.append(ln)
     if rt_calls:
-        errors.append(f".ram_text calls out of RAM: {rt_calls[:3]}")
+        errors.append(f"call outside flash-safe code: {rt_calls[:3]}")
     for ln in dis.splitlines():     # nothing may call or load an address in the chip's ROM
         mm = LINE.match(ln)
         if not mm:
@@ -310,7 +322,7 @@ def check(img, syms, dis, rt):
         notes.append(f"64-bit multiplies: {n}, none beside a load")
     if sym("fm1_core1_start"):      # two cores: CPU1's code in RAM, its own stacks, its loop calling nothing (CS-1's)
         for name in ("fm1_core1_main", "audio_worker_loop"):
-            if not 0x01C00000 <= sym(name) < sym("_rt_end"):
+            if not start <= sym(name) < dsp:
                 errors.append(f"{name} must be in .ram_text so CPU1 idles with the flash off")
         if sym("_cpu1_stacks_hi") - sym("_cpu1_stacks_lo") != 8192:
             errors.append("CPU1 needs its 4 KiB user + 4 KiB supervisor stacks (.cpu1_stacks)")
@@ -323,8 +335,9 @@ def check(img, syms, dis, rt):
     ram = sym("_bss_end") - 0x01C08000
     pool = max(sym("_pool_end"), sym("_cpu1_stacks_hi")) - 0x01C20000
     notes.append(f"image {len(img)} B of {APP_SLOT}; RAM .data+.bss {ram} B of 98304; "
-                 f"pool including CPU1 stacks {pool} B of 344064")
-    for section, label, base, limit in [("RAM code and low buffers", "_low_buf_end", 0x01C00000, 0x01C06000),
+                 f"pool including CPU1 stacks {pool} B of 331520")
+    for section, label, base, limit in [("low buffers", "_low_buf_end", 0x01C00000, 0x01C07E00),
+                                        ("RAM code", "_rt_end", 0x01C70F00, 0x01C74000),
                                         ("boot records and high buffers", "_high_buf_end", 0x01C7C000, 0x01C7FD50)]:
         end = sym(label)
         notes.append(f"{section} {end - base} B of {limit - base}")
@@ -332,8 +345,8 @@ def check(img, syms, dis, rt):
             errors.append(f"{section}: {label} at {end:#x}, outside {base:#x}..{limit:#x}")
     if ram > 96 * 1024:
         errors.append(f"RAM .data+.bss {ram} B > 96 KiB")
-    if pool > 0x54000:
-        errors.append(f"pool {pool} B > {0x54000} B")
+    if pool > 0x50F00:
+        errors.append(f"pool {pool} B > {0x50F00} B")
     return errors, notes
 
 

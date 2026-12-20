@@ -6,9 +6,9 @@ arithmetic: ported by hand from OS 1.32B's DSP code to fixed-point C and proven 
 emulator (the [mono-*-clap](https://github.com/nerazin) cores). Everything it does not replace is MONO2K's, described
 below.
 
-**Development build for the FM-1.** The JieLi toolchain builds the package and the simulated flash update passes.
-It has yet to run on hardware. Back up your patterns and sounds before trying it. The installer further down
-this page belongs to upstream MONO2K.
+**Development build tested on one FM-1 at the stock clock.** A filtered saw feeding FX-CHORS now plays
+on both tracks. Dense patterns can still lose notes or drop audio. Check **GLO → PLAY** while playing.
+Back up patterns and sounds before installing. The installer further down this page belongs to upstream MONO2K.
 
 ## The machines
 
@@ -28,7 +28,7 @@ values, pitches and trigs (`host/m2k_mm_test.c`).
 | VOX-6 | Exact, consonants and V-SW too | It rests while its track is silent and starts from cleared memory when assigned |
 | FX-RING | Exact | It hears the track before it out of MONO2K's 16-bit chain; EXT is the track before that one (the FM-1 has no audio input) |
 | FX-DYNMX | Exact | It hears the track before it ahead of that track's VOL, as MONO2K's did; the unit hears it after VOL and LEVEL |
-| SID-6581 | MONO2K's model | Tuned by measurement against the unit. An exact port needs a table copied from the OS, about 1,700 instructions a sample and flash that is nearly used up |
+| SID-6581 | MONO2K's model | Tuned by measurement against the unit. An exact port would need permission for a table from the OS and would add significant CPU load |
 | FX-CHORS | Exact | The neighbour supplies 16-bit mid and side before VOL and LEV. The track rests with its amp. |
 | DIGI-WAV | MONO2K's own | Its own wavetables, not the Monomachine's DigiPRO waves |
 | GND-PERC, DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB | MONO2K's own | No Monomachine counterpart |
@@ -106,17 +106,46 @@ The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs also follow the Monomachi
 - Not everything survives: MONO2K's nine shortest decays (under 23 ms) all become the Monomachine's shortest, and
   FX-DYNMX follows a sound's mean power where MONO2K's followed its peaks, so a raw saw is squeezed up to 12 dB less.
 
+## When the FM-1 runs out of time
+
+**CPU FULL** can name the track that rests and the heaviest track. Warnings are limited to one every
+five seconds, with an earlier warning if a cut turns into a rest. Check the full list on the device.
+Tap GLO until PLAY appears (page 6/7). A track marked **REST** skips notes until there is room again.
+It returns on a new trigger. **CUT** marks a shortened release, echo or POLY voice. **DROP** counts
+audio underruns since startup. It can stay at zero while tracks rest.
+
+Knob 2 on PLAY chooses the first track to rest. AUTO protects the track you are editing. T1 through T6
+nominate a track to sacrifice first. NONE keeps whole tracks from resting, so the audio may break up.
+For a saw into FX-CHORS, keep both tracks light. Start with the other tracks silent and add one at a time.
+
 ## What it costs
 
-- **CPU.** The filter adds about 380 host instructions per sample to a held saw and 713 to stereo
-  GND-NOIS. A saw feeding FX-CHORS now costs about 1,937 extra instructions per sample for the effect track.
-  On the dense stress pattern, the busier core went from 3,196 to 4,193 instructions per sample on a Mac.
-  These figures compare builds. The actual FM-1 load needs a hardware test. With many voices or stereo effects,
-  the CPU guard can shorten tails or rest tracks. Its recovery now accounts for a drop in load after a spike.
-- **Memory.** The filter build adds 7,840 bytes of flash and 384 bytes of main RAM over the chorus build.
-  The linked app uses 566,984 of 581,564 bytes and main RAM uses 98,032 of 98,304 bytes. The pool including
-  the worker stacks uses 343,296 of 344,064 bytes. The filter tables are calculated from formulas and packed
-  losslessly. VO-6 shares the cosine table. No controls or animation frames were removed for the filters.
+On one FM-1, all 16 single-machine tests and three tests with a saw feeding an effect ran without
+a rest or a post-setup underrun. Each used a moving filter envelope, resonance, EQ and DIST. Peak
+half-second CPU readings were 34% for the saw, 50% for SWAV-ENS, 60% for VO-6 and 90%, 85% and 67%
+for the saw into FX-CHORS, FX-RING and FX-DYNMX respectively. Settings, routing and timing matter.
+
+| Factory pattern | Tracks that rested in 24 s | Audio underruns after setup |
+| --- | --- | ---: |
+| A01 CIRCUIT | T6 | 0 |
+| A02 TIDE | T5 | 0 |
+| A03 SUSPEND | T5 and T6 | 0 |
+| A04 LANTERN | None, 78 tails shortened | 8 |
+
+These are single runs of a temporary instrumented build with saving and speaker output disabled.
+The harness reinitialises the engine for each test. The underrun column excludes the first 48 blocks
+(about 139 ms at real time). The four runs had one additional underrun each in that window. In the
+six-track DENSE test T2, T4 and T5 rested. The guard follows large load increases faster now.
+
+With the saw and chorus alone, both tracks stayed active for 90 s without USB audio, 23 s
+streaming at 44.1 kHz and 60 s streaming at 48 kHz. Each run had one underrun during setup
+and none later. The busiest core peaked at 91%, 93% and 97% respectively. Use 44.1 kHz for
+more headroom when recording. The 48 kHz resampler still uses all 12 taps.
+
+- **Memory.** The normal image uses 489,260 of 581,564 bytes of flash and 98,032 of 98,304 bytes of
+  main RAM. The pool including worker stacks uses all 331,520 bytes. The flash routines, worker loop and
+  selected audio routines share 12,244 of 12,544 bytes of executable RAM. Reusing the space for buffers
+  at the bottom of RAM preserved all controls, animation frames, patterns and delay lengths.
 - Each FX-capable track has a 12 KiB stereo delay packed at 24 bits. Its memory is shared with that track's
   SWAV-ENS line. The display reuses existing buffers. Each machine has six frames of animation, following
   the earlier space savings that also removed the moving teeth on SWAV-SAW.
@@ -141,7 +170,20 @@ The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs also follow the Monomachi
   all 6,400,000 channel samples matched, along with the checked state and delay memory. This comparison ends
   at the machine output. The surrounding track and mix still follow MONO4K's routing and processing.
 - The FM-1 package passed the compiler's instruction checks and simulated updates on both supported flash chips.
-  Real CPU load, display timing, audio and installation on hardware remain unverified.
+  On hardware the pi32v2 routines matched C for 1,048,576 filter samples including checks of the state
+  after each block, and 1,048,576 three-tap sums. In a separate run with track shedding disabled, the
+  first 24,576 stereo frames of each of 39 tests matched the host render by checksum. Four blocks per
+  test also matched byte for byte. The heaviest patterns ran slower than real time in this comparison.
+  These tests compare the FM-1 with the portable MONO4K code. They do not establish an exact final mix
+  against a Monomachine or test the analog output.
+- The 60 s USB recording of the saw and chorus at 48 kHz matched the portable C render through the
+  original resampler for 2,880,017 consecutive stereo frames. The test build used fixed quarter gain.
+  In separate runs of seven short excerpts per rate, three at 44.1 kHz and three at 48 kHz had an
+  extra 128 frames of silence at the engine rate after the first block during setup. Accounting for
+  those gaps, every frame matched. The host test checks the USB filter on 2,278,218 stereo frames
+  across all 160 phases.
+- The wave-bank check against the older track chain still differs. Both its log and the bus-curve log
+  were identical to the ones from the preceding filter build.
 - The separate bus curve test in `tools/check.sh` still fails against upstream's mix. The source tracks
   now sound different and the master unity correction also changes the measured values. Replaying a fixed
   pre-bus mix with identical master gain through both builds produced matching output hashes at every

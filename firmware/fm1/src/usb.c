@@ -117,7 +117,10 @@ static struct {
 #define RS_H 16u
 _Static_assert(RS_H >= UAC_FIR_N && (RS_H & (RS_H - 1u)) == 0, "the history holds a window");
 static struct {
-    int16_t l[2u * RS_H], r[2u * RS_H];   /* r right after l (the FIR loop reads both from one pointer) */
+    union {
+        struct { int16_t l[2u * RS_H], r[2u * RS_H]; };
+        int16_t lr[4u * RS_H];   /* FIR reads one window across both channels */
+    };
     uint32_t w;                  /* input frames written */
     uint32_t ph;                 /* the next output's phase, 0..159 */
 } rs;
@@ -1066,7 +1069,7 @@ static inline int32_t uac_s16(int32_t v)
  * stays under 2.0: no overflow) */
 static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
 {
-    uint32_t w = ua_w, i, j, k = 0, h = rs.w, ph = rs.ph;
+    uint32_t w = ua_w, i, k = 0, h = rs.w, ph = rs.ph;
     if (UA_N - (w - ua_r) < n + n / 8u + 2u) {         /* nobody reads: drop the block (<= n * 160 / 147 + 1) */
         uac.overruns++;
         return;
@@ -1079,23 +1082,25 @@ static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
         h++;
         s = (h - UAC_FIR_N) & (RS_H - 1u);              /* the window: oldest .. this frame */
         do {
-            const int16_t *x = &rs.l[s];                /* R: x[2 * RS_H] */
+            const int16_t *x = &rs.lr[s];                /* R: x[2 * RS_H] */
             int32_t al = 1 << (UAC_FIR_Q - 1), ar = 1 << (UAC_FIR_Q - 1);
+            /* The FM-1 compiler leaves a loop for each stereo sample at -Os.
+             * Spell out the fixed window so it can schedule independent loads.
+             * Both directions accumulate in the original order. */
+            _Static_assert(UAC_FIR_N == 12, "update the 48 kHz tap count");
+#define UAC_PAIR(i, j) do { int32_t t = c[j]; al += t * x[i]; ar += t * x[(i) + 2u * RS_H]; } while (0)
             if (ph < UAC_FIR_L / 2u) {
                 const int16_t *c = UAC_FIR[ph];
-                for (j = UAC_FIR_N; j; j--, x++) {
-                    int32_t t = *c++;
-                    al += t * x[0];
-                    ar += t * x[2u * RS_H];
-                }
+                UAC_PAIR(0, 0); UAC_PAIR(1, 1); UAC_PAIR(2, 2); UAC_PAIR(3, 3);
+                UAC_PAIR(4, 4); UAC_PAIR(5, 5); UAC_PAIR(6, 6); UAC_PAIR(7, 7);
+                UAC_PAIR(8, 8); UAC_PAIR(9, 9); UAC_PAIR(10, 10); UAC_PAIR(11, 11);
             } else {
-                const int16_t *c = &UAC_FIR[UAC_FIR_L - 1u - ph][UAC_FIR_N - 1u];
-                for (j = UAC_FIR_N; j; j--, x++) {
-                    int32_t t = *c--;
-                    al += t * x[0];
-                    ar += t * x[2u * RS_H];
-                }
+                const int16_t *c = UAC_FIR[UAC_FIR_L - 1u - ph];
+                UAC_PAIR(0, 11); UAC_PAIR(1, 10); UAC_PAIR(2, 9); UAC_PAIR(3, 8);
+                UAC_PAIR(4, 7); UAC_PAIR(5, 6); UAC_PAIR(6, 5); UAC_PAIR(7, 4);
+                UAC_PAIR(8, 3); UAC_PAIR(9, 2); UAC_PAIR(10, 1); UAC_PAIR(11, 0);
             }
+#undef UAC_PAIR
             ua_ring[(w + k++) & (UA_N - 1u)] = (uint32_t)(uint16_t)uac_s16(al >> UAC_FIR_Q) |
                                                (uint32_t)(uint16_t)uac_s16(ar >> UAC_FIR_Q) << 16;
             ph += UAC_FIR_M;

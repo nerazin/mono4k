@@ -61,7 +61,7 @@ static inline int32_t mm_recip(uint32_t d, int n)
     return (int32_t)(((0x80000000u / d) << n) + ((0x80000000u % d) << n) / d);
 }
 
-static void mm_eq(mm_filter_t *s, int32_t eqf8, int32_t eqg8)
+MM_BLOCK mm_eq(mm_filter_t *s, int32_t eqf8, int32_t eqg8)
 {
     const int f = (eqf8 * 1199) >> 15, g = eqg8 >> 8;
     if (s->eqf == f && s->eqg == g && s->eq[2]) return;
@@ -148,7 +148,7 @@ static void mm_ramp16(int32_t *r, int32_t *last, int32_t to)
 }
 
 /* Machine-dependent headroom. Form the reciprocal at compile time. */
-static void mm_coeff(mm_filter_t *s, mm_coeff_t *k, int machine, int hp, int lp, int32_t hq8,
+MM_BLOCK mm_coeff(mm_filter_t *s, mm_coeff_t *k, int machine, int hp, int lp, int32_t hq8,
                      int32_t lq8, int32_t dist8)
 {
     int32_t room, reciprocal;
@@ -177,6 +177,46 @@ static void mm_coeff(mm_filter_t *s, mm_coeff_t *k, int machine, int hp, int lp,
     mm_ramp16(k->c, &s->c, (2 * MM_ONE - t) >> 1);
 }
 
+#ifdef M2K_PI32_DSP
+/* The FM-1's out-of-line multiply helpers use the same coefficient pairs,
+ * state and rounding as mm_channel below. The portable core remains the reference. */
+extern void m4k_eq(mm_fchan_t *s, const int32_t *eq, const int32_t *in, int32_t *out);
+extern void m4k_up(const int32_t *e, int32_t *u);
+extern void m4k_lp(mm_acc *s, const mm_pair_t *p, const int32_t *u, int32_t *out);
+extern void m4k_hp(mm_acc *s, const mm_pair_t *p, int32_t *z, int32_t clip);
+extern void m4k_smooth(mm_acc *s, const int32_t *f, const int32_t *z, int32_t *out);
+extern void m4k_down(const int32_t *u, int32_t *out);
+extern void m4k_dc(mm_acc *s, const int32_t *t, int32_t *prev, int32_t *io);
+
+_Static_assert(sizeof(mm_pair_t) == 12 && __builtin_offsetof(mm_fchan_t, ap) == 8 &&
+               __builtin_offsetof(mm_coeff_t, g) == __builtin_offsetof(mm_coeff_t, f) + 64 &&
+               __builtin_offsetof(mm_coeff_t, c) == __builtin_offsetof(mm_coeff_t, t) + 64,
+               "FM-1 filter layout");
+
+MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32_t *io)
+{
+    int32_t e[19], z[34], u[37];
+    m_cpy(e, s->up, sizeof s->up);
+    m4k_eq(s, eq, io, e + 3);
+    m_cpy(s->up, e + 16, sizeof s->up);
+    m4k_up(e, u);
+    z[0] = s->hp_in[0]; z[1] = s->hp_in[1];
+    m4k_lp(s->lp, k->lp, u, z + 2);
+    s->hp_in[0] = z[32]; s->hp_in[1] = z[33];
+    m4k_hp(s->hp, k->hp, z, k->clip);
+    m_cpy(u, s->down, sizeof s->down);
+    m4k_smooth(s->smooth, k->f, z, u + 5);
+    m_cpy(s->down, u + 32, sizeof s->down);
+    m4k_down(u, io);
+    for (int j = 0; j < 2; j++) {
+        m4k_dc(&s->dc[j], k->t, &s->prev[j], io);
+        s->lp[j] = mm_sat48(s->lp[j]);
+        s->hp[j] = mm_sat48(s->hp[j]);
+        s->smooth[j] = mm_sat48(s->smooth[j]);
+        s->dc[j] = mm_sat48(s->dc[j]);
+    }
+}
+#else
 /* Hot path. The filter accumulators fit 56 bits. Keep the 24 low bits across updates
  * and limit the feedback reads separately. LP's driven state can wrap before the store. */
 static inline int32_t mm_limit(int32_t v)
@@ -267,6 +307,7 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
         s->prev[j] = prev;
     }
 }
+#endif
 
 MM_BLOCK mm_filter(mm_filter_t *s, int machine, int hp, int lp, int32_t hq8, int32_t lq8,
                    int32_t dist8, int32_t eqf8, int32_t eqg8, int32_t *left, int32_t *right)
