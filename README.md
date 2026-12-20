@@ -112,7 +112,7 @@ The amp's ATCK HOLD DEC REL and FX-DYNMX's eight knobs also follow the Monomachi
 five seconds, with an earlier warning if a cut turns into a rest. Check the full list on the device.
 Tap GLO until PLAY appears (page 6/7). A track marked **REST** skips notes until there is room again.
 It returns on a new trigger. **CUT** marks a shortened release, echo or POLY voice. **DROP** counts
-audio underruns since startup. It can stay at zero while tracks rest.
+render-ring underruns since startup. It can stay at zero while tracks rest.
 
 Knob 2 on PLAY chooses the first track to rest. AUTO protects the track you are editing. T1 through T6
 nominate a track to sacrifice first. NONE keeps whole tracks from resting, so the audio may break up.
@@ -121,11 +121,11 @@ For a saw into FX-CHORS, keep both tracks light. Start with the other tracks sil
 ## What it costs
 
 On one FM-1, all 16 single-machine tests and three tests with a saw feeding an effect ran without
-a rest or a post-setup underrun. Each used a moving filter envelope, resonance, EQ and DIST. Peak
+a rest or a post-setup render-ring underrun. Each used a moving filter envelope, resonance, EQ and DIST. Peak
 half-second CPU readings were 34% for the saw, 50% for SWAV-ENS, 60% for VO-6 and 90%, 85% and 67%
 for the saw into FX-CHORS, FX-RING and FX-DYNMX respectively. Settings, routing and timing matter.
 
-| Factory pattern | Tracks that rested in 24 s | Audio underruns after setup |
+| Factory pattern | Tracks that rested in 24 s | Render-ring underruns after setup |
 | --- | --- | ---: |
 | A01 CIRCUIT | T6 | 0 |
 | A02 TIDE | T5 | 0 |
@@ -133,14 +133,16 @@ for the saw into FX-CHORS, FX-RING and FX-DYNMX respectively. Settings, routing 
 | A04 LANTERN | None, 78 tails shortened | 8 |
 
 These are single runs of a temporary instrumented build with saving and speaker output disabled.
-The harness reinitialises the engine for each test. The underrun column excludes the first 48 blocks
-(about 139 ms at real time). The four runs had one additional underrun each in that window. In the
-six-track DENSE test T2, T4 and T5 rested. The guard follows large load increases faster now.
+The harness reinitialises the engine for each test. The render-ring count excludes the first 48 blocks
+(about 139 ms at real time). Each of the four runs had one additional ring underrun in that window.
+USB streaming was off for these factory-pattern runs. In the six-track DENSE test T2, T4 and T5 rested.
+The guard follows large load increases faster now.
 
 With the saw and chorus alone, both tracks stayed active for 90 s without USB audio, 23 s
-streaming at 44.1 kHz and 60 s streaming at 48 kHz. Each run had one underrun during setup
-and none later. The busiest core peaked at 91%, 93% and 97% respectively. Use 44.1 kHz for
-more headroom when recording. The 48 kHz resampler still uses all 12 taps.
+streaming at 44.1 kHz and 60 s streaming at 48 kHz. The core's render-ring counter recorded one
+setup-time event per run and none after the first 48 blocks. The USB packet counters stayed at zero
+on both USB-streamed runs. The busiest core peaked at 91%, 93% and 97% respectively. Use 44.1 kHz
+for more headroom when recording. The 48 kHz resampler still uses all 12 taps.
 
 - **Memory.** The normal image uses 489,260 of 581,564 bytes of flash and 98,032 of 98,304 bytes of
   main RAM. The pool including worker stacks uses all 331,520 bytes. The flash routines, worker loop and
