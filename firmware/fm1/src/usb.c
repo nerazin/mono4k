@@ -163,7 +163,7 @@ static volatile uint32_t so_w, so_r;
 static uint32_t midi_in_q[MQ], midi_out_q[MQ];
 static volatile uint32_t mi_w, mi_r, mo_w, mo_r;
 #ifndef FELUCCA_LOADER
-#define MIDI_TRS 1u             /* the cable the TRS jack's messages carry in midi_in_q (midi_uart.c), USB's 0: MONO2K
+#define MIDI_TRS 1u             /* the cable the TRS jack's messages carry in midi_in_q (midi_uart.c), USB's 0: MONO4K
                                  * takes the clock and the notes from either or both (midi_get) */
 #endif
 static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
@@ -277,9 +277,9 @@ static const uint8_t STR1[] = {42, 3, 'H', 0, 0xFC, 0, 'g', 0, 'e', 0, 'l', 0, '
                                'n', 0, 's', 0, 't', 0, 'r', 0, 'u', 0, 'm', 0, 'e', 0, 'n', 0, 't', 0, 's', 0};
 static const uint8_t STR2[] = {30, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c', 0, 'a', 0, ' ', 0, 'U', 0, 'p', 0,
                                'd', 0, 'a', 0, 't', 0, 'e', 0};
-#else                      /* MONO2K's own; "FM-1" in the port's name, so the hub's installer probes it */
+#else                      /* MONO4K's own; "FM-1" in the port's name, so the hub's installer probes it */
 static const uint8_t STR1[] = {22, 3, 'S', 0, 'e', 0, 'q', 0, 'u', 0, 'e', 0, 'n', 0, 'c', 0, 'i', 0, 's', 0, 't', 0};
-static const uint8_t STR2[] = {24, 3, 'M', 0, 'O', 0, 'N', 0, 'O', 0, '2', 0, 'K', 0, ' ', 0, 'F', 0, 'M', 0, '-', 0,
+static const uint8_t STR2[] = {24, 3, 'M', 0, 'O', 0, 'N', 0, 'O', 0, '4', 0, 'K', 0, ' ', 0, 'F', 0, 'M', 0, '-', 0,
                                '1', 0};
 #endif
 
@@ -735,7 +735,7 @@ static void sysex_byte(uint8_t b)
 }
 
 #ifndef FELUCCA_LOADER
-/* the clock and transport (F8 FA FB FC) into the MIDI ring, however a packet carries them (MONO2K; the
+/* the clock and transport (F8 FA FB FC) into the MIDI ring, however a packet carries them (MONO4K; the
  * update loader is built as Felucca's, untouched) */
 static void midi_in_rt(uint32_t b)
 {
@@ -749,7 +749,7 @@ static void midi_in_rt(uint32_t b)
 
 /* one USB-MIDI event packet: SysEx bytes to sysex_byte, channel voice messages and the clock /
  * transport realtime ones to the MIDI ring; a malformed packet (status not matching its CIN, a data
- * byte with bit 7) is ignored (after Felucca 1.0). MONO2K: realtime is taken from a single-byte packet of
+ * byte with bit 7) is ignored (after Felucca 1.0). MONO4K: realtime is taken from a single-byte packet of
  * either CIN (0xF as the spec has it, 0x5 as some hosts send it) and from inside SysEx packets, where MIDI
  * lets it interleave (it was dropped: a sequencer's clock and start never arrived); the song position (F2,
  * CIN 3) reaches the core, which sets where a continue starts */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K in the browser: the firmware's core, unchanged, with a few exports for the AudioWorklet and the page.
+/* MONO4K in the browser: the firmware's core, unchanged, with a few exports for the AudioWorklet and the page.
  * web/build.sh compiles it to web/m2k.wasm. */
 #include "../firmware/src/m2k_core.c"
 
@@ -56,7 +56,7 @@ EXPORT const char *w_kname(int page, int sub, int m, int k)
 }
 
 /* the patch editor: the open pattern's tracks read and set as the panel sets them (kept, dirty, saved with the store),
- * each value formatted as the screen shows it, its range, and the Monomachine's CC for it (-1 for MONO2K's own) */
+ * each value formatted as the screen shows it, its range, and the Monomachine's CC for it (-1 for MONO4K's own) */
 EXPORT int w_cur_pattern(void) { return cur_pat; }
 EXPORT int w_machine_of(int t) { return pat[cur_pat].machine[t % M2K_TRACKS]; }
 EXPORT const uint8_t *w_kit(int t) { return pat[cur_pat].kit[t % M2K_TRACKS]; }

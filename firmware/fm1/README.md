@@ -1,6 +1,6 @@
 # MONO4K on the M-VAVE FM-1
 
-The FM-1 build: MONO2K's core (`firmware/src`, the same code the browser and the host run) on the open FM-1
+The FM-1 build: MONO4K's core (`firmware/src`, the same code the browser and the host run) on the open FM-1
 platform. `m2k_fm1.c` is MONO2K's own glue (its pacing of the sound and the screen, the CPU guard's side, in
 `m2k_pace.h`, which the host's guard bench runs too); everything else here is the platform, taken from CS-1 (which stands on
 Dinghy, SLOOP and Felucca) with the few changes listed below.
@@ -8,15 +8,15 @@ Dinghy, SLOOP and Felucca) with the few changes listed below.
 ## Build
 
 ```bash
-.venv/bin/python tools/fm1/build.py            # build/fm1/mono2k.fwsc, identity FM-1_980
-.venv/bin/python tools/fm1/build.py --diag     # build/fm1/mono2k-test.fwsc: a load meter along the screen's top
-.venv/bin/python tools/fm1/build.py --release 0.1   # build/fm1/mono2k-0.1.fwsc, version 0.1, identity FM-1_980
+.venv/bin/python tools/fm1/build.py            # build/fm1/mono4k.fwsc, identity FM-1_980
+.venv/bin/python tools/fm1/build.py --diag     # build/fm1/mono4k-test.fwsc: a load meter along the screen's top
+.venv/bin/python tools/fm1/build.py --release 0.1   # build/fm1/mono4k-0.1.fwsc, version 0.1, identity FM-1_980
 ```
 
 It needs JieLi's Linux toolchain (clang 4.0.1 for pi32v2) in `~/.jieli/toolchain` (`JIELI_TOOLCHAIN`), the JieLi
 AC79 SDK (`AC79NN_SDK_V1.2.1_2023-12-13`) in `~/fw-AC79_AIoT_SDK` (`AC79_SDK`; three of its files go into the
 package) and, on a Mac, a container runtime that runs linux/amd64 (colima with Rosetta: `colima start --vm-type vz
---vz-rosetta`; `DOCKER_CONFIG` defaults to `~/.jieli/docker`). Install a package with the site's installer
+--vz-rosetta`; `DOCKER_CONFIG` defaults to `~/.jieli/docker`). The development build reports MONO4K 0.0. Install a package with the site's installer
 (`web/installer.html`: Connect, then a package from this computer). `tools/fm1/gen_sense.py` makes
 `gen/sense_tables.h`.
 

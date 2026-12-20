@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The change log the manual shows (manual.html#changelog): one entry per update pushed, newest first, each line
-// under one of the kinds below. Plain text: what changed for whoever plays MONO2K, not how.
+// under one of the kinds below. Plain text: what changed for whoever plays MONO4K, not how.
 window.M2K_KINDS = {
   machines: "Machines", sound: "Sound", sequencer: "Sequencer", workflow: "Workflow",
   patterns: "Patterns", screen: "Screen", web: "Website", fixes: "Fixes",
 };
 window.M2K_CHANGES = [
+  {
+    date: "2026-12-20", title: "MONO4K on the FM-1 and in the browser",
+    items: [
+      ["screen", "The startup logo, update screens and USB device name now say MONO4K. The original 32-wave bank is labelled M4K."],
+      ["web", "The emulator, patch editor and installer use the same name. Existing saves and MIDI settings still load."],
+    ],
+  },
   {
     date: "2026-12-20", title: "More room for chorus on the FM-1",
     items: [

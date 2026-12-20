@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-/* MONO2K on the Move, playable in the browser: an original flat drawing of the Move's layout (its controls where the
- * device has them) running MONO2K's Move build, the same controller, screen, LEDs and samples as on the Move.
+/* MONO4K on the Move, playable in the browser: an original flat drawing of the Move's layout (its controls where the
+ * device has them) running MONO4K's Move build, the same controller, screen, LEDs and samples as on the Move.
  *
  * Embed (the Move home is web/move/index.html, beside this file):
  *   <div id="move-gear"></div>
- *   <script src="gear.js?v=6"></script>
+ *   <script src="gear.js?v=27"></script>
  *   <script>MoveGear.init(document.getElementById("move-gear"));</script>
  * MoveGear.init(el, opts) builds the drawing into el and returns { start, mute }. opts (all optional):
  *   bar: false       no line under the drawing (the control under the pointer, the keys, the sound toggle)
@@ -12,7 +12,7 @@
  * It loads, from this script's folder and with their own ?v=: gear.css, gear-worklet.js (the AudioWorklet) and
  * m2k_move.wasm (web/build.sh: web/move/m2k_move_web.c on the Move's glue, move/m2k_move_glue.c).
  * The sound starts on the first press (a browser's rule); before it the screen shows the power-on frame. Nothing is
- * saved: each visit opens bank A. MONO2K plays on its own clock here (INT): Play just plays.
+ * saved: each visit opens bank A. MONO4K plays on its own clock here (INT): Play just plays.
  *
  * Mouse and touch: pads and steps press and hold (a pad's velocity from where it is pressed, higher louder); knobs
  * drag up and down or scroll, a hover is a touch; the jog turns by drag or scroll, a click presses it; Shift, Copy and
@@ -20,7 +20,7 @@
  * piano's white keys), W..O the row over it, Z / X Down / Up, Space Play, Shift Shift. */
 window.MoveGear = (() => {
   "use strict";
-  const V = { css: 4, worklet: 1, wasm: 21 };      /* bump with each changed file (the site's ?v= rule) */
+  const V = { css: 5, worklet: 2, wasm: 22 };      /* bump with each changed file (the site's ?v= rule) */
   const BASE = (() => {
     const s = document.currentScript && document.currentScript.src;
     return s ? s.replace(/[^/]*$/, "") : "";
@@ -43,8 +43,8 @@ window.MoveGear = (() => {
   const JOG = { x: LX + LW / 2, y: (rowC(0) + rowC(1)) / 2, r: 54 };
   const VOL = { x: FX + FW / 2 + 18, y: KNOB_Y, r: 29 };
 
-  /* the Move's buttons: CC, where, its picture; lit: a white LED's brightness from MONO2K (MV_BTN_CC's slot), "rec"
-   * and Sample the palette, "play" MONO2K's transport, "shift" this page's own, 0 none (the host's) */
+  /* the Move's buttons: CC, where, its picture; lit: a white LED's brightness from MONO4K (MV_BTN_CC's slot), "rec"
+   * and Sample the palette, "play" MONO4K's transport, "shift" this page's own, 0 none (the host's) */
   const BTN_SLOT = { 86: 0, 88: 1, 56: 2, 60: 3, 119: 4, 62: 5, 63: 6, 55: 7, 54: 8, 50: 9, 58: 10, 118: 11, 52: 12 };
   const BUTTONS = [
     { cc: 51, x: JOG.x - 32, y: rowC(2), r: 21, ic: "back", name: "Back" },
@@ -65,7 +65,7 @@ window.MoveGear = (() => {
     { cc: 63, x: FX + FW / 2 + 31, y: SY, r: 11.5, ic: "right", name: "Right · the bars · Shift: the bank" },
   ];
 
-  /* MONO2K's pad map (move/screen/m2k_screen.h MS_PAD_PAGE, README's table) and PERFORM's keys (m2k_move_ui.c) */
+  /* MONO4K's pad map (move/screen/m2k_screen.h MS_PAD_PAGE, README's table) and PERFORM's keys (m2k_move_ui.c) */
   const PAGE_PADS = ["HOME", "TRK", "PAT", "GRID", "MIX", "GLO", "SOUNDS", "PERFORM",
                      "SYN", "AMP", "FILT", "EFX", "DSTR", "LFO1", "LFO2", "LFO3"];
   const KEY_NOTE = ["C", "D", "E", "F", "G", "A", "B", "C", "C#", "D#", "", "F#", "G#", "A#", "", ""];
@@ -94,7 +94,7 @@ window.MoveGear = (() => {
   const white = (b) => (b > 0 ? "rgb(" + Array(3).fill(Math.round(90 + 165 * Math.pow(Math.min(1, b / 124), 0.7))).join(",") + ")" : null);
   const FAM = [lit[3], lit[16], lit[26], "#9a9a9a"];   /* the page's family: the sound orange, the rest azure, functions magenta */
 
-  /* the buttons' pictures, MONO2K's own, on a 16 x 16 grid in 1.5 px strokes */
+  /* the buttons' pictures, MONO4K's own, on a 16 x 16 grid in 1.5 px strokes */
   const ICON = {
     back: "M7.5 4 3.5 8l4 4M3.5 8H12.5",
     menu: "M3.5 5h9M3.5 8h9M3.5 11h9",
@@ -148,7 +148,7 @@ window.MoveGear = (() => {
     root.classList.add("mg");
     root.tabIndex = 0;
     root.setAttribute("role", "application");
-    root.setAttribute("aria-label", "MONO2K on the Move, playable: pads, steps, knobs and buttons");
+    root.setAttribute("aria-label", "MONO4K on the Move, playable: pads, steps, knobs and buttons");
     const zoom = document.createElement("canvas");
     zoom.className = "mg__zoom";
     zoom.setAttribute("aria-hidden", "true");
@@ -468,7 +468,7 @@ window.MoveGear = (() => {
         ic.style.stroke = col || ""; if (ic.classList.contains("mg-btn__icon--fill")) ic.style.fill = col || "";
       }
       const st = f.st, ps = shown.st;
-      if (!ps || ps[0] !== st[0]) {                    /* Play: MONO2K's transport (Move keeps its own LED) */
+      if (!ps || ps[0] !== st[0]) {                    /* Play: MONO4K's transport (Move keeps its own LED) */
         const ic = ctl["btn:85"].icon, col = st[0] ? lit[11] : white(16);
         ic.style.fill = ic.style.stroke = col;
       }
@@ -646,7 +646,7 @@ window.MoveGear = (() => {
     }
 
     /* the knob's feel: a range's steps from the drag's pixels by its speed (slow fine, a flick fast), a short list an
-     * option a stretch, the tempo (whole BPM here: MONO2K's own clock) as a list a little quicker */
+     * option a stretch, the tempo (whole BPM here: MONO4K's own clock) as a list a little quicker */
     const kstate = Array.from({ length: 8 }, () => ({ acc: 0, last: 0 }));
     function turn(k, px, speed, h) {
       const st = last && last.st, kk = st ? st[16 + k] : 0;

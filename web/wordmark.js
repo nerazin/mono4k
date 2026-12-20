@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The hero's wordmark, on both homes (the FM-1's and the Move's): MONO2K's logotype (panel.js's LOGO) filled across
+// The hero's wordmark, on both homes (the FM-1's and the Move's): MONO4K's logotype (panel.js's LOGO) filled across
 // the grid at the cells' resolution and dithered, alive. M2K_WORDMARK(canvas) draws it, keeps it drawn (resize, the
 // theme), and returns { draw, listen }: draw() again for a new theme, listen(analyser) to kick on the music's hits.
 window.M2K_WORDMARK = (wm) => {
@@ -26,7 +26,7 @@ window.M2K_WORDMARK = (wm) => {
     const cssW = wm.parentElement.clientWidth - 32;
     const cell = cssW > 900 ? 4 : 3;
     const W = Math.max(60, Math.floor(cssW / cell));
-    /* the logotype (mono2k_handoff/brand), filled across the grid at the cells' resolution, then dithered per frame */
+    /* the logotype from panel.js, filled across the grid at the cells' resolution, then dithered per frame */
     const off = document.createElement("canvas");
     const g = off.getContext("2d");
     const L = window.M2K_PANEL.LOGO;

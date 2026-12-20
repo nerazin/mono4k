@@ -2301,8 +2301,8 @@ static int selftest(void)
             int three = nsub(PG_SYN) == 4 && knob_param(PG_SYN, 2, 0) == P_WBNK && knob_param(PG_SYN, 3, 0) == SETTING(18);
             ui.trk = 0;                                               /* T1: GND-SIN */
             int two = nsub(PG_SYN) == 3 && knob_param(PG_SYN, 2, 0) == SETTING(18) && knob_param(PG_SYN, 2, 2) == SETTING(20);
-            CHECK(wt >= 0 && three && two && !strcmp(v1, "M2K") && !strcmp(v2, "M64") && !strcmp(n2, "OS06") && strcmp(n1, n2),
-                  "ui: a wave machine's SYN has a BANK page (M2K / M64) before SND, its WAVE named from the bank; the others SND");
+            CHECK(wt >= 0 && three && two && !strcmp(v1, "M4K") && !strcmp(v2, "M64") && !strcmp(n2, "OS06") && strcmp(n1, n2),
+                  "ui: a wave machine's SYN has a BANK page (M4K / M64) before SND, its WAVE named from the bank; the others SND");
             m2k_init(7);
         }
         /* the owner's 64 as DIGI-WAV plays them, C4 held a second: the machine's own output (before the chain) stays in

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K on the Move, the playable drawing (gear.js). A dark, flat object in both of the site's themes, so its LEDs read
+/* MONO4K on the Move, the playable drawing (gear.js). A dark, flat object in both of the site's themes, so its LEDs read
  * as lights; the line under it in the site's ink and label type. Its own names (.mg*), nothing of style.css changed;
  * the site's tokens used where it has them (--ink, --paper, --text), with fallbacks so it stands alone. */
 .mg {

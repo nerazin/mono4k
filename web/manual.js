@@ -7,7 +7,7 @@
   "use strict";
   const BASE = new URL(".", (document.currentScript && document.currentScript.src) || location.href);
   const at = (f) => new URL(f, BASE).href;
-  const TITLE = document.title;                     /* "MONO2K Manual", "MONO2K Move Manual" */
+  const TITLE = document.title;                     /* "MONO4K Manual", "MONO4K Move Manual" */
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const css = () => getComputedStyle(document.documentElement);
@@ -100,7 +100,7 @@
     const im = shots.get(n);
     if (im.complete) drawScreen(cv); else im.addEventListener("load", () => drawScreen(cv));
     cv.setAttribute("role", "img");
-    cv.setAttribute("aria-label", (cv.parentElement.querySelector("figcaption") || {}).textContent || "MONO2K's screen");
+    cv.setAttribute("aria-label", (cv.parentElement.querySelector("figcaption") || {}).textContent || "MONO4K's screen");
   });
 
   // ------------------------------------------------------------------------------------------- the FM-1
@@ -111,7 +111,7 @@
     const s = document.createElementNS(NS, "svg");
     s.setAttribute("viewBox", "0 0 904 566");
     s.setAttribute("role", "img");
-    s.setAttribute("aria-label", "The FM-1's panel: the screen, eight knobs, fourteen buttons and twenty-seven keys, with what MONO2K puts on each");
+    s.setAttribute("aria-label", "The FM-1's panel: the screen, eight knobs, fourteen buttons and twenty-seven keys, with what MONO4K puts on each");
     const el = (tag, a, p = s) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
     const L = { fill: "none", stroke: "currentColor", "stroke-width": 1.5 };
     const t = (x, y, str, size, a = {}) => Object.assign(el("text", { x, y, "font-size": size, "text-anchor": "middle", "font-weight": 700, "letter-spacing": "0.04em", fill: "currentColor", ...a }), { textContent: str });
@@ -150,9 +150,9 @@
 
   // ------------------------------------------------------------------------------------ from the firmware
   const MACH_TEXT = {
-    "GND-SIN": "The Monomachine's sine, TUNE on H, and MONO2K's own around it: a wavefold, a sub an octave down, noise, a pitch drop (depth and time) for kicks, a click, a second harmonic. Kicks, subs, bells.",
+    "GND-SIN": "The Monomachine's sine, TUNE on H, and MONO4K's own around it: a wavefold, a sub an octave down, noise, a pitch drop (depth and time) for kicks, a click, a second harmonic. Kicks, subs, bells.",
     "GND-NOIS": "The Monomachine's noise: RED colours it from white through pink to red, ST adds a second noise, STON spreads it across the stereo. Hats, snares' noise, air.",
-    "GND-PERC": "MONO2K's own noise percussion: a colour, sample and hold, a metal mix and its spread, a pitch drop and grit. Snares, claps, metal hits.",
+    "GND-PERC": "MONO4K's own noise percussion: a colour, sample and hold, a metal mix and its spread, a pitch drop and grit. Snares, claps, metal hits.",
     "SID-6581": "After the chip: its pulse width and the width's sweep, a wave (triangle, saw, pulse, their mix, noise), and ring, sync or both from a frequency of its own or the pitch of the track before. Chip leads and basses.",
     "FM+STAT": "Two operators on the Monomachine's page: each ratio on its 24 steps, the first with a fine tune, a depth or a depth falling from the trig, and feedback; the second's depth; a tone. Bells, keys, glass.",
     "FM+PAR": "Three modulators side by side on one carrier, each a ratio on 24 steps and a depth, static or falling from the trig; a tone. The Monomachine's metal: plucky operators into FX-CHORUS.",
@@ -160,7 +160,7 @@
     "SWAV-SAW": "A supersaw: the unison's level and width, an extended pair, drift, a square an octave down and sines one and two octaves down. Big basses and leads.",
     "SWAV-PUL": "A pulse with its unison, subs, its width and the width's sweep.",
     "SWAV-ENS": "An ensemble: three more voices at their intervals over the note, a wave, a pulse width, a chorus and its width. Chords, pads and stabs on one track.",
-    "DIGI-WAV": "MONO2K's own wavetables: a wave, scanning through the bank and its speed, sync, bits, detune, a second wave mixed in, stepped scanning.",
+    "DIGI-WAV": "MONO4K's own wavetables: a wave, scanning through the bank and its speed, sync, bits, detune, a second wave mixed in, stepped scanning.",
     "VOX-6": "The Monomachine's VO-6: a formant voice. VOC1 sets the first formant, VOC2 the second (together, the vowel), VOIC whispers it, and its level holds itself as the Monomachine's does. CONS puts one of twenty consonants in front of the vowel at each trig, CLEN its length, CVOL its level; V-SW cuts the vowel after it. The Monomachine's own arithmetic.",
     "FX-CHORS": "Three moving delays per side on the track before. WID offsets the two sweeps. FB turns up negative feedback, and LP darkens the repeats. Try a short DEL and high FB on FM+PAR for a metallic ring.",
     "FX-RING": "An FX machine: the track before (after its VOL and LEV) ring-modulated by a carrier on the note, a sine through a triangle to a square by WAVE; INP drives it into a clip of its own; EXT takes the carrier from the track before that instead. As the Monomachine's RINGMOD, measured.",
@@ -172,7 +172,7 @@
   };
   const cstr = (x, p) => { const m = new Uint8Array(x.memory.buffer); let s = ""; while (m[p]) s += String.fromCharCode(m[p++]); return s; };
   async function firmware() {
-    const r = await fetch(at("m2k.wasm?v=133"));
+    const r = await fetch(at("m2k.wasm?v=134"));
     const x = new WebAssembly.Instance(new WebAssembly.Module(await r.arrayBuffer()), {}).exports;
     if (x._initialize) x._initialize();
     x.w_init(2000);

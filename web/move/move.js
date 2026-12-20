@@ -208,7 +208,7 @@
     const TP = [
       ["22_tempo_shift", "Any page", "Shift + knob 1 sets the tempo: tenths turned slowly, whole BPM fast. With Link on, Move's too.", "the tempo, large, with SYNC"],
       ["11_pat", "Sync", "Move's tempo, locked to its bar. One Play starts both.", "PAT with Move's tempo"],
-      ["22_tempo_alone", "Int", "Move didn't follow (Link off)? MONO2K plays on alone at its own tempo, and says INT.", "INT: Move's Link is off"],
+      ["22_tempo_alone", "Int", "Move didn't follow (Link off)? MONO4K plays on alone at its own tempo, and says INT.", "INT: Move's Link is off"],
     ];
     const seg = tp.querySelector(".seg"), opts = [...seg.querySelectorAll(".seg__o")], img = $("tp-oled");
     TP.forEach(([n]) => { const im = new Image(); im.src = scr(n); });   /* (ready before they are picked) */
@@ -253,9 +253,9 @@
     const load = () => {
       if (loaded) return;
       loaded = true;
-      const bytes = fetch("../m2k.wasm?v=133").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+      const bytes = fetch("../m2k.wasm?v=134").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
       window.M2K_CORE = window.M2K_CORE || { bytes, module: bytes.then((b) => WebAssembly.compile(b)) };
-      const chain = ["../help.js?v=15", "../screens.js?v=3", "../engines.js?v=6"];
+      const chain = ["../help.js?v=16", "../screens.js?v=4", "../engines.js?v=7"];
       const next = (i) => { if (i >= chain.length) return; const s = document.createElement("script"); s.src = chain[i]; s.onload = () => next(i + 1); document.body.appendChild(s); };
       next(0);
     };

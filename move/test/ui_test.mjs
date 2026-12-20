@@ -19,7 +19,7 @@ const src = readFileSync(new URL('../ui.js', import.meta.url), 'utf8')
 
 let clock = 1000;
 const sets = [], gets = [], fills = [], leds = [], writes = [];
-let clears = 0, prints = 0, setOk = true, writeOk = true;
+let clears = 0, prints = [], setOk = true, writeOk = true;
 
 /* the DSP's frame: "M2K1", its number, 64 rows of 22 characters, the LEDs (65, two hex digits each), the knobs' kinds
  * (8), the tempo asked: its number (2 hex), tenths (4 hex) */
@@ -51,7 +51,7 @@ const ctx = {
     invalidateLedCache: () => {},
     decodeDelta: (v) => (v >= 1 && v <= 63 ? v : v >= 65 && v <= 127 ? v - 128 : 0),
     host_write_file: (path, content) => { writes.push([clock, path, content]); return writeOk; },
-    clear_screen: () => clears++, print: () => prints++,
+    clear_screen: () => clears++, print: (x, y, label) => prints.push(label),
     fill_rect: (x, y, w, h, c) => fills.push([x, y, w, h, c]),
     host_module_get_params: (blob) => { gets.push(clock); const v = frame(); return `1\n${v.length}\n${v}`; },
     host_module_set_params: (blob) => {
@@ -78,7 +78,7 @@ const tick = (n = 1, dt = 1) => { for (let i = 0; i < n; i++) { ctx.tick(); cloc
 const lastIn = () => (sets.length ? sets.at(-1)[1] : null);
 
 ctx.init();
-check(clears === 1 && prints === 1, 'init: the screen cleared, MONO2K until the first frame');
+check(clears === 1 && prints.length === 1 && prints[0] === 'MONO4K', 'init: the screen cleared, MONO4K until the first frame');
 tick(100);                              /* 100 ticks over 100 ms */
 check(gets.length === 3, `frames read every 34.83 ms (${gets.length} in 100 ms of ticks)`);
 check(fills.length === 64 && fills.every((f) => f[2] === 128 && f[4] === 0), 'a blank first frame: each row cleared once');

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// MONO2K's emulator page: the dithered wordmark, the FM-1 panel in one bit, the screen, the controls (mouse, touch,
+// MONO4K's emulator page: the dithered wordmark, the FM-1 panel in one bit, the screen, the controls (mouse, touch,
 // computer keys, MIDI), the status line under the panel (what the control under the pointer does, help.js), the bar's
 // tools and the saves. The firmware itself runs in worklet.js; the page's other copies of it (the guide, the machines)
 // in screens.js, guide.js and engines.js, from the module compiled here.
@@ -7,7 +7,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   /* the firmware, fetched and compiled once for every copy the page runs */
-  const wasmP = fetch("m2k.wasm?v=133").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+  const wasmP = fetch("m2k.wasm?v=134").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
   window.M2K_CORE = { bytes: wasmP, module: wasmP.then((b) => WebAssembly.compile(b)) };
   const NS = "http://www.w3.org/2000/svg";
   const css = () => getComputedStyle(document.documentElement);
@@ -60,7 +60,7 @@
   const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ------------------------------------------------------------------------------------------------ the panel
-  // the FM-1's geometry and MONO2K's names for its controls: panel.js, shared with the manual
+  // the FM-1's geometry and MONO4K's names for its controls: panel.js, shared with the manual
   const { isBlack, KEYR, BTNR, ENC_CX, ENC_CY, BTN, ROLE, ENC, EROLE, NOTE, BLACK_ROLE } = window.M2K_PANEL;
 
   // computer keys: the 27 keys as a tracker's piano; letters for the buttons (F-keys too)
@@ -130,7 +130,7 @@
     bezel = rect([237, 49, 221, 221], 14, { fill: "currentColor" });
     bezelDark = -1;
     /* the isotype, top left, where the FM-1 has its maker's name */
-    const iso = window.M2K_PANEL.ISO, isoG = el("g", { transform: `translate(58 34) scale(${15 / iso.h})`, fill: "currentColor", "aria-label": "MONO2K" });
+    const iso = window.M2K_PANEL.ISO, isoG = el("g", { transform: `translate(58 34) scale(${15 / iso.h})`, fill: "currentColor", "aria-label": "MONO4K" });
     for (const [d, rule] of iso.paths) el("path", { d, "fill-rule": rule }, isoG);
     text(846, 47, "SIX MONO MACHINES · M-VAVE FM-1", 6.5, { "text-anchor": "end" });
     text(822, 296, "M-VAVE FM-1 · 27 KEYS · F3–G5", 6.5, { "text-anchor": "end" });
@@ -254,7 +254,7 @@
       status("Saved in this browser.");
     } catch (e) { status("Could not save here (private window?)."); }
   };
-  const status = (s) => console.info("MONO2K:", s);   /* the saves' messages, to the console (the status line is say()) */
+  const status = (s) => console.info("MONO4K:", s);   /* the saves' messages, to the console (the status line is say()) */
 
   async function boot() {
     wasmBytes = await wasmP;
@@ -284,7 +284,7 @@
       try { ctx = new AudioContext({ sampleRate: 44100, latencyHint: "interactive" }); }
       catch (e) { ctx = new AudioContext({ latencyHint: "interactive" }); }
       ctx.onstatechange = () => sndShow();
-      await ctx.audioWorklet.addModule("worklet.js?v=35");
+      await ctx.audioWorklet.addModule("worklet.js?v=36");
       node = new AudioWorkletNode(ctx, "mono2k", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.connect(ctx.destination);
       const analyser = ctx.createAnalyser();          /* the hero listens: its letters kick on the beat */
@@ -307,12 +307,12 @@
           const a = document.createElement("a");
           const nm = (projNames[m.slot] || "PROJECT").replace(/[^A-Z0-9]+/gi, "-");
           a.href = URL.createObjectURL(new Blob([m.bytes], { type: "application/octet-stream" }));
-          a.download = `mono2k-P${m.slot + 1}-${nm}.m2kp`;
+          a.download = `mono4k-P${m.slot + 1}-${nm}.m2kp`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 2000);
           status(`Exported P${m.slot + 1}.`);
         } else if (m.t === "imported") {
-          status(m.ok ? `Imported into P${m.slot + 1}. Load it to play it.` : "That file is not a MONO2K project.");
+          status(m.ok ? `Imported into P${m.slot + 1}. Load it to play it.` : "That file is not a MONO4K project.");
         } else if (m.t === "mout") {                 /* what the core sends, as the sound plays it */
           midiSend(m.list);
         } else if (m.t === "ready") {

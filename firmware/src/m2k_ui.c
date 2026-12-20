@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K's screen and controls. One grid for every page, the focus cut at 104 (104 / 136: the picture is the larger):
+/* MONO4K's screen and controls. One grid for every page, the focus cut at 104 (104 / 136: the picture is the larger):
  *   0..15    header: the page tag, the track and its machine badge, the pattern and the transport
  *   18..121  the focus: the last knob's value in big type (left, 104), the page's live picture (right, 136)
  *   124..146 the current track's 16 steps, the four pages under them
@@ -379,7 +379,7 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
     case K_FINE: s_int(out, ((v - 64) * 100) / 64); *unit = "CENT"; break;
     case K_TUN2: s_int(out, ((v - 64) * 25) / 8); *unit = "CENT"; break;     /* +-2 semitones, 3.125 c a step */
     case K_PCH: s_cpy(out, T_ENS_PNAME[T_ENS_PIDX[v & 127]]); break;            /* SWAV-ENS's intervals, the just as 5:4 */
-    case K_WBNK: s_cpy(out, (v * 2) >> 7 ? "M64" : "M2K"); break;             /* MONO2K's 32, the owner's 64 */
+    case K_WBNK: s_cpy(out, (v * 2) >> 7 ? "M64" : "M4K"); break;             /* MONO4K's 32, the owner's 64 */
     case K_TIME: case K_HOLD: case K_DECT: case K_ATIM: case K_AHLD: case K_ADEC: case K_AREL: {
         int k = pi->kind;
         if ((k == K_HOLD || k == K_DECT || k == K_ADEC || k == K_AREL) && v == 127) { s_cpy(out, "INF"); break; }   /* (MONO4K: the
@@ -545,11 +545,11 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
                    s_cpy(out, N[c]); *unit = U[c]; break; }
     case K_MUTQ: s_cpy(out, c ? "NOW" : "BAR"); *unit = c ? "AT ONCE" : "NEXT BAR"; break;
 #ifdef M2K_SPU
-    case K_RVTY: {                     /* the reverb: MONO2K's FDN, or one of the chip's nine (its name in full under) */
+    case K_RVTY: {                     /* the reverb: MONO4K's FDN, or one of the chip's nine (its name in full under) */
         static const char *const N[SRV_N + 1] = {"FDN", "ROOM", "STD S", "STD M", "STD L", "HALL", "HALF", "SPACE",
                                                  "ECHO", "DELAY"};
         s_cpy(out, N[c]);
-        *unit = c ? T_SRV_NAME[c - 1] : "MONO2K'S OWN";
+        *unit = c ? T_SRV_NAME[c - 1] : "MONO4K'S OWN";
         break;
     }
 #endif
@@ -3246,7 +3246,7 @@ static void header(void)
     if (text_w(&F_S, nm, 0) <= room) text(&F_S, pw + 6, y, nm, 0, text_w(&F_S, nm, 1) <= room);
 }
 
-/* ---- the knobs, along the top under the FM-1's four (Elektron's parameter pages, MONO2K's own pictures): each knob's
+/* ---- the knobs, along the top under the FM-1's four (Elektron's parameter pages, MONO4K's own pictures): each knob's
  * value drawn as what it is, rows 20..39, its label under it on baseline 56. One set, in the type's 2 px stroke: a dial
  * for an amount (- and + at its ends, a notch at its top when two-sided), a slider for a level, the number over a
  * ruler, a choice's name in a box, a wave between braces, an envelope's segment, a filter's curve in a box, a pan's
@@ -4740,7 +4740,7 @@ static void param_page(void)
 }
 
 /* ---- the splash (2.1 s, then the wipe into HOME, 0.4 s; a key, a button or a knob skips to the wipe). One surface of
- * MONO2K's own shapes in dithered 3D on ink, morphing the whole time, its height eased from each shape into the next
+ * MONO4K's own shapes in dithered 3D on ink, morphing the whole time, its height eased from each shape into the next
  * (no front, no cut): the wordmark's letters extruded over it, GND-SIN's dome, the wavefolds (DSTR's, folded more to
  * the right), the wave bank as a waterfall (a wave a row, rolling), and back to the letters' relief as the camera,
  * swinging the while, rises over it and the slab narrows to the logotype's band; the light turns with it. The relief
@@ -4960,7 +4960,7 @@ static void splash(int t)
     if (t >= 1880) {
         text(&F_S, 4, 6, "FM-1", TX_PAPER, 0);
         if (M2K_VER[0]) text_r(&F_S, 236, 6, "V" M2K_VER, TX_PAPER, 0);
-        text(&F_S, 4, 222, "LOFI 2000", TX_PAPER, 0);
+        text(&F_S, 4, 222, "MONO4K", TX_PAPER, 0);
         text_r(&F_S, 236, 222, "6 X 64", TX_PAPER, 0);
     }
 }

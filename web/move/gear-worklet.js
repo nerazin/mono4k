@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// MONO2K on the Move, in the browser: its AudioWorklet. One WebAssembly instance of m2k_move.wasm (the Move's build:
+// MONO4K on the Move, in the browser: its AudioWorklet. One WebAssembly instance of m2k_move.wasm (the Move's build:
 // eight tracks, its controller, its 128 x 64 screen) runs here as dsp.so runs on the Move's audio thread: the controls
 // come in as messages (gear.js), each 128 frames rendered at 44.1 kHz drain them first, and every two of the Move's
 // panel frames (34.83 ms of sound, ~28.7 a second) the page state is built, the screen drawn and both sent to the page.

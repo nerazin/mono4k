@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// MONO2K's AudioWorklet: the firmware's core runs here, in one WebAssembly instance, as it runs on the FM-1 (audio
+// MONO4K's AudioWorklet: the firmware's core runs here, in one WebAssembly instance, as it runs on the FM-1 (audio
 // in the ISR, the screen in the main loop). The page sends the controls and gets the screen, LEDs and state.
 class Mono2k extends AudioWorkletProcessor {
   constructor() {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// What every control on the FM-1 does under MONO2K, and every page, layer and mode: one table for the emulator's
+// What every control on the FM-1 does under MONO4K, and every page, layer and mode: one table for the emulator's
 // status line (app.js: a line for what the pointer is over, from the core's state) and the guide's list and drawing
 // (guide.js). The text is the manual's and m2k_ui.c's (its buttons, keys and knobs), not another firmware's.
 window.M2K_HELP = (() => {

@@ -737,7 +737,7 @@ int main(int argc, char **argv)
     ck.sync = MV_SYNC_INT;
     page_go(MS_PAT);
     blocks(VW_EVERY);
-    shot("11_pat_int", "PAT  INT: MONO2K'S OWN TEMPO");
+    shot("11_pat_int", "PAT  INT: MONO4K'S OWN TEMPO");
     ck.sync = MV_SYNC_MOVE;
     page_go(MS_AMP);
     touch(0, 1); blocks(VW_EVERY);

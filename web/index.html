@@ -1,16 +1,16 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-<!-- MONO2K's emulator page: the firmware's own C core in the browser (m2k.wasm in worklet.js), on a drawn FM-1.
+<!-- MONO4K's emulator page: the firmware's own C core in the browser (m2k.wasm in worklet.js), on a drawn FM-1.
      Everything sits on one 12-column grid (the dotted rules) and one 8 px spacing scale; see style.css. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MONO2K Emulator</title>
-<meta name="description" content="MONO2K: six mono machines, a 64-step sequencer with parameter locks and trig conditions, and a lofi bus, for the M-VAVE FM-1. Running in your browser.">
+<title>MONO4K Emulator</title>
+<meta name="description" content="MONO4K: six mono machines, a 64-step sequencer with parameter locks and trig conditions, and a lofi bus, for the M-VAVE FM-1. Running in your browser.">
 <script>try { const t = localStorage.getItem("mono2k.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
 <link rel="icon" href="brand/mono2k-iso.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=63">
+<link rel="stylesheet" href="style.css?v=64">
 </head>
 <body>
 <!-- the controls' glitch (style.css): rows slipped sideways, in hard bands -->
@@ -18,7 +18,7 @@
 <div class="rules" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
 <header class="bar">
-  <a class="brand" href="./" aria-label="MONO2K, the emulator"><svg viewBox="0 0 372 323" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><defs><pattern id="isotex" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="70.47" width="23.49" height="23.49"/><rect x="93.96" y="70.47" width="23.49" height="23.49"/><rect x="0.00" y="164.44" width="23.49" height="23.49"/><rect x="93.96" y="164.44" width="23.49" height="23.49"/></g></pattern><pattern id="isotex-a" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="46.98" width="46.98" height="46.98"/><rect x="93.97" y="140.95" width="46.98" height="46.98"/></g></pattern><pattern id="isotex-b" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="93.97" y="0.00" width="93.97" height="93.97"/></g></pattern></defs><path class="iso" fill="url(#isotex)" d="M371.177 322.938C346.353 322.511 320.193 322.919 295.267 322.922L295.273 104.054C295.267 99.0664 294.898 83.9219 295.427 79.542L296.438 78.8486C320.811 79.2205 346.759 79.0906 371.157 78.835L371.177 322.938Z"/><path class="iso" fill="url(#isotex)" d="M0.669267 78.8184C25.8069 79.0513 50.9474 79.1065 76.0863 78.9844C76.3341 89.9106 76.2328 101.312 76.1214 112.248C75.4061 182.366 77.1693 252.854 76.0511 322.926L0.211259 322.914L0.239579 136.432C0.240178 128.986 -0.521935 82.3877 0.669267 78.8184Z"/><path class="iso" fill="url(#isotex)" d="M294.993 0.0126953L295.059 50.0684C295.073 58.1959 295.558 70.9773 294.282 78.6768C293.851 81.2748 286.387 92.4032 284.354 95.624C256.977 143.305 237.109 194.92 225.451 248.654C199.163 248.347 172.382 248.585 146.057 248.601C136.258 206.935 122.268 166.368 104.299 127.521C100.06 118.751 95.4768 110.151 90.5609 101.741C74.8422 74.5385 76.2209 83.3897 76.264 51.0928L76.3607 0.0556641L119.721 0.078125C146.678 50.4618 164.631 89.8462 185.732 143.171C204.51 94.0237 226.566 46.1929 251.748 0L294.993 0.0126953Z"/></svg></a>
+  <a class="brand" href="./" aria-label="MONO4K, the emulator"><svg viewBox="0 0 372 323" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><defs><pattern id="isotex" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="70.47" width="23.49" height="23.49"/><rect x="93.96" y="70.47" width="23.49" height="23.49"/><rect x="0.00" y="164.44" width="23.49" height="23.49"/><rect x="93.96" y="164.44" width="23.49" height="23.49"/></g></pattern><pattern id="isotex-a" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="46.98" width="46.98" height="46.98"/><rect x="93.97" y="140.95" width="46.98" height="46.98"/></g></pattern><pattern id="isotex-b" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="93.97" y="0.00" width="93.97" height="93.97"/></g></pattern></defs><path class="iso" fill="url(#isotex)" d="M371.177 322.938C346.353 322.511 320.193 322.919 295.267 322.922L295.273 104.054C295.267 99.0664 294.898 83.9219 295.427 79.542L296.438 78.8486C320.811 79.2205 346.759 79.0906 371.157 78.835L371.177 322.938Z"/><path class="iso" fill="url(#isotex)" d="M0.669267 78.8184C25.8069 79.0513 50.9474 79.1065 76.0863 78.9844C76.3341 89.9106 76.2328 101.312 76.1214 112.248C75.4061 182.366 77.1693 252.854 76.0511 322.926L0.211259 322.914L0.239579 136.432C0.240178 128.986 -0.521935 82.3877 0.669267 78.8184Z"/><path class="iso" fill="url(#isotex)" d="M294.993 0.0126953L295.059 50.0684C295.073 58.1959 295.558 70.9773 294.282 78.6768C293.851 81.2748 286.387 92.4032 284.354 95.624C256.977 143.305 237.109 194.92 225.451 248.654C199.163 248.347 172.382 248.585 146.057 248.601C136.258 206.935 122.268 166.368 104.299 127.521C100.06 118.751 95.4768 110.151 90.5609 101.741C74.8422 74.5385 76.2209 83.3897 76.264 51.0928L76.3607 0.0556641L119.721 0.078125C146.678 50.4618 164.631 89.8462 185.732 143.171C204.51 94.0237 226.566 46.1929 251.748 0L294.993 0.0126953Z"/></svg></a>
   <nav class="dev" aria-label="Device"><span class="label dev__on">Runs on</span><span class="seg"><a class="seg__o" href="./" aria-current="page">FM-1</a><a class="seg__o" href="move/">Move</a></span></nav>
   <span class="r acts"><a class="cta" href="https://ko-fi.com/sequencist" target="_blank" rel="noopener"><span class="long">Support on&nbsp;</span>Ko-fi</a><button id="theme" class="themebtn" type="button" aria-label="Colour theme">Auto</button></span>
 </header>
@@ -29,14 +29,14 @@
 </nav>
 
 <section class="hero">
-  <canvas id="wordmark" aria-label="MONO2K"></canvas>
+  <canvas id="wordmark" aria-label="MONO4K"></canvas>
   <div class="hero__sub">
     <p class="lede hero__line"><span class="nw">Six mono machines</span> <span class="nw">and a 64-step sequencer</span> <span class="nw">for the M-VAVE FM-1.</span></p>
     <p class="hero__acts"><a class="btn" href="#play">Play</a><a class="btn btn--outline" href="#guide">Guide</a><a class="btn btn--outline" href="installer.html">Install</a></p>
   </div>
 </section>
 
-<section class="play" id="play" aria-label="The emulator: MONO2K's firmware running in this page">
+<section class="play" id="play" aria-label="The emulator: MONO4K's firmware running in this page">
   <div class="land" id="land">
     <div class="panel" id="panelwrap">
       <svg id="panel" viewBox="14 14 876 538" role="application" tabindex="0" aria-label="The FM-1 panel: click it, then play it from the computer's keys" aria-describedby="status"></svg>
@@ -96,7 +96,7 @@
   </div>
   <div class="drawer" id="reset-ask" hidden>
     <div class="drawer__in ask" role="group" aria-labelledby="reset-q">
-      <p id="reset-q">Erase this browser's MONO2K saves and bring back the factory's demos?</p>
+      <p id="reset-q">Erase this browser's MONO4K saves and bring back the factory's demos?</p>
       <p class="ask__acts"><button class="btn btn--sm" id="reset-yes" type="button">Erase and restore</button><button class="btn btn--outline btn--sm" id="reset-no" type="button">Keep my saves</button></p>
     </div>
   </div>
@@ -202,10 +202,10 @@
   <p class="sec__n">05</p>
   <div class="sec__body">
     <h2 class="display">How it was made</h2>
-    <p class="lede">Written from scratch, measured against a Monomachine.</p>
+    <p class="lede">MONO4K builds on Sequencist’s original firmware. Its fixed-point DSP is checked against a Monomachine.</p>
   </div>
   <ol class="strip" aria-label="How">
-    <li tabindex="0"><i aria-hidden="true">01</i><b>Reference</b><span class="tip" role="tooltip">The owner's Monomachine OS in Joe Landers' emulator (a Gearmulator fork by The Usual Suspects): measurements only, no code or data.</span></li>
+    <li tabindex="0"><i aria-hidden="true">01</i><b>Reference</b><span class="tip" role="tooltip">The reference runs OS 1.32B in Joe Landers’ fork of Gearmulator by The Usual Suspects. The firmware runs native code.</span></li>
     <li tabindex="0"><i aria-hidden="true">02</i><b>Same specs</b><span class="tip" role="tooltip">Every line played on both: the same notes and knobs.</span></li>
     <li tabindex="0"><i aria-hidden="true">03</i><b>Measured</b><span class="tip" role="tooltip">Levels, spectra, times, stereo: 2,605 numbers kept.</span></li>
     <li tabindex="0"><i aria-hidden="true">04</i><b>Held</b><span class="tip" role="tooltip">regress.py reruns every case; a known gap may only narrow.</span></li>
@@ -222,7 +222,7 @@
     <div class="chart__plot" id="ch-dist-p"></div>
   </figure>
   <ul class="made__facts">
-    <li class="tile"><b>80/80</b><span>FM+ ratio steps matched</span></li>
+    <li class="tile"><b>79/80</b><span>FM+ step tests passed</span></li>
     <li class="tile"><b>64</b><span>of the owner's own waves</span></li>
     <li class="tile"><b>Bit for bit</b><span>the FM-1 and this page</span></li>
   </ul>
@@ -232,12 +232,12 @@
   <p class="sec__n">06</p>
   <div class="sec__body">
     <h2 class="display">Status</h2>
-    <p class="lede">MONO2K, from <a href="https://thefirmwarehub.com" target="_blank" rel="noopener">The Firmware Hub</a> or the <a href="installer.html">installer</a>; built on Felucca.</p>
+    <p class="lede">Try MONO4K here or use the <a href="installer.html">FM-1 installer</a>. See the <a href="https://github.com/nerazin/mono4k">source and hardware test results</a>.</p>
   </div>
 </section>
 
-<nav class="bar links" aria-label="Sequencist, the author">
-  <span class="label">By Sequencist</span>
+<nav class="bar links" aria-label="Original firmware by Sequencist">
+  <span class="label">Original by Sequencist</span>
   <a class="label" href="https://github.com/InigoHernandez" target="_blank" rel="noopener">GitHub</a>
   <a class="label" href="https://sequencist.bandcamp.com/" target="_blank" rel="noopener">Bandcamp</a>
   <a class="label" href="https://www.youtube.com/@sequencist" target="_blank" rel="noopener">YouTube</a>
@@ -246,18 +246,18 @@
 </nav>
 
 <footer class="bar foot">
-  <span class="label">MONO2K</span><span class="label">Not affiliated with Elektron or M-VAVE</span><a class="label kofi" href="https://ko-fi.com/sequencist" target="_blank" rel="noopener">Support on Ko-fi</a><span class="label r">2026</span>
+  <span class="label">MONO4K</span><span class="label">Not affiliated with Elektron or M-VAVE</span><a class="label kofi" href="https://ko-fi.com/sequencist" target="_blank" rel="noopener">Support on Ko-fi</a><span class="label r">2026</span>
   <p class="foot__credit">The page's parts after <a href="https://ui.shadcn.com" target="_blank" rel="noopener">shadcn/ui</a>, its motion after <a href="https://transitions.dev" target="_blank" rel="noopener">transitions.dev</a>, the beam and the mosaic after <a href="https://libraries.dev" target="_blank" rel="noopener">Libraries.dev</a>.</p>
 </footer>
 
-<script src="panel.js?v=2"></script>
-<script src="help.js?v=15"></script>
-<script src="wordmark.js?v=1"></script>
-<script src="app.js?v=140"></script>
-<script src="screens.js?v=3"></script>
+<script src="panel.js?v=3"></script>
+<script src="help.js?v=16"></script>
+<script src="wordmark.js?v=2"></script>
+<script src="app.js?v=141"></script>
+<script src="screens.js?v=4"></script>
 <script src="guide.js?v=3"></script>
-<script src="engines.js?v=6"></script>
-<script src="made.js?v=4"></script>
+<script src="engines.js?v=7"></script>
+<script src="made.js?v=5"></script>
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 </body>

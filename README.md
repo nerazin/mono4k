@@ -6,9 +6,12 @@ arithmetic: ported by hand from OS 1.32B's DSP code to fixed-point C and proven 
 emulator (the [mono-*-clap](https://github.com/nerazin) cores). Everything it does not replace is MONO2K's, described
 below.
 
-**Development build tested on one FM-1 at the stock clock.** A filtered saw feeding FX-CHORS now plays
+**Audio tested on one FM-1 at the stock clock before the display and USB rename.** A filtered saw feeding FX-CHORS now plays
 on both tracks. Dense patterns can still lose notes or drop audio. Check **GLO → PLAY** while playing.
-Back up patterns and sounds before installing. The installer further down this page belongs to upstream MONO2K.
+Back up patterns and sounds before installing. The [FM-1 build instructions](firmware/fm1/README.md)
+cover MONO4K. The USB port appears as **MONO4K FM-1**. The original 32-wave bank now reads **M4K**.
+The rename preserves the MIDI protocol, project and store extensions, and existing save locations.
+Links in the upstream documentation below refer to MONO2K.
 
 ## The machines
 

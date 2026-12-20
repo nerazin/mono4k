@@ -197,14 +197,14 @@
   });
 
   // ------------------------------------------------------------------------------------- the FM-1, over USB
-  /* MONO2K on the FM-1 answers SysEx F0 7D 'M' '2' 'K' cmd pack7(body) F7 (firmware/fm1/m2k_link.c): its store read
+  /* MONO4K on the FM-1 answers SysEx F0 7D 'M' '2' 'K' cmd pack7(body) F7 (firmware/fm1/m2k_link.c): its store read
    * out 128 bytes a reply (saved on the FM-1 first), one written back 256 bytes a request, each request answered
    * before the next; a status first in every answer. Its patterns are edited here as a session of their own. */
   const LK = { HELLO: 1, INFO: 2, READ: 3, BEGIN: 4, WRITE: 5, END: 6 };
   const LK_ERR = ["", "The FM-1 is playing: stop it (PLAY) and try again.", "That is too large for the FM-1's store.",
     "The FM-1 had no transfer open.", "A piece arrived out of order.", "The FM-1's flash refused the write: it keeps what it had.",
     "The data arrived damaged: the FM-1 keeps what it had.", "The FM-1 could not read that store: it keeps what it had.",
-    "The FM-1 did not understand the request: update MONO2K on it."];
+    "The FM-1 did not understand the request: update MONO4K on it."];
   const seed = () => (Math.random() * 4294967295) >>> 0;
   const pack7 = (b) => {                       /* 8 bits to 7, LSB first (the platform's ota_pack7) */
     const o = [];
@@ -273,7 +273,7 @@
     linkSay("Looking for the FM-1…");
     const outs = [...acc.outputs.values()];
     for (const input of acc.inputs.values()) {
-      if (input.state === "disconnected" || !/fm-1|felucca|composite|sinco|usb-midi|mono2k/i.test(input.name || "")) continue;
+      if (input.state === "disconnected" || !/fm-1|felucca|composite|sinco|usb-midi|mono[24]k/i.test(input.name || "")) continue;
       const output = outs.find((o) => o.name === input.name && o.state !== "disconnected");
       if (!output) continue;
       try { await input.open(); await output.open(); } catch (e) { continue; }
@@ -296,10 +296,10 @@
           linkButtons();
           return;
         }
-      } catch (e) { /* not MONO2K, or an older one: no link */ }
+      } catch (e) { /* not MONO4K, or an older one: no link */ }
       input.removeEventListener("midimessage", fm1Msg);
     }
-    linkSay("No FM-1 running MONO2K answered. Connect it over USB and close other pages that use it (the Installer). A MONO2K older than this one has no link: update it from the Installer.", "err");
+    linkSay("No FM-1 running MONO4K answered. Connect it over USB and close other pages that use it (the Installer). Check the firmware version if the connection still fails.", "err");
   }
 
   async function fm1Read() {
@@ -398,7 +398,7 @@
     const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([m.bytes], { type: "application/octet-stream" }));
-    a.download = `mono2k-${m.fm1 ? "fm1" : "browser"}-${day}.m2ks`;
+    a.download = `mono4k-${m.fm1 ? "fm1" : "browser"}-${day}.m2ks`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -422,7 +422,7 @@
     ev.target.value = "";
     if (!f) return;
     const b = new Uint8Array(await f.arrayBuffer());
-    if (b.length < 10 || b[0] !== 0x4d || b[1] !== 0x32 || b[2] !== 0x4b || b[3] !== 0x32) { status(`${f.name} is not a MONO2K store (.m2ks).`); return; }
+    if (b.length < 10 || b[0] !== 0x4d || b[1] !== 0x32 || b[2] !== 0x4b || b[3] !== 0x32) { status(`${f.name} is not a MONO4K store (.m2ks).`); return; }
     const fm1File = b[4] >= 3 && b[9] === 1;
     if (!confirm(fm1File ? `Open ${f.name} as the FM-1's patterns? It replaces the FM-1 copy edited here (the FM-1 itself only when you send it).`
                          : `Open ${f.name} in place of this browser's saves? The emulator plays it too.`)) return;
@@ -433,7 +433,7 @@
 
   // -------------------------------------------------------------------------------------------- the core
   async function boot() {
-    const r = await fetch("m2k.wasm?v=133");
+    const r = await fetch("m2k.wasm?v=134");
     wasmBytes = await r.arrayBuffer();
     pre = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), {}).exports;
     if (pre._initialize) pre._initialize();
@@ -450,7 +450,7 @@
       if (!pre) await boot();
       try { ctx = new AudioContext({ sampleRate: 44100, latencyHint: "interactive" }); }
       catch (e) { ctx = new AudioContext({ latencyHint: "interactive" }); }
-      await ctx.audioWorklet.addModule("worklet.js?v=35");
+      await ctx.audioWorklet.addModule("worklet.js?v=36");
       node = new AudioWorkletNode(ctx, "mono2k", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.connect(ctx.destination);
       node.port.onmessage = (ev) => {

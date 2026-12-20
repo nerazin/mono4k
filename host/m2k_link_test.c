@@ -23,7 +23,7 @@
 #include "../firmware/src/m2k_core.c"
 
 /* ---- the platform, as m2k_link.c uses it */
-#define APP_NAME "MONO2K"
+#define APP_NAME "MONO4K"
 #define APP_VER "0.0"
 #define BANK_AT 0x000C0000u
 #define BANK_LEN 0x00020000u
@@ -530,7 +530,7 @@ int main(int argc, char **argv)
     uint8_t f0[4] = {0x00, 0x59, 0x11, 0x00};
     check(!app_sysex(f0, 4), "the update entry's frames are left to it");
     check(req(LK_HELLO, 0, 0) == LK_OK && ans[1] == 1 && ans[2] == 64 && ans[3] == 1 && ans[4] == M2K_SOUNDS &&
-          !memcmp(ans + 8, "MONO2K", 6) && rd32(ans + 24) == M2K_IMG_DATA,
+          !memcmp(ans + 8, "MONO4K", 6) && rd32(ans + 24) == M2K_IMG_DATA,
           "HELLO: the link's version, 64 patterns, 1 project, 128 sounds, the name, the image's room");
 
     mark("LINKA", "SNDA");

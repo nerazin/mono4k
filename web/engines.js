@@ -13,7 +13,7 @@
   const SR = 44100;
   /* what each is in a sentence, and what its INIT is (docs/init-sounds.md, MACH_INIT in m2k_seq.c, the manual) */
   const TEXT = {
-    "GND-SIN": ["The Monomachine's sine, with MONO2K's own fold, sub, noise, pitch drop and click.", "a round sine bass"],
+    "GND-SIN": ["The Monomachine's sine, with MONO4K's own fold, sub, noise, pitch drop and click.", "a round sine bass"],
     "SWAV-SAW": ["A supersaw: unison, drift, a square sub and two sine subs.", "a wide, lush pad"],
     "SWAV-PUL": ["A pulse: its width and sweep, a unison pair, two sine subs.", "a hollow reed lead"],
     "SWAV-ENS": ["Four voices at their intervals, chorused across the stereo: chords on one track.", "a minor-7 pad"],
@@ -21,13 +21,13 @@
     "FM+PAR": ["Three FM modulators side by side on one carrier.", "a gong-like bell"],
     "FM+DYN": ["Two FM operators whose ratio and depth an envelope sweeps.", "an FM bass"],
     "VOX-6": ["The Monomachine's VO-6 formant voice: two formants make the vowel.", "an “aah” choir"],
-    "DIGI-WAV": ["Digital waves, MONO2K's 32 or the owner's 64, scanned through as they play.", "a pluck that scans as it falls"],
+    "DIGI-WAV": ["Digital waves, MONO4K's 32 or the owner's 64, scanned through as they play.", "a pluck that scans as it falls"],
     "SID-6581": ["After the chip: five waves, a swept pulse width, ring and sync.", "a sync lead"],
     "DRM-KICK": ["A kick on the LXR's laws: a swept carrier, FM, a snap and a click.", "a kick"],
     "DRM-SNAR": ["The LXR's snare: a swept tone, a held noise and a clap's repeats.", "a snare"],
     "DRM-HATS": ["The LXR's hats: a carrier modulated by a sine and a noise, closed or open.", "a closed hat"],
     "DRM-CYMB": ["The hats' engine for cymbals: a swell and a long fall.", "a crash"],
-    "GND-PERC": ["MONO2K's own noise percussion: colour, metal, a pitch drop and grit.", "a metal hit"],
+    "GND-PERC": ["MONO4K's own noise percussion: colour, metal, a pitch drop and grit.", "a metal hit"],
     "GND-NOIS": ["The Monomachine's noise, white to red, its filter on the key.", "a wind you play"],
     "FX-CHORS": ["A chorus on the track before, here a plain SWAV-SAW.", "the track before made wide"],
     "FX-DYNMX": ["A compressor on the track before, here a plain SWAV-SAW.", "the track before punched"],

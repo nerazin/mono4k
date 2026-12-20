@@ -151,7 +151,7 @@ static void irq_restore(uint32_t f) { (void)f; }
 #include "../firmware/fm1/hal/fm1_flash.h"
 
 /* ---- the platform, as m2k_link.c, ota.c and the loader use it (firmware/fm1/src/platform.c, loader/loader.c) */
-#define APP_NAME "MONO2K"
+#define APP_NAME "MONO4K"
 #define APP_VER "0.0"
 #define BANK_AT 0x000C0000u
 #define BANK_LEN 0x00020000u

@@ -181,13 +181,13 @@ def knob_sheets(src, before):
     rows = rows_of(src)
     if not rows:
         return
-    strips(os.path.join(src, "knob_rows.png"), "MONO2K ON THE MOVE  THE KNOB ROWS, ROWS 45-63, X6",
+    strips(os.path.join(src, "knob_rows.png"), "MONO4K ON THE MOVE  THE KNOB ROWS, ROWS 45-63, X6",
            [(lb, [("", im)]) for _, lb, im in rows], font)
     if before:
         old = {n: im for n, _, im in rows_of(before)}
         blocks = [(lb, [("BEFORE", old[n]), ("AFTER", im)]) for n, lb, im in rows if n in old]
         strips(os.path.join(src, "knobs_before_after.png"),
-               "MONO2K ON THE MOVE  THE KNOB ROW, BEFORE AND AFTER (ROWS 45-63, X6)", blocks, font)
+               "MONO4K ON THE MOVE  THE KNOB ROW, BEFORE AND AFTER (ROWS 45-63, X6)", blocks, font)
 
 
 def main():
@@ -212,7 +212,7 @@ def main():
     sheet = Image.new("L", (pad + cols * (cw + pad), 70 + rows * (ch + lab + pad)), BG)
     d = ImageDraw.Draw(sheet)
     d.fontmode = "1"
-    d.text((pad, 22), "MONO2K ON THE MOVE  128 X 64  THE SCREEN, CALMER", font=font, fill=200)
+    d.text((pad, 22), "MONO4K ON THE MOVE  128 X 64  THE SCREEN, CALMER", font=font, fill=200)
     for i, (name, label) in enumerate(man):
         im, _ = frames[name]
         x = pad + (i % cols) * (cw + pad)
@@ -234,7 +234,7 @@ def main():
     sheet = Image.new("RGB", (40 + W * SZ + 12 + 60 + dev_w + 220, 90 + len(states) * panel_h), SHEET)
     d = ImageDraw.Draw(sheet)
     d.fontmode = "1"
-    d.text((40, 30), "MONO2K ON THE MOVE  THE PADS", font=font, fill=(210, 210, 210))
+    d.text((40, 30), "MONO4K ON THE MOVE  THE PADS", font=font, fill=(210, 210, 210))
     rowlab = ["THE SOUND", "THE REST", "BLACK KEYS", "WHITE KEYS"]
     for si, (st, title) in enumerate(states):
         leds, labels, screen = padmap_of(os.path.join(src, "padmap_%s.tsv" % st))
@@ -302,8 +302,8 @@ def bits_image(data, off, w, h, rb, ink, paper):
 
 def marks_sheets(src, font):
     """SYN's marks (sheets.c marks()): every machine's SYN page x6 (marks.png); a few machines playing, the screen alone
-    x5 at its pace, 34.8 ms a frame as 30 and 40 ms in turn (marks.gif); the FM-1's mark beside the Move's, frames
-    0 3 6 9 of each, from the two headers (marks_fm1_move.png)"""
+    x5 at its pace, 34.8 ms a frame as 30 and 40 ms in turn (marks.gif); the FM-1's static mark beside the Move's
+    frames 0 3 6 9, from the two headers (marks_fm1_move.png)"""
     mdir = os.path.join(src, "marks")
     if not os.path.exists(os.path.join(mdir, "manifest.tsv")):
         return
@@ -314,7 +314,7 @@ def marks_sheets(src, font):
     sheet = Image.new("L", (pad + cols * (cw + pad), 80 + rows * (ch + lab + pad)), BG)
     d = ImageDraw.Draw(sheet)
     d.fontmode = "1"
-    d.text((pad, 26), "MONO2K ON THE MOVE  SYN: EVERY MACHINE'S MARK, X6", font=font, fill=200)
+    d.text((pad, 26), "MONO4K ON THE MOVE  SYN: EVERY MACHINE'S MARK, X6", font=font, fill=200)
     for i, (name, label) in enumerate(man):
         x, y = pad + (i % cols) * (cw + pad), 80 + (i // cols) * (ch + lab + pad)
         sheet.paste(framed(scaled(load(os.path.join(mdir, name + ".pbm")), Z), 6), (x, y))
@@ -331,17 +331,13 @@ def marks_sheets(src, font):
     mv = os.path.join(HERE, "m2k_icons_move.h")
     if not (os.path.exists(fm1) and os.path.exists(mv)):
         return
-    fd, packed = header_bits(fm1, "ICON_PACK")
-    rows = iter(packed)
-    fb = []
-    for mask in rows:
-        fb.extend(next(rows) if mask & (1 << i) else 0 for i in range(8))
+    fd, fb = header_bits(fm1, "ICON_BITS")
     md, mb = header_bits(mv, "MK_BITS")
-    n, fr = fd["ICON_N"], fd["ICON_FRAMES"]
+    n = fd["ICON_N"]
     mw, mh, mrb, mn = md["MK_W"], md["MK_H"], md["MK_RB"], md["MK_N"]
     FZ, MZ, F4 = 3, 5, (0, 3, 6, 9)
     fcell, mcell = n * FZ + 8, mn * MZ + 8
-    roww, cols2 = 4 * fcell + 24 + 4 * mcell, 2
+    roww, cols2 = fcell + 24 + 4 * mcell, 2
     rh = max(fcell, mcell) + lab
     out = Image.new("L", (pad + cols2 * (roww + 60), 90 + ((len(man) + 1) // 2) * rh), BG)
     d = ImageDraw.Draw(out)
@@ -352,12 +348,12 @@ def marks_sheets(src, font):
         m = int(name.split("_m")[1])                # (NN_mMM: the catalogue's place, the machine's number)
         x, y = pad + (i % cols2) * (roww + 60), 90 + (i // cols2) * rh
         d.text((x, y + 4), label.split("  ", 1)[1], font=font, fill=170)
+        im = bits_image(fb, m * (n * n // 8), n, n, n // 8, 16, 236)
+        out.paste(scaled(im, FZ), (x, y + 30))
         for k, f in enumerate(F4):
-            im = bits_image(fb, (m * fr + f * fr // md["MK_FRAMES"]) * (n * n // 8), n, n, n // 8, 16, 236)
-            out.paste(scaled(im, FZ), (x + k * fcell, y + 30))
             mm = Image.new("L", (mn, mn), 0)
             mm.paste(bits_image(mb, (m * md["MK_FRAMES"] + f) * (mh * mrb), mw, mh, mrb, 236, 0), (md["MK_X0"], md["MK_Y0"]))
-            out.paste(scaled(mm, MZ), (x + 4 * fcell + 24 + k * mcell, y + 30 + (n * FZ - mn * MZ) // 2))
+            out.paste(scaled(mm, MZ), (x + fcell + 24 + k * mcell, y + 30 + (n * FZ - mn * MZ) // 2))
     out.save(os.path.join(src, "marks_fm1_move.png"))
 
 

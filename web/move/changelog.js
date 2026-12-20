@@ -7,6 +7,12 @@ window.M2K_KINDS = window.M2K_KINDS || {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-20", title: "MONO4K for Move",
+    items: [
+      ["screen", "The module list, startup screen and save confirmation now show MONO4K. The save location stays the same."],
+    ],
+  },
+  {
     date: "2026-11-20", title: "MONO2K for the Move 0.9: whole attacks, chords into steps, READY",
     items: [
       ["sound", "Every note's attack starts from silence and runs its whole time, however soon it follows the last. A long ATK came in short on a note played while the last still rang. The old note fades out in 3 ms first, so there's no click. With PORT up, overlapping keys still glide with no new attack."],

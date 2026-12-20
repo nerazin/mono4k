@@ -2,7 +2,7 @@
 // The installer's screen while an update runs. The FM-1's flash is drawn as its 256 sectors of 4 KB, in the site's
 // dither: the boot (never written), the update loader staged at 0xE0000, then the firmware written from 0x04000 to
 // 0x93000 as the loader reads the package, the patterns' area left alone. Beside it, the whole update in one number,
-// the four steps, and at the end MONO2K's isotype in the sectors. installer.html feeds it the updater's steps
+// the four steps, and at the end MONO4K's isotype in the sectors. installer.html feeds it the updater's steps
 // (fm1ota.js: start, verify, loader, write, reboot, done); it writes nothing and talks to nothing.
 
 const COLS = 16, CELL = 8, PX = COLS * CELL;            /* 16 x 16 sectors, each 7 x 7 pixels and a pixel apart */
@@ -18,7 +18,7 @@ const BAYER = (() => {
   };
   return b(8);
 })();
-const ISO = [   /* MONO2K's isotype (brand/mono2k-iso.svg), filled into the sectors at the end */
+const ISO = [   /* MONO4K's isotype (brand/mono2k-iso.svg), filled into the sectors at the end */
   "M371.177 322.938C346.353 322.511 320.193 322.919 295.267 322.922L295.273 104.054C295.267 99.0664 294.898 83.9219 295.427 79.542L296.438 78.8486C320.811 79.2205 346.759 79.0906 371.157 78.835L371.177 322.938Z",
   "M0.669267 78.8184C25.8069 79.0513 50.9474 79.1065 76.0863 78.9844C76.3341 89.9106 76.2328 101.312 76.1214 112.248C75.4061 182.366 77.1693 252.854 76.0511 322.926L0.211259 322.914L0.239579 136.432C0.240178 128.986 -0.521935 82.3877 0.669267 78.8184Z",
   "M294.993 0.0126953L295.059 50.0684C295.073 58.1959 295.558 70.9773 294.282 78.6768C293.851 81.2748 286.387 92.4032 284.354 95.624C256.977 143.305 237.109 194.92 225.451 248.654C199.163 248.347 172.382 248.585 146.057 248.601C136.258 206.935 122.268 166.368 104.299 127.521C100.06 118.751 95.4768 110.151 90.5609 101.741C74.8422 74.5385 76.2209 83.3897 76.264 51.0928L76.3607 0.0556641L119.721 0.078125C146.678 50.4618 164.631 89.8462 185.732 143.171C204.51 94.0237 226.566 46.1929 251.748 0L294.993 0.0126953Z",
@@ -40,7 +40,7 @@ function isoCells() {
 }
 
 export class Live {
-  /* title: "Installing MONO2K 1.9.2"; total: the package's 512-byte reads; mine: MONO2K's own package (the
+  /* title: "Installing MONO4K"; total: the package's 512-byte reads; mine: MONO4K's own package (the
    * patterns' area marked kept, the isotype at the end); done: what the end says; retry: Try again, when it stops */
   constructor({ title, total, mine = true, done = "", retry = null }) {
     this.title = title; this.total = Math.max(1, total); this.mine = mine; this.doneText = done; this.retry = retry;
@@ -283,7 +283,7 @@ export class Live {
     this.stats(`${id} · in ${fmt((performance.now() - this.t0) / 1000)}`);
     this.el.classList.add("is-done");
     document.title = `Done · ${this.title}`;
-    if (this.mine) {                                     /* the sectors give way to MONO2K's isotype, in a wave */
+    if (this.mine) {                                     /* the sectors give way to MONO4K's isotype, in a wave */
       const iso = isoCells();
       const order = [...Array(256).keys()].sort((a, b) => ((a % COLS) + (a / COLS | 0)) - ((b % COLS) + (b / COLS | 0)));
       order.forEach((s, i) => setTimeout(() => {

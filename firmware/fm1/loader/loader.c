@@ -5,7 +5,7 @@
  * It is a USB-MIDI device "Felucca Update" (1209:0002) that answers the
  * M-UPGRADE update protocol as "ota-FM-1_900" (hosts look for "ota-"), and
  * writes the app area only (ldr_core.c). The UBOOT soft key works here too.
- * MONO2K: the panel shows the write (src/upd_screen.c): the app area's sectors filling, waiting for an installer
+ * MONO4K: the panel shows the write (src/upd_screen.c): the app area's sectors filling, waiting for an installer
  * when there is none, and why it stopped. A panel that does not answer is left alone.
  * Single compilation unit. */
 #include <stdint.h>
@@ -136,7 +136,7 @@ void ldr_main(void)
             usb.ota_req = 0;
             us_check();
             rc = ldr_session();
-            if (rc == 0) {                          /* MONO2K's isotype in the grid, a moment */
+            if (rc == 0) {                          /* MONO4K's isotype in the grid, a moment */
                 uint32_t t0 = ldr_ms();
                 us_done();
                 while (ldr_ms() - t0 < 900u)

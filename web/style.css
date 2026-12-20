@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K's pages: one design system, then the components, then each page's parts, then the motion.
+/* MONO4K's pages: one design system, then the components, then each page's parts, then the motion.
  *
  * The system (after shadcn/ui's tokens and component anatomy, MIT: its restraint, not its look). Everything is 1-bit:
  * ink on paper, a grey only ever as a dither (the textures site.js / app.js draw), the theme the two swapped.
@@ -75,7 +75,7 @@
   --distance-small: 6px;  /* error shake (small segment) */
   --distance-base: 8px;  /* page slide, error shake (large segment) */
   --distance-medium: 12px;  /* text reveal */
-  /* MONO2K's own: the smooth ease out in six frames, as the FM-1's screen moves (a browser without linear() eases) */
+  /* MONO4K's own: the smooth ease out in six frames, as the FM-1's screen moves (a browser without linear() eases) */
   --ease-frames: linear(0.36 0% 16.7%, 0.66 16.7% 33.3%, 0.84 33.3% 50%, 0.94 50% 66.7%, 0.98 66.7% 83.3%, 1 83.3% 100%);
   color-scheme: light;
 }

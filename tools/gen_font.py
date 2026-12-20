@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-# MONO2K's 1-bit fonts: the owner's mono2k-font.otf, the FontStruction "Elektron Pixel Font" by savingaurora
+# MONO4K's 1-bit fonts: the owner's mono2k-font.otf, the FontStruction "Elektron Pixel Font" by savingaurora
 # (fontstruct.com/fontstructions/show/70152, CC BY-SA 3.0; assets/fonts/mono2k-pixel, its license and readme beside
 # it), adapted: one weight on a 1 px grid, capitals 5 rows at its native 8 px. Every glyph is rendered there, cropped
 # to its ink and scaled a whole number of times by nearest neighbour (x2, x3), so every stroke is whole pixels (held:
@@ -185,7 +185,7 @@ def main():
              "by savingaurora (FontStruct, fontstruct.com/fontstructions/show/70152), the owner's mono2k-font.otf, "
              "CC BY-SA 3.0; this adaptation is licensed CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0, as 3.0's "
              "section 4(b) allows: one-way compatible with GPL-3.0; assets/fonts/mono2k-pixel); the "
-             "logotype is MONO2K's wordmark (Orbitron, SIL OFL 1.1) */\n",
+             "logotype is MONO4K's wordmark (Orbitron, SIL OFL 1.1) */\n",
              "/* h, base, w in screen pixels; bits a glyph at its native size (rows h / z, (w / z + 7) / 8 bytes "
              "each), drawn z times over */\n",
              "typedef struct { uint8_t h, base, first, last; int8_t track; uint8_t z; const uint16_t *off; "

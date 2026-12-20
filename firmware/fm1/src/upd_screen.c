@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K's update screen on the FM-1, drawn straight to the panel (lcd.c) in MONO2K's own type (m2k_fonts.h, the
+/* MONO4K's update screen on the FM-1, drawn straight to the panel (lcd.c) in MONO4K's own type (m2k_fonts.h, the
  * small size's glyphs at any scale). The app area's 143 sectors of 4 KB (0x04000..0x93000) stand as a grid of cells
  * that fill as the update loader writes them, the sector being written blinking as a cursor; under them how far it
  * is and a word for the state. While the loader waits for an installer (also after a power cut in the middle of a
@@ -10,11 +10,11 @@
  * RAM: in the loader the flash's XIP is off. If the panel does not answer (lcd.c counted a timeout) it draws nothing
  * more, so the update itself never waits on the screen.
  *
- *   us_begin(right)        the frame: MONO2K, `right` (the version, or UPDATE), the grid to come
+ *   us_begin(right)        the frame: MONO4K, `right` (the version, or UPDATE), the grid to come
  *   us_wait()              waiting for an installer: the box, the scan
  *   us_check()             an installer came: the box away, 0 %, CHECKING (the package's head and key)
  *   us_write(n, total)     n of total sectors written (n going back: a new pass, the cells after it cleared)
- *   us_done()              written: 100 %, DONE, and the grid gives way to MONO2K's isotype in a wave (us_tick)
+ *   us_done()              written: 100 %, DONE, and the grid gives way to MONO4K's isotype in a wave (us_tick)
  *   us_stop(a, b, word)    it stopped: the cursor off, a box with a and b, word on the right
  *   us_bottom(l, r)        the line under the grid: l large on the left, r on the right (each only if it changed)
  *   us_box(a, b)           two lines in a box over the grid (us_unbox() takes it away)
@@ -41,7 +41,7 @@
 
 enum { US_IDLE, US_WAIT, US_WRITE, US_DONE };
 enum { UC_TO_COME, UC_DONE, UC_CURSOR, UC_SCAN, UC_DOT };
-/* MONO2K's isotype (brand/mono2k-iso.svg) on the grid, a row a word, the left column the top bit */
+/* MONO4K's isotype (brand/mono2k-iso.svg) on the grid, a row a word, the left column the top bit */
 static const uint16_t US_ISO[US_ROWS] = {
     0x0318, 0x0318, 0x0318, 0x1FBF, 0x1DF7, 0x1DF7, 0x1DF7, 0x1CE7, 0x1C07, 0x1C07, 0x1C07,
 };
@@ -186,7 +186,7 @@ static void us_begin(const char *right)
     us.mode = US_IDLE; us.boxed = 0; us.done = 0; us.scan = 0; us.blink = 0;
     us.lw = us.rw = 0; us.l[0] = us.r[0] = 0;
     us_rect(0, 0, 240, 240, US_BG);
-    us_text(US_X0, 10, "MONO2K", 2u);
+    us_text(US_X0, 10, "MONO4K", 2u);
     us_text(US_X1 - us_text_w(right, 2u), 10, right, 2u);
     us_rule(30);
     for (c = 0; c < US_N; c++)

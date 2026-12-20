@@ -94,6 +94,6 @@ window.M2K_SCREENS = (() => {
     requestAnimationFrame(tick);
     window.addEventListener("m2k-theme", () => { for (const cv of cvs) if (cv._ready) { cv._p.theme(); cv._p.step(1); draw(cv, cv._p.frame()); } });
   }
-  figures().catch((e) => console.info("MONO2K: the figures' screens:", e.message));
+  figures().catch((e) => console.info("MONO4K: the figures' screens:", e.message));
   return { instance, player, draw, pageDark, motion, B };
 })();

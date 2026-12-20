@@ -781,7 +781,7 @@ static void v2_render(void *inst, int16_t *out, int frames)
     mv_block(out, frames);
     sv_step();
     const uint32_t d = atomic_load(&sv.done), x = atomic_load(&sv.failed);
-    if (d != sv.seen_done) { sv.seen_done = d; toast("SAVED", "MONO2K.M2KS"); mv.touched = 1; }
+    if (d != sv.seen_done) { sv.seen_done = d; toast("SAVED", "MONO4K"); mv.touched = 1; }
     if (x != sv.seen_failed) { sv.seen_failed = x; toast("NOT SAVED", "FILE NOT WRITTEN"); mv.touched = 1; }
     mv.pending |= mv.touched;
     const uint32_t since = mv.blocks - vw_last;

@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K on the Move, in the browser: the Move's build (eight tracks, the controller, the 128 x 64 screen) through the
+/* MONO4K on the Move, in the browser: the Move's build (eight tracks, the controller, the 128 x 64 screen) through the
  * glue the Move's own dsp.so shares (move/m2k_move_glue.c), with a few exports for the site's drawing of the Move
  * (gear.js) and its AudioWorklet (gear-worklet.js). web/build.sh compiles it, with -DM2K_TRACKS=8, to
  * web/move/m2k_move.wasm (no JS glue, no imports: the worklet instantiates it).
  *
- * What differs from the Move: no Move here, so MONO2K plays on its own clock (INT: Play just plays, the tempo knob the
+ * What differs from the Move: no Move here, so MONO4K plays on its own clock (INT: Play just plays, the tempo knob the
  * pattern's own, nothing asked of anyone) and nothing is saved (each visit opens the factory's bank A). Everything else
  * is the Move's: the same controller, the same screen, the same LEDs, the same samples. */
-static void mv_ready_start(void);      /* READY's first note: on MONO2K's own clock (m2k_move_glue.c) */
+static void mv_ready_start(void);      /* READY's first note: on MONO4K's own clock (m2k_move_glue.c) */
 #define M2K_READY_START() mv_ready_start()
 #include "../../firmware/src/m2k_core.c"
 #include "../../move/m2k_move_glue.c"
@@ -25,7 +25,7 @@ static mv_view_t w_view;
 static uint8_t w_fb[MS_BYTES];
 static uint8_t w_st[48];
 
-/* the factory, MONO2K's own clock, the page HOME */
+/* the factory, MONO4K's own clock, the page HOME */
 EXPORT void w_init(uint32_t seed)
 {
     mv_begin(seed);
@@ -46,8 +46,8 @@ EXPORT void w_touch(int k, int on) { if (k >= 0 && k < 8) ev_push(EV_TOUCH, k, o
 EXPORT void w_jog(int d) { if (d) ev_push(EV_JOG, 0, d); }
 EXPORT void w_button(int cc, int v)
 {
-    if (cc == 51) {                    /* Back: the host's on the Move (it parks MONO2K there, playing on) */
-        if (v) toast("BACK", "ON A MOVE: PARKS MONO2K");
+    if (cc == 51) {                    /* Back: the host's on the Move (it parks MONO4K there, playing on) */
+        if (v) toast("BACK", "ON A MOVE: PARKS MONO4K");
         return;
     }
     if (cc >= 0 && cc < 128) ev_push(EV_BTN, cc, v);

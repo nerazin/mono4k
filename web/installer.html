@@ -1,18 +1,18 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
-<!-- MONO2K's installer: the FM-1 over USB-MIDI (Web MIDI with SysEx), Felucca's update protocol (fm1/fm1ota.js and
+<!-- MONO4K's installer: the FM-1 over USB-MIDI (Web MIDI with SysEx), Felucca's update protocol (fm1/fm1ota.js and
      fm1/fm1pkg.js, Leo Kuroshita, Hügelton Instruments, GPL-3.0-only, unchanged). Connect says what the FM-1 runs;
-     Install writes MONO2K's package (firmware/mono2k.json names it, once one is published) or a .fwsc chosen here;
+     Install writes MONO4K's package (firmware/mono4k.json names it, once one is published) or a .fwsc chosen here;
      an update cut short is finished first; Back writes M-VAVE's own V15 from the owner's unmodified file. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MONO2K Installer</title>
-<meta name="description" content="Install MONO2K on the M-VAVE FM-1 from the browser over USB, see what your FM-1 runs, and go back to the official firmware.">
+<title>MONO4K Installer</title>
+<meta name="description" content="Install MONO4K on the M-VAVE FM-1 from the browser over USB, see what your FM-1 runs, and go back to the official firmware.">
 <script>try { const t = localStorage.getItem("mono2k.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
 <link rel="icon" href="brand/mono2k-iso.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=63">
+<link rel="stylesheet" href="style.css?v=64">
 </head>
 <body>
 <!-- the controls' glitch (style.css): rows slipped sideways, in hard bands -->
@@ -20,7 +20,7 @@
 <div class="rules" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
 <header class="bar">
-  <a class="brand" href="./" aria-label="MONO2K, the emulator"><svg viewBox="0 0 372 323" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><defs><pattern id="isotex" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="70.47" width="23.49" height="23.49"/><rect x="93.96" y="70.47" width="23.49" height="23.49"/><rect x="0.00" y="164.44" width="23.49" height="23.49"/><rect x="93.96" y="164.44" width="23.49" height="23.49"/></g></pattern><pattern id="isotex-a" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="46.98" width="46.98" height="46.98"/><rect x="93.97" y="140.95" width="46.98" height="46.98"/></g></pattern><pattern id="isotex-b" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="93.97" y="0.00" width="93.97" height="93.97"/></g></pattern></defs><path class="iso" fill="url(#isotex)" d="M371.177 322.938C346.353 322.511 320.193 322.919 295.267 322.922L295.273 104.054C295.267 99.0664 294.898 83.9219 295.427 79.542L296.438 78.8486C320.811 79.2205 346.759 79.0906 371.157 78.835L371.177 322.938Z"/><path class="iso" fill="url(#isotex)" d="M0.669267 78.8184C25.8069 79.0513 50.9474 79.1065 76.0863 78.9844C76.3341 89.9106 76.2328 101.312 76.1214 112.248C75.4061 182.366 77.1693 252.854 76.0511 322.926L0.211259 322.914L0.239579 136.432C0.240178 128.986 -0.521935 82.3877 0.669267 78.8184Z"/><path class="iso" fill="url(#isotex)" d="M294.993 0.0126953L295.059 50.0684C295.073 58.1959 295.558 70.9773 294.282 78.6768C293.851 81.2748 286.387 92.4032 284.354 95.624C256.977 143.305 237.109 194.92 225.451 248.654C199.163 248.347 172.382 248.585 146.057 248.601C136.258 206.935 122.268 166.368 104.299 127.521C100.06 118.751 95.4768 110.151 90.5609 101.741C74.8422 74.5385 76.2209 83.3897 76.264 51.0928L76.3607 0.0556641L119.721 0.078125C146.678 50.4618 164.631 89.8462 185.732 143.171C204.51 94.0237 226.566 46.1929 251.748 0L294.993 0.0126953Z"/></svg></a>
+  <a class="brand" href="./" aria-label="MONO4K, the emulator"><svg viewBox="0 0 372 323" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><defs><pattern id="isotex" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="70.47" width="23.49" height="23.49"/><rect x="93.96" y="70.47" width="23.49" height="23.49"/><rect x="0.00" y="164.44" width="23.49" height="23.49"/><rect x="93.96" y="164.44" width="23.49" height="23.49"/></g></pattern><pattern id="isotex-a" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="0.00" y="46.98" width="46.98" height="46.98"/><rect x="93.97" y="140.95" width="46.98" height="46.98"/></g></pattern><pattern id="isotex-b" width="187.93" height="187.93" patternUnits="userSpaceOnUse"><rect width="187.93" height="187.93" fill="currentColor"/><g class="isodots"><rect x="93.97" y="0.00" width="93.97" height="93.97"/></g></pattern></defs><path class="iso" fill="url(#isotex)" d="M371.177 322.938C346.353 322.511 320.193 322.919 295.267 322.922L295.273 104.054C295.267 99.0664 294.898 83.9219 295.427 79.542L296.438 78.8486C320.811 79.2205 346.759 79.0906 371.157 78.835L371.177 322.938Z"/><path class="iso" fill="url(#isotex)" d="M0.669267 78.8184C25.8069 79.0513 50.9474 79.1065 76.0863 78.9844C76.3341 89.9106 76.2328 101.312 76.1214 112.248C75.4061 182.366 77.1693 252.854 76.0511 322.926L0.211259 322.914L0.239579 136.432C0.240178 128.986 -0.521935 82.3877 0.669267 78.8184Z"/><path class="iso" fill="url(#isotex)" d="M294.993 0.0126953L295.059 50.0684C295.073 58.1959 295.558 70.9773 294.282 78.6768C293.851 81.2748 286.387 92.4032 284.354 95.624C256.977 143.305 237.109 194.92 225.451 248.654C199.163 248.347 172.382 248.585 146.057 248.601C136.258 206.935 122.268 166.368 104.299 127.521C100.06 118.751 95.4768 110.151 90.5609 101.741C74.8422 74.5385 76.2209 83.3897 76.264 51.0928L76.3607 0.0556641L119.721 0.078125C146.678 50.4618 164.631 89.8462 185.732 143.171C204.51 94.0237 226.566 46.1929 251.748 0L294.993 0.0126953Z"/></svg></a>
   <nav class="dev" aria-label="Device"><span class="label dev__on">Runs on</span><span class="seg"><a class="seg__o" href="installer.html" aria-current="page">FM-1</a><a class="seg__o" href="move/install.html">Move</a></span></nav>
   <span class="r acts"><a class="cta" href="https://ko-fi.com/sequencist" target="_blank" rel="noopener"><span class="long">Support on&nbsp;</span>Ko-fi</a><button id="theme" class="themebtn" type="button" aria-label="Colour theme">Auto</button></span>
 </header>
@@ -34,7 +34,7 @@
   <p class="sec__n">FM-1</p>
   <div class="sec__body">
     <h1 class="display">Installer</h1>
-    <p class="lede">MONO2K onto the FM-1 over USB, in Chrome or Edge. No extra hardware, and a way back to the official firmware.</p>
+    <p class="lede">MONO4K onto the FM-1 over USB, in Chrome or Edge. No extra hardware, and a way back to the official firmware.</p>
   </div>
 </section>
 
@@ -49,7 +49,7 @@
       </tbody>
     </table>
     <table class="table--fixed">
-      <thead><tr><th colspan="2">MONO2K for the FM-1</th></tr></thead>
+      <thead><tr><th colspan="2">MONO4K for the FM-1</th></tr></thead>
       <tbody>
         <tr><td>Package</td><td id="st-pkg" class="skel">Looking…</td></tr>
         <tr><td>In the browser</td><td>Runs</td></tr>
@@ -63,19 +63,20 @@
     <button class="btn btn--lg" id="connect" type="button">Connect<small id="connect-sub" data-swap>Ask the FM-1 what it runs</small></button>
     <div class="inst__log" id="say" role="status" aria-live="polite">Not connected.</div>
 
-    <h2>2 · Install MONO2K</h2>
+    <h2>2 · Install MONO4K</h2>
+    <p>Back up your sounds and patterns before installing. Older firmware may be unable to open newly saved patterns.</p>
     <p id="pkg-note" class="skel">Looking for the package…</p>
     <button class="btn btn--lg beam" id="install" type="button" disabled>Install<small id="install-sub" data-swap>Not available yet</small></button>
     <progress class="inst__bar" id="bar" max="100" value="0" hidden></progress>
     <ol class="steps">
       <li>Press Install, then leave the cable and this page alone until it says done.</li>
       <li>The running firmware checks the package and stages the update loader; the FM-1 restarts into its update mode.</li>
-      <li>The loader writes MONO2K, about a minute, and the FM-1 starts again into it.</li>
+      <li>The loader writes MONO4K, about a minute, and the FM-1 starts again into it.</li>
     </ol>
     <details class="acc" id="local">
       <summary>Install a package from this computer</summary>
       <div class="acc__body">
-        <p>A build of your own, or one the author sends you to test: a <code>.fwsc</code> made by <code>tools/fm1/build.py</code>. Only packages with the open FM-1 update loader are taken.</p>
+        <p>Build <code>mono4k.fwsc</code> using the <a href="https://github.com/nerazin/mono4k/tree/main/firmware/fm1">FM-1 build instructions</a>. Other open firmware can share the same device ID. Check the file you select.</p>
         <p><input id="file" type="file" accept=".fwsc"></p>
       </div>
     </details>
@@ -97,25 +98,25 @@
     <p><input id="stock-file" type="file" accept=".fwsc"></p>
     <button class="btn btn--lg alt" id="stock" type="button" disabled>Back to V15<small id="stock-sub" data-swap>Choose the official file first</small></button>
 
-    <div class="callout"><b>At your own risk</b><p>Installing firmware other than the FM-1's own is at your own risk; the rescue above and M-VAVE's updater are the ways back. MONO2K's patterns live in the FM-1's flash, not on the computer: they do not survive going back. MONO2K is not affiliated with M-VAVE or Elektron.</p></div>
-    <p class="small">The update protocol and its code are Felucca's (<code>fm1ota.js</code>, <code>fm1pkg.js</code>, Leo Kuroshita, Hügelton Instruments), GPL-3.0, as is MONO2K. The FM-1 build stands on the open FM-1 platform: Felucca, SLOOP, Dinghy, FM-106 and CS-1.</p>
+    <div class="callout"><b>At your own risk</b><p>Installing firmware other than the FM-1's own is at your own risk; the rescue above and M-VAVE's updater are the ways back. MONO4K's patterns live in the FM-1's flash, not on the computer: they do not survive going back. MONO4K is not affiliated with M-VAVE or Elektron.</p></div>
+    <p class="small">The update protocol and its code are Felucca's (<code>fm1ota.js</code>, <code>fm1pkg.js</code>, Leo Kuroshita, Hügelton Instruments), GPL-3.0, as is MONO4K. The FM-1 build stands on the open FM-1 platform: Felucca, SLOOP, Dinghy, FM-106 and CS-1.</p>
   </div>
 </section>
 
 <footer class="bar foot">
-  <span class="label">MONO2K</span><span class="label">Installer</span><a class="label kofi" href="https://ko-fi.com/sequencist" target="_blank" rel="noopener">Support on Ko-fi</a><span class="label r">2026</span>
+  <span class="label">MONO4K</span><span class="label">Installer</span><a class="label kofi" href="https://ko-fi.com/sequencist" target="_blank" rel="noopener">Support on Ko-fi</a><span class="label r">2026</span>
   <p class="foot__credit">The page's parts after <a href="https://ui.shadcn.com" target="_blank" rel="noopener">shadcn/ui</a>, its motion after <a href="https://transitions.dev" target="_blank" rel="noopener">transitions.dev</a>, the beam and the mosaic after <a href="https://libraries.dev" target="_blank" rel="noopener">Libraries.dev</a>.</p>
 </footer>
 <script src="site.js?v=4"></script>
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script type="module">
-import { Updater } from "./fm1/fm1ota.js?v=1";
+import { Updater, unpack7 } from "./fm1/fm1ota.js?v=1";
 import { productOf, logicalImage, validateStockPackage, sha256hex } from "./fm1/fm1pkg.js?v=1";
-import { Live } from "./installing.js?v=2";
+import { Live } from "./installing.js?v=3";
 
 const $ = (id) => document.getElementById(id);
-const MONO2K = /^FM-1_980$/;                           /* MONO2K's identity, every release (FM-1_981, _983 are others') */
+const MONO_ID = "FM-1_980";   // also used by upstream and by earlier builds
 /* ?demo plays the install screen with nothing sent (?demo=fail stops it on the way): the page as it looks while an
  * FM-1 is written, without one */
 const DEMO = new URLSearchParams(location.search).get("demo");
@@ -139,13 +140,29 @@ class Rehearsal {
 }
 
 /* what an identity says the FM-1 runs ("FM-1_015", "ota-FM-1_981", ...): the numbers the open firmwares claim */
+// HELLO reads the running app’s label without saving or changing any settings.
+async function appName(dev) {
+  if (dev.id.text !== MONO_ID) return "";
+  const prefix = [0xf0, 0x7d, 0x4d, 0x32, 0x4b];
+  if (!dev.link.send([...prefix, 1, 0xf7])) return "";
+  const end = Date.now() + 750;
+  while (Date.now() < end) {
+    const msg = await dev.link.read(end - Date.now());
+    if (!msg) break;
+    if (!prefix.every((x, i) => msg[i] === x) || msg[5] !== 0x41 || msg.at(-1) !== 0xf7) continue;
+    const h = unpack7(msg.slice(6, -1));
+    if (!h[0] && h.length >= 24) return String.fromCharCode(...h.slice(8, 24)).split("\0")[0];
+  }
+  return "";
+}
+
 function describe(id) {
   const v = id.version;
   if (/^ota-/i.test(id.model)) return "Update mode: an update waits to be finished";
   if (id.model !== "FM-1") return `Another device (${id.text})`;
   if (v === 0) return "USB rescue mode";
   if (v < 100) return `M-VAVE's official firmware, V${v}`;
-  if (v === 980) return "MONO2K";
+  if (v === 980) return id.app || "FM-1_980 (shared firmware ID)";
   if (v === 900) return "Felucca, or a firmware built on it (FM-1_900 is their shared identity)";
   return `Another open firmware (${id.text})`;
 }
@@ -189,14 +206,13 @@ $("connect").addEventListener("click", async () => {
       say("No FM-1 answered. Check the cable carries data, nothing else holds its MIDI port (close other installer tabs and DAWs), and that it is switched on.", "err");
       return;
     }
-    dev.link.close();
+    try { dev.id.app = await appName(dev); } finally { dev.link.close(); }
     show(dev.id);
     const what = describe(dev.id);
     $("connect-sub").textContent = `Connected · ${dev.id.text}`;
     const next = pkg ? `Press Install to write ${pkg.label}.`
-                     : "No MONO2K package is published here yet: open “Install a package from this computer” below and choose the .fwsc (mono2k-test.fwsc), then press Install.";
+                     : "Choose your MONO4K .fwsc file below and press Install.";
     if (/^ota-/i.test(dev.id.model)) say(`${what}. Press Install to finish it.`);
-    else if (MONO2K.test(dev.id.text)) say(`Connected. It runs ${what}. ${next}`, "ok");
     else say(`Connected. It runs ${what}. ${next}`, "ok");
     if (!pkg) { $("local").open = true; $("local").scrollIntoView({ behavior: "smooth", block: "center" }); }
   } catch (e) { say(e.message, "err"); }
@@ -204,12 +220,13 @@ $("connect").addEventListener("click", async () => {
 });
 
 /* a package: its identity, our loader in it, the image the FM-1 reads */
-function takePackage(raw, label) {
+function takePackage(raw, label, bundled = false) {
   const product = productOf(raw);
   if (!/^FM-1_\d+$/.test(product)) throw new Error("not an FM-1 package");
   if (!new TextDecoder("latin1").decode(raw).includes("FELUCCA-LOADER-1"))
     throw new Error("this package has no update loader this page can drive (M-VAVE's own? use Back to V15 for that)");
-  pkg = { product, image: logicalImage(raw), label, mine: MONO2K.test(product) };
+  if (bundled && product !== MONO_ID) throw new Error("Unexpected MONO4K package identity");
+  pkg = { product, image: logicalImage(raw), label, mine: product === MONO_ID, bundled };
   $("install-sub").textContent = `${label} · ${product}`;
   $("pkg-note").textContent = `Ready: ${label}, identity ${product}. Press Install, then leave the cable in until it says done.`;
   $("install").disabled = busy;
@@ -217,22 +234,26 @@ function takePackage(raw, label) {
 
 (async () => {
   try {
-    const r = await fetch("firmware/mono2k.json", { cache: "no-store" });
+    const r = await fetch("firmware/mono4k.json", { cache: "no-store" });
     if (!r.ok) throw new Error("none");
     const meta = await r.json();
+    if (!meta.file) throw new Error("none");
     const b = await fetch("firmware/" + meta.file, { cache: "no-store" });
     if (!b.ok) throw new Error(`${meta.file}: HTTP ${b.status}`);
     const raw = new Uint8Array(await b.arrayBuffer());
-    if (meta.sha256 && await sha256hex(raw) !== meta.sha256) throw new Error(`${meta.file} does not match its fingerprint`);
+    if (!meta.sha256 || await sha256hex(raw) !== meta.sha256) throw new Error(`${meta.file} does not match its fingerprint`);
     if (productOf(raw) !== meta.product) throw new Error(`${meta.file} is not ${meta.product}`);
-    takePackage(raw, `MONO2K ${meta.version}`);
+    if (pkg) return;  // A selected local file takes priority.
+    takePackage(raw, `MONO4K ${meta.version}`, true);
     if (DEMO !== null) $("install-sub").textContent = `Demo · nothing is sent to the FM-1`;
     $("st-pkg").textContent = `${meta.version}, ${meta.date}`;
-    $("pkg-note").textContent = `MONO2K ${meta.version} (${meta.date}), ${(raw.length / 1024).toFixed(0)} KB. ${meta.note || ""}`;
+    $("pkg-note").textContent = `MONO4K ${meta.version} (${meta.date}), ${(raw.length / 1024).toFixed(0)} KB. ${meta.note || ""}`;
   } catch (e) {
-    $("st-pkg").textContent = "Not published yet";
+    if (pkg) return;
+    $("local").open = true;
+    $("st-pkg").textContent = "Local file";
     $("pkg-note").textContent = e.message === "none"
-      ? "The FM-1 build of MONO2K is being made and is not published here yet. Connect already works: it tells you what your FM-1 runs. A test build can be installed from a file below."
+      ? "Select the mono4k.fwsc file from your build below."
       : `The package could not be read: ${e.message}.`;
   }
 })();
@@ -260,8 +281,8 @@ async function write(p, verb) {
   $("bar").hidden = false; $("bar").value = 0;
   const total = Math.ceil(p.image.length / 512);
   const live = new Live({
-    title: p.mine ? `Installing ${/^MONO2K /.test(p.label) ? p.label : "MONO2K"}` : verb, total, mine: !!p.mine,
-    done: p.mine ? `${/^MONO2K /.test(p.label) ? p.label : "MONO2K"} runs on your FM-1.` : p === stock ? "The FM-1 runs M-VAVE's V15 again." : "",
+    title: verb, total, mine: !!p.mine,
+    done: p.bundled ? `${p.label} runs on your FM-1.` : p === stock ? "The FM-1 runs M-VAVE's V15 again." : "",
     retry: () => { if (!busy) write(p, verb); },
   });
   live.open();
@@ -272,7 +293,7 @@ async function write(p, verb) {
     else if (k === "loader") say("The FM-1 restarts into its update mode…");
     else if (k === "write") { $("bar").value = Math.min(99, Math.round(a * 100 / total)); say(`Writing ${$("bar").value} %`); }
     else if (k === "reboot") { $("bar").value = 100; say("Written. The FM-1 starts again…"); }
-    else if (k === "done") { say(`Done: the FM-1 runs ${a}.`, "ok"); show({ model: "FM-1", text: a, version: parseInt(a.split("_")[1], 10) }); }
+    else if (k === "done") { say(`Done: the FM-1 runs ${a}.`, "ok"); show({ model: "FM-1", text: a, app: p.bundled ? p.label : "", version: parseInt(a.split("_")[1], 10) }); }
   };
   try {
     const up = DEMO !== null ? new Rehearsal() : new Updater(await access(), (m) => console.log(m));
@@ -286,7 +307,7 @@ async function write(p, verb) {
   } finally { lock(false); }
 }
 
-$("install").addEventListener("click", () => { if (pkg && !busy) write(pkg, "Installing MONO2K"); });
+$("install").addEventListener("click", () => { if (pkg && !busy) write(pkg, `Installing ${pkg.label}`); });
 
 $("stock-file").addEventListener("change", async (ev) => {
   const f = ev.target.files[0];
@@ -302,7 +323,7 @@ $("stock-file").addEventListener("change", async (ev) => {
 
 $("stock").addEventListener("click", () => {
   if (!stock || busy) return;
-  if (!confirm("Back to M-VAVE's official V15? MONO2K and the patterns kept in the FM-1 will be gone.")) return;
+  if (!confirm("Back to M-VAVE's official V15? MONO4K and the patterns kept in the FM-1 will be gone.")) return;
   write(stock, "Going back to V15");
 });
 </script>

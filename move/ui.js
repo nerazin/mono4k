@@ -280,7 +280,7 @@ function resetAll() {
 
 globalThis.init = function () {
     resetAll();
-    if (typeof print === "function") print(3, 28, "MONO2K", 1);   /* (until the first frame) */
+    if (typeof print === "function") print(3, 28, "MONO4K", 1);   /* (until the first frame) */
     if (MUTE_MOVE && typeof host_mute_move_audio === "function") host_mute_move_audio(1);
     nextPoll = 0;
     knobsReset();

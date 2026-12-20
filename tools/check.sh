@@ -8,8 +8,8 @@
 #     division (__aeabi_ldivmod / __aeabi_uldivmod, __divdi3 ...); its section sizes are printed
 #  3. sanitizers: the self-test, the FM-1's store and link (host/m2k_link_test.c, with the browser's store for it and
 #     its store read back in the browser), the FM-1's flash driver on a simulated chip (host/fm1_flash_test.c: both
-#     flash parts, slow and overrunning ones, the store through it, and an update from 1.9.1's package to the
-#     installer's), the FM-1's update screen (host/upd_screen_draw.c: the app's and the update loader's), every screen (and the text audit: on the tour's frames and a sweep of every
+#     flash parts, slow and overrunning ones, the store through it, and updates through MONO2K to the local
+#     MONO4K build when available), the FM-1's update screen (host/upd_screen_draw.c: the app's and the update loader's), every screen (and the text audit: on the tour's frames and a sweep of every
 #     page, machine and knob value, no two texts touch and none is cut), every bank A track, every reference spec and
 #     the power test's loop under ASan + UBSan; any report fails the run
 #     Compare the unrolled FM-1 USB audio path against scalar convolution at all 160 phases.
@@ -107,7 +107,14 @@ mkdir -p "$B/screens" "$B/pitch" "$B/ref" "$B/link" "$B/upd"
     "$B/m2k_host_san" --selftest
     "$B/m2k_host_san" --web-store "$B/link/web16.bin" && "$B/m2k_link_san" "$B/link/web16.bin" "$B/link/fm1.bin" &&
         "$B/m2k_host_san" --fm1-store "$B/link/fm1.bin" || echo "LINK FAILED"
-    if [ -f "$B/old.fwsc" ]; then "$B/fm1_flash_san" "$B/old.fwsc" web/firmware/mono2k.fwsc; else "$B/fm1_flash_san"; fi
+    if [ -f "$B/old.fwsc" ]; then
+        "$B/fm1_flash_san" "$B/old.fwsc" web/firmware/mono2k.fwsc || echo "FLASH TEST FAILED"
+    fi
+    if [ -f build/fm1/mono4k.fwsc ]; then
+        "$B/fm1_flash_san" web/firmware/mono2k.fwsc build/fm1/mono4k.fwsc || echo "FLASH TEST FAILED"
+    elif [ ! -f "$B/old.fwsc" ]; then
+        "$B/fm1_flash_san" || echo "FLASH TEST FAILED"
+    fi
     "$B/upd_screen_san" "$B/upd" && echo "update screen drawn: $B/upd" || echo "UPDATE SCREEN FAILED"
 
     "$B/m2k_host_san" "$B/screens"

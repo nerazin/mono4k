@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K on the M-VAVE FM-1: the core (firmware/src) on the open FM-1 platform (src/platform.c: CS-1's, after
+/* MONO4K on the M-VAVE FM-1: the core (firmware/src) on the open FM-1 platform (src/platform.c: CS-1's, after
  * Dinghy, SLOOP and Felucca; README.md says whose is what): this unit, the platform and the glue; the core is
  * its own unit (both carry statics of the same names).
  *
@@ -8,7 +8,7 @@
  * in the middle of an edit. Between two blocks the loop takes the panel (keys, buttons, knobs), MIDI, draws a frame
  * when the last has gone out, and sends the screen one changed strip at a time (a whole screen is 77 ms of SPI: the
  * sound would starve if the loop waited for it), and MIDI out as the sound it belongs to plays. */
-#define APP_NAME "MONO2K"
+#define APP_NAME "MONO4K"
 #ifndef APP_VER
 #define APP_VER "0.0"
 #endif
