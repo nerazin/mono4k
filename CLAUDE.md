@@ -194,8 +194,9 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
     tests, guard bench, USB test and 160-phase resampler test passed.
   - Both wave_check.py and bus_curves.py still differ from the upstream mix. The before/after failure logs
     matched byte for byte. Do not update the older reference data to hide these differences.
-- Not ported yet: SID-6581 (its MIXED table is copied from the OS in the core: the owner's OK first; 1684 a sample),
-  DIGI-WAV (the unit's waves are copied in the core: the owner's OK).
+- SID-6581 is ported in `m2k_sid.c`. TRI, SAW, PULS, NOIS, sync, ring and PWRS match the fixed-point
+  reference. MIX uses a formula model. The OS MIXED table was not copied because the user chose to keep
+  MIX approximate. DIGI-WAV remains MONO2K's model.
 - The filter build has 881 PASS, 30 XFAIL and 0 FAIL in `regress.py check`. The old tolerances caught three
   new gaps (two noise fits at C6 and DIGI-WAV at DIST 112) and 39 prior gaps closed. The separate upstream
   bus curve reference still fails. On the earlier amp and chorus builds there were 845 PASS and 66 XFAIL. With the machines
@@ -209,11 +210,10 @@ ratchets, a lofi bus, a 1-bit dithered Swiss screen). Plan and status: README.md
   changed moves the guard bench's traces that name a load (scale them back); a compiler may define `unix`, `near`,
   `far` (emcc does `unix`); an input array a shortcut skips must
   still be valid when the shortcut is refused (`m2k_draw --hash`'s one core against two caught it: run it).
-- The first JieLi build with FX-CHORS supersedes the earlier estimates. The current app uses 467,308 of 581,564 bytes,
-  main RAM 98,056 of 98,304, pool including CPU1 stacks 331,520, low RAM 32,256 and high
-  RAM 15,252 of 15,696. That build passed the instruction check and simulated update before the hardware tests.
-  That chorus build matched 1ef5a2c on the host bus curve test. The filter build changes its source mix
-  and master unity. Replaying a fixed mix with matched master gain gave identical ADPC and DRIV hashes.
+- The SID and delay build uses 463,076 of 581,564 bytes, 96,136 of 98,304 bytes of main RAM,
+  331,488 of 331,520 bytes of pool, 32,256 of 32,256 low RAM, 15,412 of 15,696 high RAM and
+  12,540 of 12,544 executable RAM. The linker and simulated update checks passed. The longest
+  estimated worker path is 3,056 bytes. The delay pool is shared dynamically across tracks.
 
 ## Build, test
 

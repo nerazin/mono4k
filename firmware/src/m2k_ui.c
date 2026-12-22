@@ -449,9 +449,8 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
         else { char *e = s_cpy(out, v < 64 ? "L" : "R"); s_int(e, v < 64 ? 64 - v : v - 64); }
         break;
     case K_DTIM: {
-        if (v == 0) { s_cpy(out, "COMB"); break; }
         /* in 256ths of a note, as the Monomachine counts: simplify */
-        int num = v, den = 256;
+        int num = v + 1, den = 256;
         while (!(num & 1) && den > 1) { num >>= 1; den >>= 1; }
         char *e = s_int(out, num);
         if (den >= 128) { *unit = den == 256 ? "/256 NOTE" : "/128 NOTE"; break; }   /* (the cell's width) */
@@ -825,7 +824,7 @@ static int32_t cores_q8(int32_t c) { return m2k_par_begin ? c / 2 : c; }
 static int32_t grd_saving(int t, int dly)
 {
     const trk_t *k = &trk[t];
-    const int32_t em = k->sounding ? k->ccost : C_IDLE, ed = k->dsleep ? 0 : k->dmode ? C_DLY2 : C_DLY;
+    const int32_t em = k->sounding ? k->ccost : C_IDLE, ed = dl_cost(k);
     const int32_t c = cost_q8(trk_cost(t));                         /* (2^16 at most, by 2^11: a word) */
     return cores_q8(c * (dly ? ed : em) / (em + ed));
 }
@@ -839,10 +838,12 @@ static int grd_tail(int *dly)
     for (int pass = 0; pass < 2 && best < 0; pass++)
         for (int t = 0; t < M2K_TRACKS; t++) {
             const trk_t *k = &trk[t];
-            if ((t == ui.trk) != pass || k->held || k->park || k->dcut) continue;
+            /* Resting stops new notes. Its independent stereo line can still
+             * be ringing and may be the only remaining work we can shed. */
+            if ((t == ui.trk) != pass || k->park || k->dcut) continue;
             int d;
             uint32_t lv;
-            if (k->sounding && (k->astage == 4 || (k->astage == 3 && !k->gate))) {
+            if (!k->held && k->sounding && (k->astage == 4 || (k->astage == 3 && !k->gate))) {
                 d = 0;
                 lv = ((uint32_t)CLAMP(k->peak, 0, T_CLIP) * tq_u16(T_VOL, P8(k, P_LEVL))) >> 15;
             } else if (!k->sounding && !k->astage && !k->dsleep && bus.dub_t != t + 1) {
@@ -923,7 +924,7 @@ static int32_t grd_return_cost(int t)
         const trk_t *k = &trk[i];
         if (i == t || !k->sounding || !k->ccost || !par_meas[i] || k->ccost != par_mcc[i]) continue;
         if ((par_meas[i] >> 4) > 65535) return was;    /* ignore a clock stall */
-        weight += k->ccost + (k->dsleep ? 0 : k->dmode ? C_DLY2 : C_DLY);
+        weight += k->ccost + dl_cost(k);
         ticks += par_meas[i] >> 4;
     }
     if (!weight || !ticks) return was;
@@ -998,6 +999,11 @@ int m2k_guard(int load_pct, int ahead, int ring, int shorts)
     if (t < 0 && sound > 1 && rs != REST_NONE && grd.vfail_t && now - grd.vfail_t < 2 * GRD_SEC && (t = grd_rest(rs)) >= 0)
         what = GR_REST;                /* (voices cut, and still the sound ran short: they do not hold, a track rests) */
     if (t < 0 && (t = guard_voice_steal()) >= 0) what = GR_VOICE;
+    /* A time lock can change the line rate and cost for a few blocks.
+     * With two buffers still in hand after a cut, let a small burst
+     * settle before resting a track. A short always takes priority. */
+    if (t < 0 && !grd.ep && ahead >= 2 && eff <= 105 && grd.ep_t && now - grd.ep_t < GRD_SEC / 3)
+        return -1;
     if (t < 0 && sound > 1 && rs != REST_NONE && (t = grd_rest(rs)) >= 0) what = GR_REST;
     if (t < 0) return -1;
     grd.credit += grd_saving(t, dly);
@@ -4221,7 +4227,7 @@ static void filt_picture(int busy, const uint8_t *k, int fk)
 static void fx_picture(int busy, const uint8_t *k, int fk)
 {
     if (ui.sub == 1) {
-        int dt = k[P_DTIM] ? k[P_DTIM] : 1, fbk = k[P_DFB], lvl = 256;   /* (feedback: 64 is unity) */
+        int dt = k[P_DTIM] + 1, fbk = k[P_DFB], lvl = 256;   /* (feedback: 64 is unity) */
         uint32_t ms_step = 15000u / seq_bpm(), since = ui.now - ui.flash_t[ui.trk];   /* (a sixteenth in ms) */
         const int top = 76, yb = 176;
         for (int i = 0; i < 6; i++) bar_col(SX0 + i, SX0, top, yb, 0);   /* the sound itself */

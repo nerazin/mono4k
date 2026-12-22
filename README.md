@@ -34,10 +34,22 @@ values, pitches and trigs (`host/m2k_mm_test.c`).
 | VOX-6 | Exact, consonants and V-SW too | It rests while its track is silent and starts from cleared memory when assigned |
 | FX-RING | Exact | It hears the track before it out of MONO2K's 16-bit chain; EXT is the track before that one (the FM-1 has no audio input) |
 | FX-DYNMX | Exact | It hears the track before it ahead of that track's VOL, as MONO2K's did; the unit hears it after VOL and LEVEL |
-| SID-6581 | MONO2K's model | Tuned by measurement against the unit. An exact port would need permission for a table from the OS and would add significant CPU load |
+| SID-6581 | Exact except MIX | TRI, SAW, PULS, NOIS, ring, sync and PWRS match the fixed-point reference. MIX uses a formula model because its OS table was not copied |
 | FX-CHORS | Exact | The neighbour supplies 16-bit mid and side before VOL and LEV. The track rests with its amp. |
 | DIGI-WAV | MONO2K's wavetables | Both oscillators now interpolate between samples when STEP is off |
 | GND-PERC, DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB | MONO2K's own | No Monomachine counterpart |
+
+## SID-6581 and track delay
+
+SID-6581 now runs the Monomachine-style fixed-point oscillator, including the pulse-width sweep, PWRS
+reset, fixed or previous-track modulation source, sync, ring modulation and the two linked noise registers.
+The MIX waveform is reconstructed from a formula fitted to the observed wire thresholds. It does not include
+the OS MIXED table, so MIX and synced MIX remain approximate.
+
+The track delay uses the Monomachine timing and feedback laws with packed stereo storage. One active delay
+keeps 24-bit samples. With two active delay lines, both use 12 bits per channel. With three or more active
+lines, some tracks retain every third frame and reconstruct the missing frames linearly. The guard can
+shorten an old echo tail under overload, and full precision returns as other lines leave the pool.
 
 ## Playing FX-CHORS
 
@@ -104,10 +116,10 @@ produce grit deliberately. Existing kits and locks keep their values.
 - **Reverb.** Rounding a small send to whole samples before recirculating it could produce a
   buzz behind a quiet note. VERB and DSND now carry eight fractional bits. The reverb keeps that
   precision in its delay lines and feedback. Both effects interpolate the return from 22.05 kHz.
-- **Delay.** Each track packs two 12-bit samples into three bytes in place of 8-bit μ-law.
-  The smallest 511 steps in either direction are linear. DTIM and feedback keep their ranges.
-  Long echoes get darker sooner because the line slows down beyond about 495 ms for mono and
-  247 ms for ping-pong, down from 743 and 371 ms respectively.
+- **Delay.** Each track packs stereo samples into three-byte words. One active line keeps 24-bit
+  samples. With two active lines, both use 12 bits per channel. From three active lines, some tracks
+  also store every third frame and reconstruct the gaps linearly. DTIM is one plus the saved byte in
+  1/256-note steps. At 44.1 kHz, requests longer than about 371 ms slow the line clock on either side.
 - **MOD.** A touch of chorus, phaser or flanger keeps the extra precision of the clean mono
   signal. The chorus and flanger also have more headroom. The separate FX-CHORS machine and
   the Monomachine filters are unchanged.
@@ -160,14 +172,13 @@ For a saw into FX-CHORS, keep both tracks light. Start with the other tracks sil
 
 On one FM-1 at the stock clock, the normal build shares chorus tap reads and one stereo filter
 channel with the second core. Plain mono wet-only routing also skips a silent mixer pass. SYN machine
-marks use one still pose on the FM-1. The Move keeps its twelve frame marks.
+marks use one still pose on the FM-1. The Move keeps its twelve frame marks. SID and a full-rate delay
+are substantially more expensive than a plain mono track.
 
-With the quieter effects, 27 USB recording scenes ran without post-setup render underruns. One
-six-track scene rested T3. Separate sweeps of the FX-CHORS DEL knob, first with a saw, delay
-and reverb and then with a resonant filtered saw, each reached both endpoints in 762 changes. Peak CPU
-was 77% and 65% respectively. Neither sweep rested a track, shortened a tail or dropped audio.
-In a separate factory-pattern run A01 played cleanly, A02 and A03 rested tracks, and A04 had
-20 shortened tails and one post-setup render underrun. No USB packets were missed.
+The SID and delay proof scenes ran through the FM-1's USB audio path with no USB stream errors.
+Single SID scenes peaked below 62% CPU. Six simultaneous SID and delay scenes reached about 97% CPU,
+so the guard shortened tails and rested tracks to preserve the stream. The normal MONO4K build is
+back on the unit after the proof image, and its saved data was unchanged.
 
 ### Earlier chorus measurements
 
@@ -216,16 +227,14 @@ panel. They measure USB and host timing, not a physical knob turn or the LCD tra
 
 ### Current memory use
 
-- The normal image uses 459,596 of 581,564 bytes of flash and 91,784 of 98,304 bytes
-  of main RAM. The pool including worker stacks uses 331,488 of 331,520 bytes. The flash routines, worker
-  loop and selected audio routines share 12,532 of 12,544 bytes of executable RAM. High buffers use
-  15,252 of 15,696 bytes. The extra two audio slots use 1,024 bytes of that high buffer only while
-  the reserve is active. Removing the two transition frames freed 14,400 bytes. The higher
-  precision reverb uses 8,192 more bytes. The net saving against 59ce559 is 6,272 bytes of main
-  RAM and 7,696 bytes of flash.
-- Each FX capable track has a 12 KiB stereo delay packed at 24 bits. Its memory is shared with that
-  track's SWAV-ENS line. The chorus tap worker uses one additional 184 byte buffer shared across
-  tracks. The worker's longest direct call path is estimated at 2,956 bytes from the disassembly.
+- The normal image uses 463,076 of 581,564 bytes of flash and 96,136 of 98,304 bytes of main RAM.
+  The pool including worker stacks uses 331,488 of 331,520 bytes. The flash routines, worker loop and
+  selected audio routines use 12,540 of 12,544 bytes of executable RAM. High buffers use 15,412 of
+  15,696 bytes. The delay pool is shared dynamically among active tracks.
+- The dedicated delay pool is about 96 KiB. It holds one full-rate 24-bit stereo line, two full-rate
+  12-bit stereo lines or up to six sparse lines that keep every third frame. It is not shared with
+  chorus storage. The chorus tap worker uses one additional 184 byte buffer shared across tracks.
+  The worker's longest direct call path is estimated at 3,056 bytes from the disassembly.
 - The FM-1 SYN marks use one still pose per machine. The Move keeps its twelve frame marks. SWAV-SAW's
   animated teeth remain removed.
 - **One table is copied from the OS**, with the owner's OK. It is the 515 word band limited impulse
@@ -233,26 +242,23 @@ panel. They measure USB and host timing, not a physical knob turn or the LCD tra
 
 ## How it was checked
 
-- Each exact machine and the amp envelope match the reference cores' hashes, plain and under ASan and
-  UBSan. The filter emulator comparison matched all 5,760,000 pre amp channel samples and the checked
-  state. FX CHORS matched OS 1.32B for 6,400,000 channel samples and the checked delay state.
-- The moving DEL self test compares output, chorus state, both 24 bit rings and the full join path
-  across one core, two cores, an early publication, a refused worker job and the general stereo mixer.
-  The output matched across 4,194,304 samples.
-- The FM-1 package passed the compiler instruction checks and simulated updates on both supported flash
-  chips. On hardware the pi32v2 routines matched C for 1,048,576 filter samples with state checks,
-  and 1,048,576 three tap sums. The guard disabled comparison matched the first 192 stereo blocks
-  of each of 39 scenes by checksum and four blocks per scene byte for byte.
-- The 39 scene hash and panel checks passed. The screen test registered all 144 DEL turns in two
-  scenes with no retries. The 60 second USB soak had no stream faults. Host sanitizer builds for six
-  and eight tracks passed. The Intel x86_64 host builds, guard bench, USB test and 160 phase
-  resampler test passed.
-- The full track fidelity suite has 881 PASS, 30 known XFAIL and 0 FAIL. The separate upstream
-  wave bank and bus curve checks still fail. The wave bank, ADPC and DRIV differences predate this
-  change. The new reverb also differs from the old DCAY and DAMP curves. For example, at DCAY 127
-  and DAMP 32 the measured decay went from 20.36 to 20.24 seconds and the measured energy rose
-  0.77 dB. The reference files and tolerances are unchanged. USB tests cover the digital output.
-  They do not establish an exact Monomachine final mix or measure the FM-1 analog output.
+- The 17 machine and effect hashes, including SID without MIX and the delay core, match their
+  fixed-point reference implementations over 40,000 random blocks. Host ASan and UBSan runs passed.
+  The filter emulator comparison matched all 5,760,000 pre-AMP channel samples and the checked state.
+  FX-CHORS matched OS 1.32B for 6,400,000 channel samples and the checked delay state.
+- The delay self test matched output, clocks, both packed stereo lines and state for 200,000 blocks.
+  The OS emulator matched 640,000 non-MIX SID samples and 1,280,000 delay samples with state checks.
+  MIX intentionally differs because it uses the formula model described above.
+- The FM-1 package passed compiler instruction checks and simulated updates on both supported flash
+  chips. The pi32v2 routines matched C for filter samples, chorus sums and the SID decimator with
+  state checks. The guard-disabled hardware comparison matched 40 of 41 scene captures in one run.
+  A repeated capture of the unfinished scene, plus the factory and DENSE scenes, matched completely.
+- Host sanitizer builds for six and eight tracks, Intel x86_64 builds, the guard bench, USB test,
+  browser checks and the 160-phase resampler test passed. The full track fidelity suite has 896 PASS,
+  15 known XFAIL and 0 FAIL.
+- The separate upstream wave bank and bus curve checks still differ from their older records. Those
+  differences predate this branch and the reference files remain unchanged. USB tests cover the digital
+  output. They do not establish an exact Monomachine final mix or measure the FM-1 analog output.
 
 # MONO2K
 
@@ -338,8 +344,8 @@ cc -O2 -Wall -Wno-unused-function -Ifirmware/src -Ifirmware/gen -o build/host/m2
 
 | | |
 |---|---|
-| Machines | GND-SIN, GND-NOIS, GND-PERC, SID-6581, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PUL, SWAV-ENS, DIGI-WAV, VOX-6, FX-CHORUS, FX-RINGMOD, FX-DYNAMIX (on the track before): clean-room designs after the Monomachine's families, integer only. DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB: drums after the LXR's voices, on its laws |
-| Per track | the Monomachine's chain and pages: SYN A–H · AMP (ATK HOLD DEC REL DIST VOL PAN PORT) · FILT (HP / LP as base and width following the note, resonance, envelope) · FX (EQ, SRR, a delay of its own in 8-bit mu-law, ping-pong on positive sends) · DSTR (bits, fold, xor, SPU send) · 3 LFOs (any track's parameter; GLO + LFO, then turn what it should move) · ARP |
+| Machines | GND-SIN, GND-NOIS, GND-PERC, SID-6581, FM+STAT, FM+PAR, FM+DYN, SWAV-SAW, SWAV-PUL, SWAV-ENS, DIGI-WAV, VOX-6, FX-CHORUS, FX-RINGMOD, FX-DYNAMIX (on the track before): clean-room designs after the Monomachine's families, integer only; SID-6581 now uses the Monomachine fixed-point port except for formula-based MIX. DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB: drums after the LXR's voices, on its laws |
+| Per track | the Monomachine's chain and pages: SYN A–H · AMP (ATK HOLD DEC REL DIST VOL PAN PORT) · FILT (HP / LP as base and width following the note, resonance, envelope) · FX (EQ, SRR, packed stereo delay with shared precision and bandwidth) · DSTR (bits, fold, xor, SPU send) · 3 LFOs (any track's parameter; GLO + LFO, then turn what it should move) · ARP |
 | Projects | the modern Elektron way: 4 projects × 4 banks (A–D) × 16 patterns (on the FM-1, one project of 64), each pattern with its own sounds. SAVE keeps the pattern (its reload point), GLO + SAVE reloads it, SAVE held keeps the project; GLO + REC / PLAY / SEQ copy, paste, clear (the pattern on HOME, the track's sound on its pages); GLO > SET picks and loads a project. On the web: a project picker, export / import as `.m2kp` files. Stored packed (a typical pattern 0.5–1 KB; the DEMO project 32 KB) |
 | Factory | project DEMO, bank A: four parts, CIRCUIT, TIDE, SUSPEND and LANTERN (`docs/bank-a.md`: how they were made, key and idea of each), every sound picked by the owner from sound sheets; A05–A16 and banks B–D blank. A store saved with earlier demos takes the new ones where the old still stand |
 | Sequencer | 6 × 64 steps, note / accent / slide, a note's length (hold a step, tap a later one), parameter locks, the Monomachine's trig types (each step trigs the amp, the filter's envelope and the LFOs independently: step + VOL, ALL ... NONE, a trigless lock), trig conditions (chance, A:B, 1ST, PRE, FILL), ratchets, Grids' lanes (Mutable Instruments' map), each track's own length (polymeter, 1-64 steps) and speed, mutes on the bar, swing, live recording and step entry (REC while stopped), pages held to set the length, patterns queued at the bar; HOME in GRID the track's notes in cells, a beat a row; a step held a moment its card |
@@ -553,8 +559,9 @@ Done so far, all measured on OS 1.32B:
     ×1.565 every 8 steps; 127 holds).
   - EQ: a band added to the signal, Q 2.2, +36 / −31 dB, its cut the inverse of a boost as deep. SRR: a rate from
     44.1 kHz to 2.8 kHz, the samples joined by straight lines (its images match within 1 dB).
-  - The delay: DTIM in 256ths of a note plus 7.6 ms, the send squared, negative keeping the source's side and positive
-    ping-pong, feedback DFB / 64, the echoes through a one-pole HP and LP. Times within 0.5 ms.
+  - The delay: DTIM in 256ths of a note, the send squared, negative keeping the source's side and positive
+    ping-pong, feedback DFB / 64, the echoes through a one-pole HP and LP. Its stereo pool is full precision
+    with one active line, compacted with two, then sparsely written with more. The CPU guard can shorten tails.
 
   Known gaps (`tools/ref/regress.py`, each held to its measured size): the Monomachine's HP saturates inside its
   resonance (from about −16 dBFS out at DIST 64, a square through a high-pass) where MONO2K's stays near clean, and
@@ -566,12 +573,11 @@ Done so far, all measured on OS 1.32B:
   the passband an octave over a resonant cutoff at C3 but not at C4, where the Monomachine's is level: the shape, like
   the Q, depends on the cutoff. The next candidate: the HP's Q and its skirt pole from a table over HPQ × cutoff (two
   dimensions, an octave a column), fitted on resonant sweeps at several notes, and the saturation inside the
-  resonance. The delay keeps half-rate
-  8-bit lines, so ping-pong past 0.37 s (and any delay past 0.74 s) slows the line's clock and darkens, where the
-  Monomachine stays bright; SWAV-SAW's top harmonics at C7 are 2–6 dB short. Each machine's own level, clean (DIST
+  resonance. Dense use shares delay storage and bandwidth, and times past about 371 ms slow its line clock; SWAV-SAW's top
+  harmonics at C7 are 2–6 dB short. Each machine's own level, clean (DIST
   64, group `machine_level`): GND-SIN, SWAV-SAW (alone, with unison, with SUB1 up to 80) and SWAV-ENS within 0.8 dB;
   the three FM+, SID-6581, GND-NOIS and VO-6 within 0.2 dB; SWAV-SAW's sine sub at C1 1.1–1.2 dB under at SUB1 127. DIGI-WAV is not compared:
-  it plays MONO2K's own waves, not the DigiPro's.
+  it plays MONO2K's own waves, not the DigiPro's. SID's MIX is formula-based and differs from the OS combined-wave table.
 
 Patterns saved before are moved onto each new scale as they load (version 1: the envelope; 5: the chain, each old
 setting to the one giving the same Hz, dB or time, the filter placed against the note each track plays most; 6:

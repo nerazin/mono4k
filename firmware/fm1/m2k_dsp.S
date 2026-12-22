@@ -337,3 +337,200 @@ m4k_taps:
     r0 = r6
     {pc,r15-r4} = [sp++]
     .size m4k_taps, .-m4k_taps
+
+/* SID decimator. Keep this small loop in XIP. r2..r6 hold the five poles,
+ * r7 the current sample. Signed Q23, convergent rounding: retain the guard
+ * bit, clear it at an exact half when the integer part is even. */
+    .section .text.m4k_sid,"ax",@progbits
+    .macro SID_ROUND dst
+    r10 = r8 << 10
+    r9_r8 >>= 22
+    r11 = r8 & 1
+    r8 >>>= 1
+    if (r10 != 0) goto 9f
+    r11 = r11 & r8
+9:
+    r8 += r11
+    r8 = smax(r8,r13)
+    \dst = smin(r8,r14)
+    .endm
+/* Absolute product with Y two samples behind. Keep phase left-aligned
+ * for 24-bit wrap. Delay the first increment for the two repeated words. */
+    .globl m4k_sid_ring
+    .type m4k_sid_ring, @function
+m4k_sid_ring:
+    [--sp] = {rets,r14-r4}
+    r1 <<= 8
+    r2 <<= 8
+    r3 = 192
+    r4 = 0
+    r5 = 189
+    r14 = 0x7fffff
+    r13 = ~r14
+1:
+    r6 = [r0+0]
+    r7 = r1 >>> 8
+    r3 += -1
+    r9_r8 = r6 * r7 (s)
+    SID_ROUND r8
+    r8 = abs(r8)
+    r8 = smin(r8,r14)
+    [r0+0] = r8
+    r0 += 4
+    if (r3 != r5) goto 2f
+    r4 = r2
+2:
+    r1 += r4
+    if (r3 != 0) goto 1b
+    {pc,r14-r4} = [sp++]
+    .size m4k_sid_ring, .-m4k_sid_ring
+
+    .globl m4k_sid
+    .type m4k_sid, @function
+m4k_sid:
+    [--sp] = {rets,r15-r4}
+    sp += -8
+    [sp+0] = r0
+    r3 = r1 + 768
+    [sp+4] = r3
+    r7 = r0
+    r0 = r1
+    r1 = r2
+    r2 = [r7+0]
+    r3 = [r7+4]
+    r4 = [r7+8]
+    r5 = [r7+12]
+    r6 = [r7+16]
+    r12 = 0x6186
+    r14 = 0x7fffff
+    r13 = ~r14
+1:
+    r15 = 12
+2:
+    if (r15 != 1) goto 3f
+    r10 = -0x1fe15
+    r11 = 0x1d9bc
+    r9_r8 = r2 * r10 (s)
+    r9_r8 += r3 * r11 (s)
+    r10 = 0x650d5
+    r11 = 0x4866c
+    r7 = r4 - r5
+    r9_r8 += r7 * r10 (s)
+    r9_r8 += r6 * r11 (s)
+    r9_r8 >>= 17
+    r8 = smax(r8,r13)
+    r8 = smin(r8,r14)
+    [r1+0] = r8
+    r1 += 4
+3:
+    r7 = [r0+0]
+    r0 += 4
+    r10 = -0x7de784
+    r11 = 0xfa1990
+    r9_r8 = r2 * r10 (s)
+    r9_r8 += r3 * r11 (s)
+    r9_r8 += r7 * r12 (s)
+    r2 = r3
+    SID_ROUND r3
+    r10 = -0x79ab8a
+    r11 = 0xf7feb8
+    r9_r8 = r4 * r10 (s)
+    r9_r8 += r5 * r11 (s)
+    r9_r8 += r7 * r12 (s)
+    r4 = r5
+    SID_ROUND r5
+    r10 = 0x7ba342
+    r9_r8 = r6 * r10 (s)
+    r9_r8 += r7 * r12 (s)
+    SID_ROUND r6
+    r15 += -1
+    if (r15 != 0) goto 2b
+    r7 = [sp+4]
+    if (r0 != r7) goto 1b
+    r7 = [sp+0]
+    [r7+0] = r2
+    [r7+4] = r3
+    [r7+8] = r4
+    [r7+12] = r5
+    [r7+16] = r6
+    sp += 8
+    {pc,r15-r4} = [sp++]
+    .size m4k_sid, .-m4k_sid
+
+/* Stereo delay, one channel. ctl = HP, last tap, LP, AA, ca, cl, -c,
+ * g, send, feedback. Replace taps by wet output. The poles read their
+ * previous saturated words and accumulate in Q23 until the block ends. */
+    .section .text.m4k_delay,"ax",@progbits
+    .macro DL_SAT pair,dst
+    r9_r8 = \pair
+    r9_r8 >>= 23
+    r8 = smax(r8,r13)
+    \dst = smin(r8,r14)
+    .endm
+    .globl m4k_delay
+    .type m4k_delay, @function
+m4k_delay:
+    [--sp] = {rets,r15-r4}
+    sp += -4
+    r4 = [r0+0]
+    r15 = [r0+4]
+    r6 = [r0+8]
+    r5 = r4 >>> 31
+    r7 = r6 >>> 31
+    r5_r4 <<= 23
+    r7_r6 <<= 23
+    r14 = 0x7fffff
+    r13 = ~r14
+    r8 = r1 + 64
+    [sp+0] = r8
+    DL_SAT r5_r4,r12
+1:
+    r10 = [r0+28]
+    r11 = [r1+0]
+    r8 = r11 - r15
+    r15 = r11
+    r5_r4 += r8 * r10 (s)
+    DL_SAT r7_r6,r8
+    r10 = [r0+24]
+    r11 = [r0+20]
+    [r1+0] = r8
+    r1 += 4
+    r8 = r12 - r8
+    r7_r6 += r8 * r11 (s)
+    r5_r4 += r12 * r10 (s)
+    DL_SAT r5_r4,r12
+    r11 = [sp+0]
+    if (r1 != r11) goto 1b
+    [r0+0] = r12
+    [r0+4] = r15
+    DL_SAT r7_r6,r8
+    [r0+8] = r8
+    r1 += -64
+    r4 = [r0+12]
+    r6 = [r0+16]
+    r7 = [r0+32]
+    r15 = [r0+36]
+    r5 = r4 >>> 31
+    r5_r4 <<= 23
+    r11 = [sp+0]
+    DL_SAT r5_r4,r12
+2:
+    r10 = [r2+0]
+    r8 = [r1+0]
+    r2 += 4
+    r1 += 4
+    r10 -= r12
+    r5_r4 += r10 * r6 (s)
+    r9_r8 = r8 * r15 (s)
+    r9_r8 += r12 * r7 (s)
+    r9_r8 >>= 23
+    r8 = smax(r8,r13)
+    r8 = smin(r8,r14)
+    [r3+0] = r8
+    r3 += 4
+    DL_SAT r5_r4,r12
+    if (r1 != r11) goto 2b
+    [r0+12] = r12
+    sp += 4
+    {pc,r15-r4} = [sp++]
+    .size m4k_delay, .-m4k_delay

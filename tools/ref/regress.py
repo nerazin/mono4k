@@ -682,27 +682,16 @@ def cases():
     for v, T in ((8, 62.5), (16, 125), (32, 250), (48, 375), (64, 500), (96, 750), (127, 992.2)):
         add("delay_time", "chain_delay", f"d_tim_{v:03d}", "echo_ms", {"at": T}, 1.0)
     for v in (0, 16, 32, 48, 80, 96, 112, 127):
-        add("delay_send", "chain_delay", f"d_snd_{v:03d}", "echoes", {"at": [258]}, 0.5,
-            xfail="DSND straight in level since format 17 (the owner's, 2026-10-26: a third of the knob was near"
-                  " silent); the Monomachine's knob is the square, |d / 64|^2: an old pattern converts to it"
-            if 0 < v < 127 else None)
+        add("delay_send", "chain_delay", f"d_snd_{v:03d}", "echoes", {"at": [258]}, 0.5)
     for v in (56, 64):
         add("delay_fb", "chain_delay2", f"d2_fb_{v:03d}", "echoes", {"at": [132, 257]}, 0.5)
     add("delay_fb", "chain_delay2", "d2_fb_068", "echoes", {"at": [132, 257]}, 0.5)   # the "growth" was a control
                                                                                      # carried from the line before
     # (ping-pong's leak to the wrong side at -32 dB, a known gap, was its one-poles stalled off zero: gone with them)
     for s in (0, 32, 96, 127):
-        add("delay_pan", "chain_delay2", f"d2_pan_s{s:03d}_f048", "echoes", {"at": [258, 515]}, 1.0,
-            xfail="DSND straight in level since format 17: a send half way 6 dB louder than the Monomachine's square"
-            if s in (32, 96) else None)
-    dfx = {"d2_bas_096": "375 ms ping-pong runs past MONO2K's half line: the slowed clock darkens 2-4 kHz",
-           # 1.6.2: the slowed clock right from a silent line's first echo (delay_time) moved it 0.25 dB
-           # (MONO4K: d2_bas_064's 125 Hz band was 3.7 dB over on the Monomachine's own noise; with the unit's amp
-           # envelope on the blip that feeds the delay it is inside again)
-           }
+        add("delay_pan", "chain_delay2", f"d2_pan_s{s:03d}_f048", "echoes", {"at": [258, 515]}, 1.0)
     for n in ("d2_bas_032", "d2_bas_064", "d2_bas_096", "d2_wid_032", "d2_wid_064", "d2_wid_096", "d2_bw_032_032", "d2_default"):
-        add("delay_filter", "chain_delay2", n, "echo_bands", {"at": 0.379, "hz": [125, 250, 500, 1000, 2000, 4000]}, 3.0,
-            xfail=dfx.get(n))
+        add("delay_filter", "chain_delay2", n, "echo_bands", {"at": 0.379, "hz": [125, 250, 500, 1000, 2000, 4000]}, 3.0)
         add("delay_filter", "chain_delay2", n, "echo_bands", {"at": 0.379, "hz": [8000, 16000]}, 3.0, info=True)
     for d in (32, 48, 64, 80, 96):
         add("fenv", "chain_ftime5", f"ft_dec_{d:03d}", "fenv_ms", {"kind": "dec"}, 0.05, rel=True)
@@ -817,18 +806,14 @@ def cases():
     for n in ("wav096", "wav127"):
         add("ring", "ring45", f"r45_{n}", "ring", {"hz": [up], "pk": 1}, [0.5, 0.7])
     # SID-6581 on the Monomachine's page (chain_sid36)
-    mix = "SID's MIX: MONO2K's is the chip's triangle AND saw; the Monomachine's combines them otherwise (its level matches)"
-    top = ("SID's top: the Monomachine's dips ~2.5 dB around 4-5 kHz and stops at 15 kHz (its noise quieter as it"
-           " climbs); MONO2K's is flat to its band-limiting's roll-off")
     for w in ("tri", "saw", "pul", "mix", "noi"):
         add("sid", "chain_sid36", f"s36_w_{w}_n48", "rms", {}, 0.5)
         if w == "noi":
             continue
         for n in (36, 72):
-            add("sid", "chain_sid36", f"s36_w_{w}_n{n}", "fm_side", {"hz": [f0_of(n) * k for k in range(1, 9)]}, 1.5,
-                xfail=mix if w == "mix" else top if n == 72 else None)
+            add("sid", "chain_sid36", f"s36_w_{w}_n{n}", "fm_side", {"hz": [f0_of(n) * k for k in range(1, 9)]}, 1.5)
     for n in (36, 72):
-        add("sid", "chain_sid36", f"s36_w_noi_n{n}", "rms", {}, 1.0, xfail=top if n == 72 else None)
+        add("sid", "chain_sid36", f"s36_w_noi_n{n}", "rms", {}, 1.0)
     for v in (16, 32, 48, 56, 96):                 # the duty: |PW - 64| / 128
         add("sid", "chain_sid36", f"s36_pw_{v:03d}", "rms", {}, 0.5)
         add("sid", "chain_sid36", f"s36_pw_{v:03d}", "fm_side", {"hz": [fc * k for k in range(1, 9)]}, 1.5)

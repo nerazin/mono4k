@@ -13,7 +13,9 @@
  * entry (one LSB in one of 6272 gains is seldom heard in a random run). FX-DYNAMIX hears FX-RINGMOD's noise, both
  * sides hashed, its two tables too. The amp's envelope: any words of ATK HOLD DEC REL, any tempo, a note on, its
  * end or a stop one block in sixteen. FX-CHORUS hashes every LP coefficient and both outputs over independent
- * inputs, jumps in the controls, silence and long sweeps. M2K_MM_REF builds the other side with the cores on the
+ * inputs, jumps in the controls, silence and long sweeps. SID excludes the approximate MIX waveform. Delay
+ * uses one full line, stereo noise, tempo changes, long and short delays and glides across the clock threshold.
+ * M2K_MM_REF builds the other side with the cores on the
  * include path, and prints GOLD:
  *   cc -O2 -w -DM2K_MM_REF -DGOLD_HERE=0 -I ../mono-fm-clap/source -I ../mono-gnd-clap/source \
  *      -I ../mono-swave-clap/source -I ../mono-ringmod-clap/source -I ../mono-super-clap/source/cores \
@@ -25,6 +27,7 @@
 #include "mono_gnd.h"
 #include "mono_fm.h"
 #include "mono_swave.h"
+#include "mono_sid.h"
 #include "mono_ringmod.h"
 #include "mono_vo6.h"
 #include "mono_dynamix.h"
@@ -36,9 +39,9 @@
 #define BLOCKS 40000
 #ifndef GOLD_HERE
 #define GOLD_HERE 0xfc2b0cd0, 0xab8de6fa, 0x1380c0be, 0x5e2db3aa, 0xd1828d89, 0x36351a03, 0x04666dd0, 0x69f4ab15, 0xf7abfc48, \
-    0xfebfff00, 0x299b6b0e, 0x63da7bd4, 0x667053ea, 0x3738a5e3, 0x7acdd2d0
+    0xfebfff00, 0x299b6b0e, 0x63da7bd4, 0x667053ea, 0x3738a5e3, 0x7acdd2d0, 0xae7d6fce, 0x8087021b
 #endif
-#define NM 15
+#define NM 17
 static const uint32_t GOLD[NM] = {GOLD_HERE};
 
 static uint32_t rs;
@@ -51,12 +54,79 @@ static void hash(const int32_t *x, int n)
 }
 
 /* machine k: 0 GND-SIN, 1 GND-NOIS, 2 FM+STAT, 3 FM+PAR, 4 FM+DYN, 5 SWAV-SAW, 6 SWAV-PULS, 7 SWAV-ENS, 8 FX-RINGMOD,
- * 9 VO-6, 10 its tables, 11 FX-DYNAMIX, 12 its tables, 13 the amp's envelope, 14 FX-CHORUS */
+ * 9 VO-6, 10 its tables, 11 FX-DYNAMIX, 12 its tables, 13 the amp's envelope, 14 FX-CHORUS, 15 SID (except MIX), 16 stereo delay */
 static uint32_t run(int k)
 {
     int32_t syn[8], pitch = 0x2800, x[2][16], amp = 0x7fffff;
     rs = 1234567u + (uint32_t)k;
     h = 2166136261u;
+    if (k == 15) {
+#ifdef M2K_MM_REF
+        MonoSid sid = {0};
+        sid_init(&sid);
+#else
+        mm_sid_t sid;
+        mm_sid_init(&sid);
+#endif
+        for (int b = 0; b < BLOCKS; b++) {
+            if (!(b % 31)) {
+                for (int j = 0; j < 7; j++) syn[j] = (int32_t)(rnd() & 0x7fffff);
+                if (syn[3] >= 0x4ccccc && syn[3] < 0x666666) syn[3] = 0;
+            }
+            pitch = (int32_t)(rnd() % 0x5801);
+            int32_t nx = b & 1 ? (int32_t)(rnd() % 0x5801) : 0;
+            int32_t ny = (int32_t)(rnd() % 0x5801);
+            int trig = !(rnd() & 31);
+#ifdef M2K_MM_REF
+            if (trig) sid_trig(&sid, syn);
+            sid_block(&sid, syn, ms_freq(pitch), nx, ny, x[0]);
+#else
+            mm_sid_block(&sid, syn, pitch, nx ? nx : ny, trig, x[0]);
+#endif
+            hash(x[0], 16);
+        }
+        return h;
+    }
+    if (k == 16) {
+#ifdef M2K_MM_REF
+        static MonoDelay d;
+        md_reset(&d);
+        int32_t in[2][16];
+#else
+        mm_dl_t d = {.time = mm_w(8192), .rate = mm_w(1), .count = 6, .bank = {0, 1, 2, 3, 4, 5}};
+        int32_t in[32], wet[32];
+        m_set(dl_mem, 0x55, sizeof dl_mem);
+        m_set(dl_end, 0xaa, sizeof dl_end);
+#endif
+        uint32_t tick = 2880;
+        for (int b = 0; b < BLOCKS; b++) {
+            if (!(b % 173)) {
+                for (int i = 0; i < 5; i++) syn[i] = (int32_t)(rnd() % 0x7f0001);
+                tick = 720 + rnd() % 6481;
+            }
+            if (b < 16000) syn[0] = b & 4096 ? 0x7f0000 : 0;
+            for (int j = 0; j < 32; j++) {
+                int32_t v = (int32_t)(rnd() << 8) >> 8;
+#ifdef M2K_MM_REF
+                in[j / 16][j % 16] = v;
+#else
+                in[j] = v;
+#endif
+            }
+#ifdef M2K_MM_REF
+            int32_t ctl[5] = {syn[0], syn[2], syn[3], syn[4], syn[1]};
+            md_block(&d, ctl, tick, in, x);
+            hash(x[0], 16); hash(x[1], 16);
+#else
+            mm_dl_block(&d, syn, tick, in, wet);
+            hash(wet, 32);
+#endif
+            const int32_t clock[6] = {(int32_t)d.wpos, (int32_t)(d.wpos >> 24), (int32_t)d.time,
+                (int32_t)(d.time >> 24), (int32_t)d.rate, (int32_t)(d.rate >> 24)};
+            hash(clock, 6);
+        }
+        return h;
+    }
     if (k == 10) {                     /* VO-6's tables */
 #ifdef M2K_MM_REF
         hash(mc_cos + 139, 1556);
@@ -112,7 +182,7 @@ static uint32_t run(int k)
 #else
         static mm_ch_line_t line[2];
         mm_ch_t ch;
-        for (int i = 0; i < 128; i++) { int32_t v = mm_t3(MM_CH_LP, i); hash(&v, 1); }
+        for (int i = 0; i < 128; i++) { int32_t v = MM_TONE[i]; hash(&v, 1); }
         m_set(line, 0x5a, sizeof line);
 #endif
         for (int b = 0; b < BLOCKS; b++) {
@@ -204,7 +274,7 @@ static uint32_t run(int k)
 
 int main(void)
 {
-    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs", "FX-DYNAMIX", "DYNMX tabs", "AMP env", "FX-CHORUS"};
+    static const char *name[NM] = {"GND-SIN", "GND-NOIS", "FM+STAT", "FM+PAR", "FM+DYN", "SWAV-SAW", "SWAV-PULS", "SWAV-ENS", "FX-RINGMOD", "VO-6", "VO-6 tabs", "FX-DYNAMIX", "DYNMX tabs", "AMP env", "FX-CHORUS", "SID-6581", "Delay"};
     int bad = 0;
 #ifdef M2K_MM_REF
     mg_tables(); mf_tables(); ms_tables(); mq_tables(); mv_tables(); mx_tables(); mh_tables();

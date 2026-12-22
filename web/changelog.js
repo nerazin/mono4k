@@ -7,6 +7,14 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-22", title: "SID-6581 and stereo delay",
+    items: [
+      ["machines", "SID-6581 now follows the Monomachine’s pulse sweep, noise, sync and ring modulation. MIX uses a model of the combined waveform."],
+      ["sound", "DTIM shows the actual note length. DSND keeps the pan on the left of centre and gives ping-pong on the right. Midrange sends sound quieter in existing patterns. Several active delays share memory, which can darken repeats."],
+      ["fixes", "Under heavy load the FM-1 can shorten a resting track’s echo to keep other notes playing."],
+    ],
+  },
+  {
     date: "2026-12-20", title: "Cleaner quiet effects and a shorter startup",
     items: [
       ["sound", "Small amounts of reverb, delay and MOD add less fizz. Long echoes darken sooner. DIGI-WAV’s second oscillator plays more smoothly with STEP off."],

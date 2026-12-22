@@ -138,6 +138,8 @@ static uint32_t prof_t;
 #endif
 
 #include "m2k_mm.c"                    /* the Monomachine's own machines, bit for bit */
+#include "m2k_sid.c"
+#include "m2k_delay.c"
 #include "m2k_filter.c"
 #include "m2k_dsp.c"
 #ifdef M2K_SPU                         /* the Move's builds alone: GRIT and the chip's reverb (m2k_spu.c) */
