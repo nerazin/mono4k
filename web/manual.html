@@ -444,11 +444,13 @@
   <h2 id="track-fx">On the track: FX</h2>
   <ul>
     <li>On <b>FX</b>, EQF and EQG control one band of EQ before the filters. For a flat response set EQG to −1 (raw 63). SRR reduces the sample rate.</li>
-    <li><b>DELAY</b> gives each track a 12-bit echo. Set its time with DTIM and feedback with DFB. DBAS and DWID filter the repeats. Turn DSND left of centre to keep the track’s pan or right for ping-pong. Long echoes get darker above about 495 ms, or 247 ms for ping-pong.</li>
+    <li><b>DELAY</b> follows the tempo. One turn of DTIM advances by 1/256 of a whole note. For a sixteenth, eighth, dotted eighth or quarter, use raw values 15, 31, 47 or 63. The screen shows the note length. DFB controls feedback. Start around 36. At 64 and above, repeats can build up. DBAS cuts lows and DWID opens the top end.</li>
     <li><b>DSTR:</b> BITS crushes, FOLD folds the wave over itself, XOR mangles the samples, VERB sends the track to the bus's reverb.</li>
     <li><b>MOD:</b> a chorus, a flanger or a phaser across the stereo.</li>
   </ul>
-  <p>Both sends, DSND and VERB, are linear. Halfway gives 6 dB below maximum. For clean repeats and tails, try BITS at 16, SRR off, FOLD and XOR at 0, and ADPC at 0 on GLO &gt; BUS.</p>
+  <p>Pan a short note to the left. Turn <b>DSND</b> left of centre to keep repeats there, or right to bounce them across the stereo field. Centre stops the send while the tail plays out. The send follows a square curve, so halfway is about 12 dB below maximum. Existing sounds keep their values and can have quieter echoes. VERB remains linear at about −6 dB halfway.</p>
+  <p>One active delay uses full-rate 24-bit stereo. With two active delays, both use full-rate 12-bit stereo. From three active delays on, some tracks also store only every third frame and sound darker. Ringing tails and DUB count. Times over about 371 ms at 44.1 kHz slow the line clock on either side of centre.</p>
+  <p>For clean repeats and tails, try BITS at 16, SRR off, FOLD and XOR at 0, and ADPC at 0 on GLO &gt; BUS.</p>
   <h2 id="bus">On the bus: reverb, crunch, drive</h2>
   <ul>
     <li><b>DCAY:</b> 0.3 s (a small room) to 24 s, 0 off. Each track sends to it with DSTR's VERB.</li>
@@ -960,12 +962,13 @@
     <thead><tr><th>A plain track that sounds = 1</th><th>About</th></tr></thead>
     <tbody>
       <tr><td>A silent track (no note, its delay quiet)</td><td>almost 0</td></tr>
+      <tr><td>SID-6581</td><td>about 2.7 (host estimate)</td></tr>
       <tr><td>VO-6</td><td>2.5</td></tr>
       <tr><td>FX-CHORS</td><td>about 3.5 (host estimate)</td></tr>
       <tr><td>SWAV-ENS with its chorus across the stereo</td><td>+0.8</td></tr>
       <tr><td>SWAV-SAW's unison, GND-NOIS coloured or with its second noise</td><td>+0.5</td></tr>
       <tr><td>MOD: chorus or flanger (the phaser +0.25)</td><td>+0.45</td></tr>
-      <tr><td>A delay while it rings</td><td>+0.35</td></tr>
+      <tr><td>A delay while it rings</td><td>+0.4 to +0.7 (host estimate)</td></tr>
       <tr><td>EQ, SRR or BITS</td><td>+0.15 each</td></tr>
     </tbody>
   </table>
@@ -1000,7 +1003,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=3"></script>
-<script src="changelog.js?v=74"></script>
-<script src="manual.js?v=77"></script>
+<script src="changelog.js?v=75"></script>
+<script src="manual.js?v=78"></script>
 </body>
 </html>

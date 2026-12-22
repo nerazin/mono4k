@@ -153,7 +153,7 @@
     "GND-SIN": "The Monomachine's sine, TUNE on H, and MONO4K's own around it: a wavefold, a sub an octave down, noise, a pitch drop (depth and time) for kicks, a click, a second harmonic. Kicks, subs, bells.",
     "GND-NOIS": "The Monomachine's noise: RED colours it from white through pink to red, ST adds a second noise, STON spreads it across the stereo. Hats, snares' noise, air.",
     "GND-PERC": "MONO4K's own noise percussion: a colour, sample and hold, a metal mix and its spread, a pitch drop and grit. Snares, claps, metal hits.",
-    "SID-6581": "After the chip: its pulse width and the width's sweep, a wave (triangle, saw, pulse, their mix, noise), and ring, sync or both from a frequency of its own or the pitch of the track before. Chip leads and basses.",
+    "SID-6581": "The Monomachine’s SID machine. Try PULS, set PW to 29 and turn up PWAD for a moving lead. PWRS restarts the sweep on each trig. MOD selects ring, sync or both. Choose MFRQ for a fixed pitch or PRCH to follow the previous track. MIX uses an approximation of the combined waveform.",
     "FM+STAT": "Two operators on the Monomachine's page: each ratio on its 24 steps, the first with a fine tune, a depth or a depth falling from the trig, and feedback; the second's depth; a tone. Bells, keys, glass.",
     "FM+PAR": "Three modulators side by side on one carrier, each a ratio on 24 steps and a depth, static or falling from the trig; a tone. The Monomachine's metal: plucky operators into FX-CHORUS.",
     "FM+DYN": "Two operators whose ratios sweep: the first's continuous to 2:1, the second's on a square law to 4:1, both smooth under an LFO; ratio and depth moved by the envelope; feedback. Basses, sweeps.",
@@ -172,7 +172,7 @@
   };
   const cstr = (x, p) => { const m = new Uint8Array(x.memory.buffer); let s = ""; while (m[p]) s += String.fromCharCode(m[p++]); return s; };
   async function firmware() {
-    const r = await fetch(at("m2k.wasm?v=135"));
+    const r = await fetch(at("m2k.wasm?v=136"));
     const x = new WebAssembly.Instance(new WebAssembly.Module(await r.arrayBuffer()), {}).exports;
     if (x._initialize) x._initialize();
     x.w_init(2000);

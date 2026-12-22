@@ -326,15 +326,8 @@ SRRP = [(0, 1.0), (16, 2.823), (24, 3.765), (32, 4.706), (40, 5.647), (48, 6.589
         (80, 10.182), (88, 11.078), (96, 12.003), (104, 13.001), (112, 14.0), (120, 15.0), (127, 15.677)]
 out.append(arr("T_SRR_INC", "uint32_t", [round(65536 / interp(SRRP, v)) for v in range(128)], 8))
 out.append(arr("T_SRRHZ", "uint16_t", [round(SR / interp(SRRP, v)) for v in range(128)]))
-# the delay's loop filter: a one-pole HP at DBAS, a one-pole LP at DBAS + DWID, 11.5 steps an octave (HP 500 Hz and
-# LP 900 Hz at 64); coefficients for the line's half rate, Q15
-def dhp(v):
-    return 500 * 2 ** ((v - 64) / 11.5)
-def dlp(v):
-    return 900 * 2 ** ((v - 64) / 11.5)
-out.append(arr("T_DLY_HP", "uint16_t", [round(32767 * (1 - math.exp(-2 * math.pi * min(dhp(v), 10000) / (SR / 2)))) for v in range(128)]))
-out.append(arr("T_DLY_LP", "uint16_t", [32767 if dlp(v) > 10000 else round(32767 * (1 - math.exp(-2 * math.pi * dlp(v) / (SR / 2)))) for v in range(128)]))
-out.append(arr("T_DBHZ", "uint16_t", [round(min(dhp(v), 65535)) for v in range(128)]))
+# DBAS displays the nominal cutoff of the DSP's cascaded-pole coefficient curve.
+out.append(arr("T_DBHZ", "uint16_t", [round(10 * 2000 ** (v / 128)) for v in range(128)]))
 # the filter envelope: both stages straight lines (measured: a C4 sine crossed by the swept cutoff, tools/ref/chain.py
 # ftime5, and ftime6 for the short ones). Attack ~5 ms up to 32, 121 ms at 64, doubling every ~8.4 steps above; decay
 # 863 ms at 64, x1.565 every 8 steps (24 ms at 0); 127 holds. Per control block, full scale 2^30; ms x10 for the screen
@@ -399,6 +392,11 @@ out.append(arr("T_V5_FDEC", "uint8_t", [v5_fdec(v) for v in range(128)], 16))
 out.append(arr("T_V5_SRR", "uint8_t", [v5_srr(v) for v in range(128)], 16))
 out.append(arr("T_V5_EQF", "uint8_t", [v5_eqf(v) for v in range(128)], 16))
 out.append(arr("T_V5_EQG", "uint8_t", [v5_eqg(v) for v in range(128)], 16))
+# Historical format conversion uses the old pole laws.
+def dhp(v):
+    return 500 * 2 ** ((v - 64) / 11.5)
+def dlp(v):
+    return 900 * 2 ** ((v - 64) / 11.5)
 out.append(arr("T_V5_DHP", "uint8_t", [nearest_v(lambda x: math.log(dhp(x)), math.log(min(old_fcut(v), 10000))) for v in range(128)], 16))
 out.append(arr("T_V5_DLP", "uint8_t", [127 if v >= 120 else nearest_v(lambda x: math.log(dlp(x)), math.log(old_fcut(v))) for v in range(128)], 16))
 out.append(arr("T_V5_FPOS", "int16_t", [round(96 * math.log2(old_fcut(v) / 8.1758)) for v in range(128)], 16))

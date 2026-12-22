@@ -40,7 +40,7 @@ static double est_of(int k)
 {
     if (k < M2K_TRACKS) {
         const trk_t *t = &trk[k];
-        return (t->sounding ? t->ccost : C_IDLE) + (t->dsleep ? 0 : t->dmode ? C_DLY2 : C_DLY);
+        return (t->sounding ? t->ccost : C_IDLE) + dl_cost(t);
     }
     return k == M2K_TRACKS ? C_BUS + C_PAR : C_SEQ;
 }

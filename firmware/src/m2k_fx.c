@@ -10,7 +10,7 @@ static uint32_t sps_q8 = 1411200;      /* samples per sixteenth, Q8; the sequenc
 /* DUB (PERFORM): the bus thrown into a borrowed track's delay (m2k_fx.c's dub_line), as a delay's own values: a
  * dotted eighth (3/16, the line's clock slowing past its length, darker), feedback 0.75, the band 24 .. 84, ping-pong
  * from the left, at LEVL 110; the send a block late, the echoes out apart (they must not feed the send back) */
-#define DUB_TIM 48
+#define DUB_TIM 47
 #define DUB_FB 48
 #define DUB_BAS 24
 #define DUB_WID 60
@@ -21,10 +21,10 @@ static int dub_on(void);
 static void dub_end(void);
 
 /* the bus's record of a block (the render's, below: the bus plays a block behind the tracks) */
-typedef struct { uint8_t kd, dtim, dfb, dbas, dwid, pan, levl; } dl_par_t;
+typedef struct { int32_t ctl[5]; int32_t lev; } dl_par_t;
 typedef struct {
     int32_t L[M2K_SUB], R[M2K_SUB], rs[M2K_SUB];   /* the tracks' sums, rs in Q8 */
-    int32_t dds[M2K_SUB];                          /* DUB's track's own send, its line run with the bus */
+    int32_t dds[2 * M2K_SUB];                      /* DUB's track's own send, its line run with the bus */
     dl_par_t dp;                                   /* and that line's settings as the block had them */
     uint32_t sps;                                  /* the tempo (sps_q8) */
     uint8_t glob[G_COUNT];                         /* the pattern's controls */
@@ -39,52 +39,6 @@ static uint8_t dub_snap;               /* DUB's track + 1 as the block began: it
 static uint32_t bsps = 1411200;
 static uint8_t brun;
 
-/* One sign, three exponent and eight fraction bits. Linear through
- * +/-511, then double the step per octave up to 64. Each sample has an
- * aligned byte for the fraction and shares a byte for sign and exponent.
- * Index is local to the bank, both sizes are even. */
-static inline int32_t dl_get(const uint8_t *b, uint32_t n, uint32_t j)
-{
-    unsigned h = b[n + j / 2] >> ((j & 1) * 4);
-    int32_t e = h & 7, a = b[j];
-    if (e) a = (256 + a) << (e - 1);
-    return h & 8 ? -a : a;
-}
-
-static inline void dl_put(uint8_t *b, uint32_t n, uint32_t j, int32_t x)
-{
-    unsigned a = (unsigned)(x < 0 ? -x : x);
-    if (a > 32704) a = 32704;
-    unsigned e = 0;
-    if (a >= 256) {
-        e = 24u - (unsigned)__builtin_clz(a);
-        if (e > 1) {
-            a = (a + (1u << (e - 2))) >> (e - 1);
-            if (a == 512) a = 256, e++;
-        }
-    }
-    b[j] = (uint8_t)a;
-    uint8_t *hi = b + n + j / 2;
-    unsigned shift = (j & 1) * 4;
-    *hi = (uint8_t)((*hi & ~(15u << shift)) | ((e | (x < 0 ? 8u : 0u)) << shift));
-}
-
-static inline int32_t dl_read(const uint8_t *b, uint32_t n, uint32_t pos)
-{
-    uint32_t j = pos >> 8;
-    int32_t a = dl_get(b, n, j), f = (int32_t)(pos & 255);
-    if (!f) return a;
-    /* Cubic interpolation recovers some of the treble at slower speeds. */
-    uint32_t k = j + 1 == n ? 0 : j + 1;
-    int32_t y = dl_get(b, n, k);
-    int32_t u = dl_get(b, n, j ? j - 1 : n - 1);
-    int32_t v = dl_get(b, n, k + 1 == n ? 0 : k + 1);
-    int32_t d = 3 * (a - y) + v - u;
-    d = ((d * f) >> 8) + 2 * u - 5 * a + 4 * y - v;
-    d = ((d * f) >> 8) + y - u;
-    return sat16(a + ((d * f + 256) >> 9));
-}
-
 /* Restore the missing sample between half-rate reads with a cubic
  * midpoint. The one half-rate sample of lookahead suppresses images near
  * 22 kHz without darkening the first echo. History is per return. */
@@ -96,186 +50,153 @@ static inline void fx_return(int32_t *out, int32_t *z, int32_t x, int shift)
     z[0] = z[1]; z[1] = z[2]; z[2] = x;
 }
 
-/* the track's delay, after the Monomachine's (measured): DTIM in 256ths of a note plus 7.6 ms; the send |d| / 64
- * (format 17: the Monomachine's square, (d / 64)^2, left a third of the knob near silent), negative keeping the
- * source's side, positive ping-pong; feedback DFB / 64, unity at 64 and saturating above; the
- * echoes through a one-pole HP at DBAS and a one-pole LP at DBAS + DWID. The line runs at half rate in 12-bit floating point;
- * a time longer than the line slows its clock instead, the echoes darker, as a tape or a BBD would. Ping-pong
- * keeps a sum and a difference line, each half the memory */
-/* a delay's settings as its track has them now */
+/* Reserve banks once, on CPU0, after the LFOs and before either CPU can
+ * read them. Retire a bank only between blocks. Each ringing line keeps
+ * its first bank and its time, including over a lock across the centre. */
+static unsigned dl_active;
+MM_BLOCK dl_assign(void)
+{
+    unsigned mask = 0;
+    for (int i = 0; i < M2K_TRACKS; i++) {
+        const trk_t *t = &trk[i];
+        if (!t->dsleep || dub_snap == i + 1 ||
+            ((t->sounding || t->astage) && P8(t, P_DSND) != 64 * 256))
+            mask |= 1u << i;
+    }
+    if (mask == dl_active) {
+        if (!mask || (mask & (mask - 1))) return;
+        const trk_t *t = &trk[__builtin_ctz(mask)];
+        if (t->delay.count == 6 || (t->delay.end && !t->dsleep)) return;
+    }
+    dl_active = mask;
+    unsigned free = (1u << M2K_TRACKS) - 1;
+    int n = 0;
+    for (int i = 0; i < M2K_TRACKS; i++) {
+        if (mask >> i & 1) n++;
+        else trk[i].delay.count = 0;
+    }
+    /* Six banks for six-track music, including on the Move. Give every
+     * delay a bank first, then the extra phases in track order. Only
+     * return the low plane once no previously stripped words remain. */
+    unsigned extra = n < 6 ? 6 - n : 0;
+    uint8_t want[M2K_TRACKS];
+    for (int i = 0; i < M2K_TRACKS; i++) {
+        mm_dl_t *d = &trk[i].delay;
+        if (!(mask >> i & 1)) { want[i] = 0; continue; }
+        unsigned cap = extra >= 2 ? 3 : 1;
+        if (n == 1) {
+            if (d->count == 6 || !d->end || trk[i].dsleep) cap = 6;
+        }
+        extra -= cap - 1;
+        want[i] = (uint8_t)cap;
+        if (cap != d->count) {
+            /* The DSP can write ahead of its clock. Never trust those
+             * speculative samples across a change of format or owner. */
+            if (d->fill > DL_LEN - d->ahead) d->fill = DL_LEN - d->ahead;
+            d->ahead = 0;
+            if (cap == 1) d->wide = 0;
+            if (cap < d->count) d->count = (uint8_t)cap;
+        }
+        for (int k = 0; k < d->count; k++) free &= ~(1u << d->bank[k]);
+    }
+    for (int i = 0; i < M2K_TRACKS; i++) {
+        mm_dl_t *d = &trk[i].delay;
+        while (d->count < want[i]) {
+            d->bank[d->count++] = (uint8_t)__builtin_ctz(free);
+            free &= free - 1;
+        }
+    }
+}
+
 static void dl_par(int ti, dl_par_t *p)
 {
     const trk_t *t = &trk[ti];
-    p->kd = PAT(cur_pat)->kit[ti][P_DSND];
-    p->dtim = (uint8_t)P7(t, P_DTIM); p->dfb = (uint8_t)P7(t, P_DFB); p->dbas = (uint8_t)P7(t, P_DBAS);
-    p->dwid = (uint8_t)P7(t, P_DWID); p->pan = (uint8_t)P7(t, P_PAN); p->levl = (uint8_t)P7(t, P_LEVL);
+    for (int i = 0; i < 5; i++) p->ctl[i] = P8(t, P_DTIM + i) << 8;
+    p->lev = tq_u16(T_VOL, P8(t, P_LEVL));
 }
 
-/* a block of track ti's line: its settings p (0: the track's now), sent to this block or not, at tempo sps; DUB's (dub:
- * the bus's side, where it may be DUB's line) */
-static void delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub, const int32_t *restrict in,
-                      int32_t *restrict L, int32_t *restrict R)
+static void dl_stop(int ti)
 {
     trk_t *t = &trk[ti];
+    t->dcut = t->dmode = 0;
+    t->dsleep = 1;
+    t->dquiet = DL_LEN;
+    mon.dly[ti] = 0;
+}
+
+/* Stereo after pan, before LEVL. DUB continues to borrow a free line on
+ * the bus CPU. Its throw is already scaled, so use a full ping-pong send. */
+MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub, const int32_t *restrict in,
+                   int32_t *restrict L, int32_t *restrict R)
+{
+    trk_t *t = &trk[ti];
+    mm_dl_t *d = &t->delay;
+    int32_t (*dio)[M2K_SUB] = dub ? dub_io(ti) : 0;
     dl_par_t now;
-    /* DUB's line: the bus's send with the track's own, DUB's values, its echoes apart (its own sum) */
-    int32_t (*dio)[M2K_SUB] = dub ? dub_io(ti) : 0, din[M2K_SUB];
+    int32_t din[32], wet[32];
     if (dio) {
-        for (int i = 0; i < M2K_SUB; i++) din[i] = in[i] + dio[0][i];
+        /* The normal input is pre-send. The borrowed track is dry unless
+         * its DSND changed while DUB was held. Never add it a second time. */
+        const int32_t own = sent ? dl_send(p->ctl[1]) : 0;
+        for (int i = 0; i < 16; i++) {
+            uint64_t lr = mul2_q15(dio[0][i], T_PAN[DUB_PAN], T_PAN[127 - DUB_PAN]);
+            int32_t l = (int32_t)lr, r = (int32_t)(lr >> 32);
+            if (own) {
+                l += (int32_t)mul_sh(in[i], own, 23);
+                r += (int32_t)mul_sh(in[i + 16], own, 23);
+            }
+            din[i] = CLAMP(l, -0x800000, MM_ONE);
+            din[i + 16] = CLAMP(r, -0x800000, MM_ONE);
+        }
         in = din;
         sent |= dub_on();
-        L = dio[1];
-        R = dio[2];
+        L = dio[1]; R = dio[2];
+        now = (dl_par_t){{DUB_TIM << 16, MM_ONE, DUB_FB << 16, DUB_BAS << 16, DUB_WID << 16}, T_VOL[DUB_LEV]};
+        p = &now;
     }
-    if (t->dsleep && !sent) {          /* quiet last block and nothing sent since: it would be again, as it stands */
-        if (dio && !dub_on()) dub_end();              /* (DUB's echoes over: the line the track's again) */
+    if (t->dcut == 1 && !dio) { dl_stop(ti); return; }
+    if (!d->count || (t->dsleep && !sent)) {
+        if (dio && !dub_on()) dub_end();
         return;
     }
-    /* the layout from the kit's DSND, not its locks' or LFOs' (each crossing of 64 wiped the lines), and only past 64
-     * by a step (a kit turned to 64 keeps the echoes it has) */
-    if (!p) { dl_par(ti, &now); p = &now; }          /* (a line asleep reads none) */
-    int kd = p->kd, dual = dio ? 1 : t->dmode ? kd >= 64 : kd > 64;
-    if (dual != t->dmode) {            /* the lines change their layout: start them empty */
-        m_set(t->dl, 0, DL_BYTES);
-        m_set(t->dprev, 0, sizeof t->dprev);
-        t->dmode = (uint8_t)dual;
-        t->dw = t->dph = 0;
-        t->dacc[0] = t->dacc[1] = t->drem = 0;
-        t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = 0;
-        t->dhr[0] = t->dhr[1] = t->dlr[0] = t->dlr[1] = 0;
-        t->dquiet = DL_LEN;
+    if (!p) { dl_par(ti, &now); p = &now; }
+    uint32_t tick = sps ? (4064256000u + sps / 2) / sps : 2880;
+    tick = CLAMP(tick, 720u, 7200u);
+    if (t->dsleep) {
+        /* Start at the requested time on a silent line. Unwritten addresses
+         * stay silent even if the previous owner left audio in every bank. */
+        m_set(d, 0, __builtin_offsetof(mm_dl_t, bank));
+        d->fill = d->wide = d->begin = d->end = d->ahead = 0;
+        mm_dl_target(p->ctl[0], tick, &d->time, &d->rate);
+        t->dsleep = 0;
+        t->dquiet = 0;
     }
-    if (t->dcut == 1 && !dio) {        /* the CPU guard's cut faded out (m2k_guard): the line wiped, asleep */
-        m_set(t->dl, 0, DL_BYTES);
-        m_set(t->dprev, 0, sizeof t->dprev);
-        t->dacc[0] = t->dacc[1] = t->drem = 0;
-        t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = 0;
-        t->dhr[0] = t->dhr[1] = t->dlr[0] = t->dlr[1] = 0;
-        t->dquiet = DL_LEN;
-        t->dph = 0;
-        t->dcut = 0;
-        t->dsleep = 1;
-        mon.dly[ti] = 0;
-        return;
-    }
-    uint32_t n = dual ? DL_LEN / 2 : DL_LEN, stride = n * 3 / 2;
-    /* nothing sent, every entry of the line written silent since, the filters settled: nothing to hear, nothing to
-     * work out (most tracks, most of the time; the FM-1's time) */
-    int quiet = t->dquiet >= n;
-    for (int i = 0; quiet && i < M2K_SUB; i++) quiet = in[i] == 0;
-    if (quiet) {
-        int32_t s = 0;
-        for (int c = 0; c < 2; c++) {
-            int32_t v[4] = {t->dhp[c], t->dlp[c], t->dprev[c][2], t->dacc[c]};
-            for (int k = 0; k < 4; k++) s |= v[k] > 3 || v[k] < -3;
-        }
-        if (!s) {
-            t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = t->dacc[0] = t->dacc[1] = 0;
-            t->dhr[0] = t->dhr[1] = t->dlr[0] = t->dlr[1] = 0;
-            m_set(t->dprev, 0, sizeof t->dprev);
-            t->dph = 0;
-            t->drem = 0;
-            mon.dly[ti] = 0;
-            if (dio && !dub_on()) dub_end();
-            t->dsleep = 1;
-            t->dcut = 0;
-            return;
-        }
-    }
-    t->dsleep = 0;
-    /* the time, half-rate samples Q8: whole samples once it settles (a read between two samples dulls the top) */
-    int32_t target = dio ? (int32_t)(((uint32_t)DUB_TIM * (sps >> 5) + 128) & ~255u)
-                         : ((int32_t)((uint32_t)p->dtim * (sps >> 5)) + (167 << 8) + 128) & ~255;
-    int32_t dd = target - t->dt_q8;
-    /* a time turned glides (no zipper on what the line holds); a silent line holds nothing: its time at once (in the
-     * slowed clock a glide from the last time ran it fast, the first echo 19 ms early at DTIM 127: chain_delay) */
-    t->dt_q8 = (dd > -64 && dd < 64) || t->dquiet >= n ? target : t->dt_q8 + (dd >> 5);
-    uint32_t th = (uint32_t)t->dt_q8 >> 8, room = n - 4;
-    uint32_t rate = th <= room ? 65536u : (room << 16) / th;                  /* the line's clock, Q16 */
-    int32_t back = th <= room ? t->dt_q8 : (int32_t)(room << 8);               /* the delay in line samples, Q8 */
-    if (rate == 65536u && t->dph) {
-        /* Once back at full rate, read and write whole samples again. */
-        t->dph = 0;
-        t->dacc[0] = t->dacc[1] = 0;
-    }
-    int dfb = dio ? DUB_FB : p->dfb;
-    int dbas = dio ? DUB_BAS : p->dbas;
-    int32_t ahp = T_DLY_HP[dbas], alp = T_DLY_LP[CLAMP(dbas + (dio ? DUB_WID : p->dwid), 0, 127)];
-    int pan = dio ? DUB_PAN : p->pan;
-    int32_t gl = T_PAN[pan], gr = T_PAN[127 - pan], lev = T_VOL[dio ? DUB_LEV : p->levl], dlev = 0;
-    if (t->dcut > 1 && !dio) {         /* the guard's cut (a tail): the echoes straight down over PARK_N blocks, a line
-                                        * across each (2^15 by 8 at most) */
-        const int32_t l0 = lev * (t->dcut - 1) / PARK_N, l1 = lev * (t->dcut - 2) / PARK_N;
-        lev = l0;
-        dlev = (l1 - l0) / (M2K_SUB / 2);
+    unsigned w = (unsigned)mm_hi(d->wpos);
+    mm_dl_block(d, p->ctl, tick, in, wet);
+    t->dmode = d->rate != mm_w(1) || mm_lo(d->wpos);
+    int32_t lev = p->lev, dl = 0;
+    if (t->dcut > 1 && !dio) {
+        dl = (lev * (t->dcut - 2) / PARK_N - lev * (t->dcut - 1) / PARK_N) / M2K_SUB;
+        lev = lev * (t->dcut - 1) / PARK_N;
         t->dcut--;
     }
-    uint8_t *b = t->dl;
-    int32_t pk = 0;
-    for (int i = 0; i < M2K_SUB; i += 2) {
-        /* Round once after downsampling. Carry only the input remainder:
-         * an echo below unity must be able to decay to digital silence. */
-        int32_t pair = in[i] + in[i + 1] + t->drem;
-        int32_t x = (pair + SEND_ONE) >> (SEND_FRAC + 1);
-        t->drem = pair - x * (2 * SEND_ONE);
-        uint32_t pos = (t->dw << 8) + (t->dph >> 8) - (uint32_t)back;
-        if (pos >= (n << 8)) pos += n << 8;
-        int32_t e[2];
-        for (int c = 0; c <= dual; c++) {
-            /* the one-poles carry their remainders (as zop_lp does): without, they stalled up to 252 off zero and the
-             * delay never went quiet */
-            int32_t y = dl_read(b + c * stride, n, pos);
-            int32_t q = (y - t->dhp[c]) * ahp + t->dhr[c];
-            t->dhp[c] += q >> 15;
-            t->dhr[c] = q & 32767;
-            int64_t lp = mul_sh(y - t->dhp[c] - t->dlp[c], alp, 0) + t->dlr[c];
-            t->dlp[c] += (int32_t)(lp >> 15);
-            t->dlr[c] = (int32_t)lp & 32767;
-            e[c] = t->dlp[c];
-        }
-        int32_t l, r, put[2];
-        if (dual) {                    /* sum and difference: the echo crosses sides on every pass */
-            /* Truncate the feedback toward zero on both signs. A negative
-             * one-count echo must decay too. The filtered 16-bit line by
-             * DFB (0..127) fits in a word. DUB can send a full bus. */
-            uint64_t lr = mul2_q15(x, gl + gr, gl - gr);
-            put[0] = (int32_t)lr + (e[0] * dfb) / 64;
-            put[1] = (int32_t)(lr >> 32) - (e[1] * dfb) / 64;
-            l = (e[0] - e[1]) >> 1;
-            r = (e[0] + e[1]) >> 1;
-        } else {
-            put[0] = x + (e[0] * dfb) / 64;
-            l = (e[0] * gl) >> 15;
-            r = (e[0] * gr) >> 15;
-        }
-        /* Long times run the line more slowly. Split an input across the
-         * tick by its actual overlap. Averaging whole samples in alternating
-         * groups of one and two modulated the pitch of a steady note. */
-        int32_t ph = (int32_t)(t->dph >> 8);
-        t->dph += rate;
-        if (t->dph >= 65536u) {
-            t->dph -= 65536u;
-            int loud = 0;
-            for (int c = 0; c <= dual; c++) {
-                int32_t q = (t->dacc[c] + put[c] * (256 - ph) + 128) >> 8;
-                dl_put(b + c * stride, n, t->dw, q);
-                loud |= q;
-                t->dacc[c] = put[c] * (int32_t)(t->dph >> 8);
-            }
-            t->dquiet = loud ? 0 : t->dquiet < 0x40000000u ? t->dquiet + 1 : t->dquiet;
-            if (++t->dw == n) t->dw = 0;
-        } else {
-            for (int c = 0; c <= dual; c++) t->dacc[c] += put[c] * ((int32_t)(t->dph >> 8) - ph);
-        }
-        l = (l * lev) >> 15;
-        r = (r * lev) >> 15;
-        lev += dlev;
-        fx_return(L + i, t->dprev[0], l, 0);
-        fx_return(R + i, t->dprev[1], r, 0);
-        int32_t a = (l < 0 ? -l : l) + (r < 0 ? -r : r);
-        if (a > pk) pk = a;
+    int32_t peak = 0, active = 0;
+    for (int i = 0; i < 16; i++) {
+        int32_t l = wet[i], r = wet[i + 16];
+        active |= (l < 0 ? -l : l) | (r < 0 ? -r : r);
+        uint64_t lr = mul2_q15(lev, l, r);
+        l = ((int32_t)lr + 128) >> 8; r = ((int32_t)(lr >> 32) + 128) >> 8;
+        L[i] += l; R[i] += r;
+        lev += dl;
+        int32_t pk = (l < 0 ? -l : l) + (r < 0 ? -r : r);
+        if (pk > peak) peak = pk;
     }
-    if (!dio) mon.dly[ti] = pk;
+    if (!dio) mon.dly[ti] = peak;
+    if (sent || active >= 128) t->dquiet = 0;
+    else if ((t->dquiet += ((unsigned)mm_hi(d->wpos) - w) & DL_MASK) >= DL_LEN) {
+        dl_stop(ti);
+        if (dio && !dub_on()) dub_end();
+    }
 }
 
 /* a track's line in its own block (DUB's is the bus's: run_track) */
@@ -618,10 +539,6 @@ static int bus_perform(int k, int down)
     if (k == PF_DUB && down) {
         int t = dub_line();
         if (!t) return 0;
-        if (!bus.dub_t) {                                 /* the line's from rest: at DUB's time at once */
-            trk_t *d = &trk[t - 1];
-            d->dt_q8 = (int32_t)(((uint32_t)DUB_TIM * (sps_q8 >> 5) + 128) & ~255u);
-        }
         bus.dub_t = (uint8_t)t;
     }
     perf.on[k] = (uint8_t)down;
@@ -1652,7 +1569,7 @@ static inline void par_note(int k, uint32_t dt)
 static void run_track(int t, int32_t *L, int32_t *R, int32_t *rs, int32_t *ds)
 {
     uint32_t c0 = m2k_clock ? clk_now(t) : 0;
-    m_set(ds, 0, M2K_SUB * sizeof *ds);
+    m_set(ds, 0, 2 * M2K_SUB * sizeof *ds);
     track_block(t, L, R, ds, rs);
     if (t + 1 == dub_snap) {
         brec_t *b = &brec[bcur];
@@ -1678,7 +1595,8 @@ static void bus_run(brec_t *b, int16_t *out)
     bsps = b->sps;
     brun = b->run;
     for (int i = 0; i < b->nstep; i++) bus_step(b->step[i]);
-    if (b->dt) delay_run(b->dt - 1, &b->dp, b->dsent, b->sps, 1, b->dds, b->L, b->R);
+    /* Drop a retired DUB record. Its track now owns the line again on either CPU. */
+    if (b->dt && b->dt == dub_snap) delay_run(b->dt - 1, &b->dp, b->dsent, b->sps, 1, b->dds, b->L, b->R);
     bus_block(b, out);
     if (m2k_clock) par_note(M2K_TRACKS, m2k_clock() - c0);
 }
@@ -1690,7 +1608,7 @@ void (*m2k_par_end)(void);
 void (*m2k_par_publish)(void);
 int (*m2k_par_ready)(int early);
 static uint8_t par_mask;
-static int32_t par_L[M2K_SUB], par_R[M2K_SUB], par_rs[M2K_SUB], par_ds[M2K_SUB];
+static int32_t par_L[M2K_SUB], par_R[M2K_SUB], par_rs[M2K_SUB], par_ds[2 * M2K_SUB];
 static int16_t *par_out;
 
 /* Main core only. At a stereo filter the worker may already be finished with
@@ -1772,8 +1690,12 @@ static int par_chorus(void)
  * as T_MCOST is: the host and the browser, no clock, the same split every time). Worked out again every eighth block,
  * and at once when the groups change (a machine assigned) */
 #define C_IDLE 12                      /* a track that does not sound */
-#define C_DLY 92                       /* a delay that rings: one line, ping-pong */
-#define C_DLY2 116
+/* Mac instructions per sample. A sparse line reads and writes fewer packed words. */
+static __attribute__((noinline)) int dl_cost(const trk_t *t)
+{
+    if (t->dsleep) return 0;
+    return (t->dmode ? 495 : 365) - (t->delay.count == 1 ? 50 : 0);
+}
 #define C_PAR 10                       /* the second core's sums */
 #define C_BUS 360                      /* the bus (its reverb, the crunch, the drive, the glitch's ring) */
 static int par_force = -1;             /* (the self-test: a set of its own, its groups kept) */
@@ -1794,7 +1716,7 @@ static uint8_t par_split(void)
     par_age = 0;
     int32_t est[M2K_TRACKS], es = 0, ms = 0;
     for (int t = 0; t < M2K_TRACKS; t++) {
-        est[t] = (trk[t].sounding ? trk[t].ccost : C_IDLE) + (trk[t].dsleep ? 0 : trk[t].dmode ? C_DLY2 : C_DLY);
+        est[t] = (trk[t].sounding ? trk[t].ccost : C_IDLE) + dl_cost(&trk[t]);
         if (par_meas[t] && par_mcc[t] != trk[t].ccost) par_meas[t] = 0;   /* (its machine or stages changed) */
         if (m2k_clock && par_meas[t]) { es += est[t]; ms += par_meas[t] >> 4; }
     }
@@ -1835,7 +1757,7 @@ static uint8_t par_split(void)
 static int32_t trk_cost(int t)
 {
     if (m2k_clock && par_meas[t]) return par_meas[t];
-    return (trk[t].sounding ? trk[t].ccost : C_IDLE) + (trk[t].dsleep ? 0 : trk[t].dmode ? C_DLY2 : C_DLY);
+    return (trk[t].sounding ? trk[t].ccost : C_IDLE) + dl_cost(&trk[t]);
 }
 
 /* the dearest track (CPU FULL names it: the one to lighten) */
@@ -1848,7 +1770,7 @@ static int trk_dearest(void)
 
 void m2k_render(int16_t *lr, int frames)
 {
-    static int32_t ds[M2K_SUB];
+    static int32_t ds[2 * M2K_SUB];
     for (int f = 0; f + M2K_SUB <= frames; f += M2K_SUB) {
         PROF_START();
         brec_t *rc = &brec[bcur];
@@ -1858,6 +1780,7 @@ void m2k_render(int16_t *lr, int frames)
         seq_block();
         for (int t = 0; t < M2K_TRACKS; t++) lfo_block(t);
         mod_apply();
+        sid_neighbours();
         brec_take(rc);
         m_set(rc->L, 0, sizeof rc->L);
         m_set(rc->R, 0, sizeof rc->R);
@@ -1865,6 +1788,7 @@ void m2k_render(int16_t *lr, int frames)
         hold_bpm = ext_bpm ? ext_bpm : 30u + PAT(cur_pat)->glob[G_TMPO];
         amp_recip = 0x800000 / (24 * (int32_t)CLAMP(hold_bpm, 30u, 300u));   /* (the unit's tempo: 30 .. 300) */
         dub_snap = bus.dub_t;
+        dl_assign();
         if (m2k_clock) par_note(M2K_TRACKS + 1, m2k_clock() - c0);
         PROF(0);
         /* the second core: the bus of the block before and its share of this one's tracks; else this core, the bus

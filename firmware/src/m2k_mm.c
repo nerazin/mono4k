@@ -1743,7 +1743,7 @@ MM_BLOCK mm_ch_mix(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p, const int
     const int32_t gain = mm_sat(mm_mpy(p[7], p[7]));
     const int32_t fb = -p[4] - 0xfd71;
     const int32_t back = mm_sat(mm_w(fb)), thru = mm_sat(mm_w(MM_ONE - fb) >> 1);
-    const int32_t coef = mm_t3(MM_CH_LP, p[6] >> 16);
+    const int32_t coef = MM_TONE[p[6] >> 16];
     for (int c = 0; c < 2; c++) {
         mm_acc lp = mm_w(h->lp[c]);
         for (int i = 0; i < M2K_SUB; i++) {

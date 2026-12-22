@@ -7,6 +7,13 @@ window.M2K_KINDS = window.M2K_KINDS || {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-22", title: "SID-6581 and stereo delay",
+    items: [
+      ["machines", "SID-6581 now follows the Monomachine’s pulse sweep, noise, sync and ring modulation. MIX uses a model of the combined waveform."],
+      ["sound", "DTIM shows the actual note length. DSND keeps the pan on the left of centre and gives ping-pong on the right. Midrange sends sound quieter in existing patterns. Several active delays share memory, which can darken repeats."],
+    ],
+  },
+  {
     date: "2026-12-20", title: "MONO4K for Move",
     items: [
       ["screen", "The module list, startup screen and save confirmation now show MONO4K. The save location stays the same."],

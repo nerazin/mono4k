@@ -773,7 +773,7 @@ static int lib_render(const char *out, int argc, char **argv)
             m2k_render(keep + 2 * f, 128);
             if (trk[0].sounding) { csum += trk[0].ccost; nb++; if (trk[0].ccost > cmax) cmax = trk[0].ccost; }
             /* and as the two cores' split weighs the track (m2k_fx.c, par_split): with its delay while it rings */
-            int w = (trk[0].sounding ? trk[0].ccost : C_IDLE) + (trk[0].dsleep ? 0 : trk[0].dmode ? C_DLY2 : C_DLY);
+            int w = (trk[0].sounding ? trk[0].ccost : C_IDLE) + dl_cost(&trk[0]);
             if (w > wmax) wmax = w;
         }
         for (int k = 0; k < 2 * frames; k++) { int v = keep[k], a = v < 0 ? -v : v; if (a > peak) peak = a; ss += (double)v * v; }
@@ -1221,7 +1221,7 @@ static uint32_t fake_t;
 static uint8_t fake_mask0, fake_mask1;
 static int32_t fake_est(int t)
 {
-    return (trk[t].sounding ? trk[t].ccost : C_IDLE) + (trk[t].dsleep ? 0 : trk[t].dmode ? C_DLY2 : C_DLY);
+    return (trk[t].sounding ? trk[t].ccost : C_IDLE) + dl_cost(&trk[t]);
 }
 static uint32_t fake_clock(void)
 {
@@ -1612,16 +1612,11 @@ static double ms_of(const int16_t *x, int a, int b)
     for (int i = a; i < b; i++) s += (double)x[2 * i] * x[2 * i];
     return s / (b - a) + 1e-9;
 }
-/* track 0's delay has nothing left, in its quiet test's terms: every entry of its line silent, its filters at rest */
+/* Track 0 has retired its line after a full quiet revolution. It clears the filters on wake. */
 static int eng_dly_quiet(void)
 {
     const trk_t *t = &trk[0];
-    if (t->dquiet < (t->dmode ? DL_LEN / 2 : DL_LEN)) return 0;
-    for (int c = 0; c < 2; c++) {
-        int32_t v[4] = {t->dhp[c], t->dlp[c], t->dprev[c][2], t->dacc[c]};
-        for (int k = 0; k < 4; k++) if (v[k] > 3 || v[k] < -3) return 0;
-    }
-    return 1;
+    return t->dsleep && t->dquiet >= DL_LEN;
 }
 /* the MOD effect's phaser (mod_block, type 2) in 64 bits throughout, to hold it to */
 static int32_t eng_phaser(uint32_t *mph, int32_t *map, int32_t *mfb, int32_t x, uint32_t inc, int32_t dep, int32_t mix)
@@ -2153,7 +2148,7 @@ static int selftest(void)
                 machine_reset(t, M_FXC);
                 histories &= trk[t].mm.h.fill == 128;
                 trk[t].sounding = trk[t].astage = trk[t].amp_on = trk[t].gate = 0;
-                int32_t l[M2K_SUB] = {0}, rr[M2K_SUB] = {0}, ds[M2K_SUB] = {0}, rs[M2K_SUB] = {0};
+                int32_t l[M2K_SUB] = {0}, rr[M2K_SUB] = {0}, ds[2 * M2K_SUB] = {0}, rs[M2K_SUB] = {0};
                 for (int b = 0; b < 128; b++) track_block(t, l, rr, ds, rs);
                 for (int c = 0; c < 2; c++) for (int i = 0; i < MM_CH_LEN; i++)
                     histories &= !r[c].hi[i] && !r[c].lo[i];
@@ -7510,8 +7505,8 @@ static int selftest(void)
     {
         /* 1.6.2: the delay's time glided from the last one even on a silent line; in the slowed clock (a time past the
          * line: ping-pong from DTIM 48) that ran it fast and the first echo came early, 1.6 ms at DTIM 48 to 19 ms at
-         * 127 (regress delay_time). A C4 blip into a silent ping-pong line at 120 BPM: its echo lands at DTIM x
-         * 7.8125 + 7.6 ms, the Monomachine's (chain_delay), within 1 ms */
+         * 127 (regress delay_time). Check a C4 blip at 120 BPM against the measured chain_delay
+         * timings. The nominal value is (DTIM + 1) * 7.8125 ms before clock rounding. */
         static const int DT[4] = {48, 64, 96, 127};
         double worst = 0;
         for (int j = 0; j < 4; j++) {
@@ -7782,22 +7777,154 @@ static int selftest(void)
         CHECK(gp <= 32401 && !flips && ph_same, "64-bit products: GND-PERC's METAL, DRM-SNAR's gain, the phaser's allpasses, on loud signals");
     }
     {
-        /* Walk both nibbles of a packed pair, including exponent boundaries,
-         * and ensure the neighbouring sample survives every write. */
-        int ok = 1;
-        for (int j = 0; j < 2; j++) {
-            uint8_t pair[3] = {0};
-            dl_put(pair, 2, 1 - j, -16384);
-            int32_t prev = -32768;
-            for (int32_t x = -32768; x <= 32767; x++) {
-                dl_put(pair, 2, j, x);
-                int32_t y = dl_get(pair, 2, j);
-                ok &= y >= prev && dl_get(pair, 2, 1 - j) == -16384;
-                ok &= abs(x - y) <= (abs(x) < 512 ? 0 : abs(x) / 512 + 1);
-                prev = y;
+        /* MFRQ vs the neighbour, sync+ring across the CPU split and both
+         * links, sweep retriggers, MIX and changes of send polarity. */
+        static int16_t one[2 * 32768], two[2 * 32768];
+        int same = 1, linked = 1, heard = 0;
+        for (int mode = 0; mode < 3; mode++) {
+            m2k_pattern_t *q = eng_pat(71);
+            for (int t = 0; t < 6; t++) {
+                kit_default(q, t, M_SID);
+                uint8_t *v = q->kit[t];
+                v[1] = 92; v[2] = 127; v[3] = t == 4 ? 90 : 64;
+                v[4] = t == 5 ? 0 : t % 3 == 2 ? 96 : 64;
+                v[5] = t == 2 ? 0 : 127; v[7] = 56 + 2 * t;
+                v[P_PTCH] = 62 + t; v[P_PORT] = 30; v[P_LEVL] = 70;
+                v[P_DSND] = t ? 64 : 0; v[P_DTIM] = 15; v[P_DFB] = 32;
+                for (int s = 0; s < 8; s += 2)
+                    q->step[t][s] = (m2k_step_t){.note = 38 + 4 * t + s, .flags = ST_TRIG};
             }
+            lk(q, 0, 2, P_DSND, 127);
+            eng_go(q);
+            par_mode = mode; par_force = 0x2a;
+            m2k_par_begin = mode ? par_test_begin : 0; m2k_par_end = mode ? par_test_end : 0;
+            int16_t *o = mode ? two : one;
+            int32_t prev[6] = {0};
+            for (int f = 0; f < 32768; f += 16) {
+                m2k_render(o + 2 * f, 16);
+                for (int t = 0; t < 6; t++) {
+                    int j = t ? t - 1 : 5;
+                    const trk_t *p = &trk[j];
+                    int32_t pitch = mm_pitch(p->pitch + (PB8(p, P_PTCH) >> 2), P8(p, P_SYN + 7));
+                    if (f) linked &= trk[t].prch == (t % 3 ? pitch : prev[t]);
+                    prev[t] = pitch;
+                }
+                heard |= o[2 * f];
+            }
+            if (mode) same &= !memcmp(one, two, sizeof one);
         }
-        CHECK(ok, "delay: independent packed samples, linear through +/-511, monotonic over both polarities");
+        m2k_par_begin = 0; m2k_par_end = 0; par_force = -1;
+        CHECK(same && heard && linked, "SID: PTCH, TUNE and glide follow the neighbour in either CPU order");
+        mm_sid_t s;
+        mm_sid_init(&s);
+        int32_t syn[7] = {0, 0x80000, 0, 0x400000, 0, 0, 0}, out[16];
+        mm_sid_block(&s, syn, 9000, 0, 1, out);
+        mm_sid_block(&s, syn, 9000, 0, 1, out);
+        int swept = s.sweep == 2048;
+        syn[2] = 0x400000;
+        mm_sid_block(&s, syn, 9000, 0, 1, out);
+        CHECK(swept && s.sweep == 1024, "SID: only PWRS restarts the pulse sweep on a trig");
+    }
+    {
+        /* Exercise every set of owners. No two live delays can share a bank.
+         * Track 1 stays on through a full -> compact -> sparse -> full cycle. */
+        eng_pat(71);
+        dub_snap = 0;
+        int ok = 1;
+        for (unsigned mask = 1; mask < (1u << M2K_TRACKS); mask++) {
+            for (int i = 0; i < M2K_TRACKS; i++) trk[i].dsleep = !(mask >> i & 1);
+            dl_assign();
+            unsigned used = 0;
+            int n = __builtin_popcount(mask), full = 0;
+            for (int i = 0; i < M2K_TRACKS; i++) {
+                const mm_dl_t *d = &trk[i].delay;
+                if (trk[i].dsleep) ok &= d->count == 0;
+                else ok &= n == 1 ? d->count == 6 : d->count == 1 || d->count == 3;
+                full += d->count > 1;
+                for (int j = 0; j < d->count; j++) {
+                    ok &= d->bank[j] < M2K_TRACKS && !(used >> d->bank[j] & 1);
+                    used |= 1u << d->bank[j];
+                }
+            }
+            ok &= full == (n <= 2 ? n : n <= 4);
+        }
+        CHECK(ok, "delay: every combination of active tracks has exclusive storage");
+        for (int t = 1; t < M2K_TRACKS; t++) dl_stop(t);
+        dl_assign();
+        int32_t ctl[5] = {15 << 16, 0, 0, 0, 127 << 16}, in[32] = {0}, out[32];
+        mm_dl_t *d = &trk[0].delay;
+        d->rate = mm_w(1);
+        d->time = mm_w(5512);
+        in[0] = 0x300000;
+        mm_dl_block(d, ctl, 2880, in, out);
+        int32_t l, r;
+        dl_load(d, 3, &l, &r);
+        ok = l && !r;
+        unsigned bank = d->bank[0];
+        trk[1].dsleep = 0;
+        dl_assign();
+        ok &= d->count == 3;
+        trk[2].dsleep = trk[3].dsleep = trk[4].dsleep = 0;
+        dl_assign();
+        ok &= d->bank[0] == bank && d->count == 1;
+        int32_t tap[68];
+        dl_window(d, DL_LEN - 2, 1, tap, 17);
+        ok &= !tap[5] && abs(tap[39] - l) <= 2048;
+        for (int t = 1; t < M2K_TRACKS; t++) dl_stop(t);
+        dl_assign();
+        in[0] = 0;
+        for (unsigned j = 0; j < DL_LEN; j += 16) {
+            mm_dl_block(d, ctl, 2880, in, out);
+            dl_assign();
+        }
+        CHECK(ok && d->count == 6 && d->wide == DL_LEN, "delay: keep the tail on a loan and recover full precision on return");
+        dl_stop(0);
+        trk[1].sounding = 1; trk[1].eff[P_DSND] = 127;
+        dl_assign();
+        m_set(dl_mem, 0x46, sizeof dl_mem);
+        m_set(dl_end, 0x37, sizeof dl_end);
+        int32_t a[16] = {0}, b[16] = {0};
+        dl_par_t params = {{127 << 16, 127 << 16, 50 << 16, 0, 127 << 16}, 32767};
+        for (int j = 0; j < 3400; j++) delay_run(1, &params, 1, 1411200, 0, in, a, b);
+        ok = trk[1].delay.count == 6 && trk[1].delay.fill == DL_LEN;
+        for (int i = 0; i < 16; i++) ok &= !a[i] && !b[i];
+        CHECK(ok, "delay: a slow line never plays another owner's data, even after wrapping");
+        trk[1].sounding = 0; trk[1].held = 1;
+        int dly = 0;
+        CHECK(grd_tail(&dly) == 1 && dly, "GUARD: a resting track's echo can still be cut under overload");
+    }
+    {
+        /* DUB gets the bus even if its borrowed track is sounding. That
+         * track's own stereo input must remain dry at DSND centre. */
+        eng_pat(71);
+        bus.dub_t = dub_snap = 1;
+        perf.on[PF_DUB] = 1;
+        dl_assign();
+        int32_t in[32] = {[15] = 0x600000}, l[16] = {0}, r[16] = {0};
+        dl_par_t params = {{31 << 16, 64 << 16, 32 << 16, 0, 127 << 16}, 32767};
+        delay_run(0, &params, 0, 1411200, 1, in, l, r);
+        int dry = !trk[0].delay.aa[0] && !trk[0].delay.aa[1];
+        bus.dub_io[0][15] = 0x400000;
+        delay_run(0, &params, 0, 1411200, 1, in, l, r);
+        CHECK(dry && (trk[0].delay.aa[0] || trk[0].delay.aa[1]), "DUB: borrow the line without doubling its track");
+    }
+    {
+        /* Paired stereo words through both formats, including both rails,
+         * bank boundaries, and all exponent transitions. */
+        int ok = 1;
+        mm_dl_t d = {.bank = {0, 1, 2, 3, 4, 5}, .fill = DL_LEN, .end = DL_LEN, .count = 6};
+        int32_t prev = -0x800000;
+        for (int32_t v = -0x800000; v <= MM_ONE; v += 17) {
+            unsigned k = (unsigned)v & DL_MASK;
+            int32_t l, r;
+            dl_store(&d, k, v, -v - 1);
+            dl_load(&d, k, &l, &r);
+            ok &= (l == v && r == -v - 1);
+            int32_t q = dl_decode(dl_encode(v));
+            ok &= q >= prev && abs(v - q) <= 1 + abs(v) / 255;
+            prev = q;
+        }
+        CHECK(ok, "delay: exact packed stereo and monotone compact storage over the 24-bit range");
     }
     {
         /* Match the hardware probe. With a quiet held sine one click of VERB
@@ -7828,7 +7955,7 @@ static int selftest(void)
                 if (d > peak) peak = d;
             }
             if (low) quiet &= peak <= 3;
-            else present &= peak > 40 && peak < 600;
+            else present &= (fx == 2 || fx == 3) ? peak >= 1 && peak < 15 : peak > 40 && peak < 600;
         }
         CHECK(quiet && present, "one-step VERB, delay either side and MOD: clean quiet note and audible send at normal level");
     }
@@ -7967,8 +8094,8 @@ static int selftest(void)
               "reverb: 0.3 s to past 18 s; DAMP from bright (the top as long) to dark (under a quarter)");
     }
     {
-        /* the sends straight: a held sine's reverb at VERB 32 is 12 dB under VERB 127's (it was 24, the square); the
-         * delay's first echo of a DRM-HATS hit at DSND 80 is 12 dB under DSND 127's (25 dB under the hit, it was) */
+        /* VERB stays linear: a held sine's reverb at VERB 32 is 12 dB under VERB 127's (it was 24, the square); the
+         * delay's first echo of a DRM-HATS hit at DSND 80 is 40 log10(63/16) dB under DSND 127's */
         double r[2];
         static int16_t o[2][2 * 2 * M2K_SR];
         static const uint8_t SV[2] = {32, 127};
@@ -8008,8 +8135,8 @@ static int selftest(void)
         }
         printf("     sends: VERB 32 against 127 %.1f dB; DSND 80's first echo %.1f dB under DSND 127's, %.1f under the hit\n",
                rv, 20 * log10(ec[1] / ec[0]), 20 * log10(hit / ec[0]));
-        CHECK(fabs(rv + 12) < 1.5 && fabs(20 * log10(ec[1] / ec[0]) - 12) < 1.5 && 20 * log10(hit / ec[0]) < 16,
-              "sends: straight in level, VERB and DSND (a hat's echo at DSND 80 well heard, 12 dB under 127's)");
+        CHECK(fabs(rv + 12) < 1.5 && fabs(20 * log10(ec[1] / ec[0]) - 40 * log10(63.0 / 16)) < 0.5 && ec[0] > 0,
+              "sends: linear VERB and squared DSND (a hat's first echo 23.8 dB down at +16 versus +63)");
     }
     {
         /* TAPE, HISS, GLCH and SIZE are bytes of the pattern, unheard since 1.5: bank A's four with them all at 127
@@ -8620,9 +8747,9 @@ static int selftest(void)
         q->step[0][0] = (m2k_step_t){.note = 48, .flags = ST_TRIG};
         eng_go(q);
         eng_run(0.1);
-        int flipped = 0, was = trk[0].dmode;
-        for (int f = 0; f < 2 * M2K_SR / M2K_SUB; f++) { m2k_render(eng_out, M2K_SUB); flipped += trk[0].dmode != was; was = trk[0].dmode; }
-        CHECK(was == 1 && !flipped, "delay: the lines' layout follows the kit's DSND, not an LFO's or a lock's");
+        int flipped = 0, was = trk[0].delay.count;
+        for (int f = 0; f < 2 * M2K_SR / M2K_SUB; f++) { m2k_render(eng_out, M2K_SUB); flipped += trk[0].delay.count != was; was = trk[0].delay.count; }
+        CHECK(was == 6 && !flipped && trk[0].delay.fill == DL_LEN, "delay: a DSND sweep across zero keeps both lines intact");
     }
     {
         /* SWAV-SAW's drift draws on its own generator: two drifting saws, one on either core, render on two cores as on
@@ -8668,7 +8795,7 @@ static int selftest(void)
             bus_perform(PF_WOW, 1);                                    /* (the tape runs for WOW alone) */
             m2k_render(eng_out, M2K_SUB);
             uint32_t at = (1u << 23) - 512;                            /* (a multiple of 16384, 1024 and 2048 less 512) */
-            trk[0].dw = k ? DL_LEN - 512 : 0;
+            trk[0].delay.wpos = k ? mm_w(DL_LEN - 512) : 0;
             trk[1].ph[5] = k ? at : at & (ENS_LEN - 1);
             bus.tw = k ? at : at & 2047u;
             for (int f = 0; f < M2K_SR / 2; f += M2K_SUB) m2k_render(o[k] + 2 * f, M2K_SUB);

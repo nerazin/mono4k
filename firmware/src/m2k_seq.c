@@ -1433,6 +1433,7 @@ static void ui_init(void);
 
 void m2k_init(uint32_t seed)
 {
+    mm_sid_waves();
     rng = seed | 1u;
     m_set(trk, 0, sizeof trk);
     m_set(&bus, 0, sizeof bus);
@@ -1450,7 +1451,7 @@ void m2k_init(uint32_t seed)
     m_set(mx.on, 0xFF, sizeof mx.on);
     mx.last = 0u - M2K_SR;                       /* no pulse in yet: the first only starts the timing */
     ext_bpm = 0;
-    m_set(dl_mem, 0, sizeof dl_mem);
+    dl_active = 0;                     /* unwritten delay history reads as silence */
     for (int t = 0; t < M2K_TRACKS; t++) m_set(ens_line(t), 0, sizeof ens_first);
     for (int t = 0; t < M2K_TRACKS; t++) tpan[t] = 64 * 256;
     m_set(mod_mem, 0, sizeof mod_mem);           /* the MOD effect's lines too: a reset hears no old chorus */
@@ -1458,12 +1459,11 @@ void m2k_init(uint32_t seed)
     m_set(tp_buf, 0, sizeof tp_buf);
     m_set(rv_buf, 0, sizeof rv_buf);
     for (int t = 0; t < M2K_TRACKS; t++) {
-        trk[t].dl = dl_mem[t];
+        trk[t].dsleep = 1;
         trk[t].dquiet = DL_LEN;        /* the lines start silent */
         trk[t].lfsr = 0x1234567u + (uint32_t)t * 7919u;
         trk[t].lfsr2 = 0x9E3779B9u + (uint32_t)t * 104729u;
         trk[t].gate_left = -1;
-        trk[t].dt_q8 = 400 << 8;
     }
     bus.grng = 0x6C078965u ^ seed;
     m_set(brec, 0, sizeof brec);                 /* the bus has no block before the first */
