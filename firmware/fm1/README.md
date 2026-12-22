@@ -10,7 +10,7 @@ Dinghy, SLOOP and Felucca) with the few changes listed below.
 ```bash
 .venv/bin/python tools/fm1/build.py            # build/fm1/mono4k.fwsc, identity FM-1_980
 .venv/bin/python tools/fm1/build.py --diag     # build/fm1/mono4k-test.fwsc: a load meter along the screen's top
-.venv/bin/python tools/fm1/build.py --release 0.1   # build/fm1/mono4k-0.1.fwsc, version 0.1, identity FM-1_980
+.venv/bin/python tools/fm1/build.py --release 0.1.0 # build/fm1/mono4k-0.1.0.fwsc, version 0.1.0, identity FM-1_980
 ```
 
 It needs JieLi's Linux toolchain (clang 4.0.1 for pi32v2) in `~/.jieli/toolchain` (`JIELI_TOOLCHAIN`), the JieLi
@@ -19,6 +19,10 @@ package) and, on a Mac, a container runtime that runs linux/amd64 (colima with R
 --vz-rosetta`; `DOCKER_CONFIG` defaults to `~/.jieli/docker`). The development build reports MONO4K 0.0. Install a package with the site's installer
 (`web/installer.html`: Connect, then a package from this computer). `tools/fm1/gen_sense.py` makes
 `gen/sense_tables.h`.
+
+Pushing a version tag such as `v0.1.0` runs the FM-1 release workflow. It fetches the pinned JieLi
+toolchain and SDK, checks their hashes, builds the package, and attaches the firmware and SHA-256
+file to the GitHub release. The workflow can also be run manually with an existing version tag.
 
 The linker checks the 581,564-byte application slot, 96 KiB of static RAM, the large buffer pool and
 the two scratch areas. The firmware uses one contiguous region of executable RAM. Before

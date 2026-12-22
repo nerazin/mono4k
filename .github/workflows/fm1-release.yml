@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Build and publish a versioned MONO4K FM-1 update package.
+name: FM-1 release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, for example v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Check version tag
+        shell: bash
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a version tag such as v0.1.0, received $TAG" >&2
+            exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Fetch pinned JieLi toolchain and SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain_archive="$RUNNER_TEMP/jieli-toolchain.tar.xz"
+          curl --fail --location --retry 3 \
+            https://jl-update.oss-cn-shenzhen.aliyuncs.com/jieli-linux-toolchains-20250324.1.tar.xz \
+            --output "$toolchain_archive"
+          echo "f686586bcfb45e0f0bb27fd2b39c7a7f313cb4f0e88a66a14da621ffa8225958  $toolchain_archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/toolchains"
+          tar -xJf "$toolchain_archive" -C "$RUNNER_TEMP/toolchains"
+          echo "JIELI_TOOLCHAIN=$RUNNER_TEMP/toolchains/jieli-linux-toolchains-20250324.1" >> "$GITHUB_ENV"
+
+          sdk_dir="$RUNNER_TEMP/ac79-sdk"
+          mkdir -p "$sdk_dir"
+          git -C "$sdk_dir" init
+          git -C "$sdk_dir" remote add origin https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git
+          git -C "$sdk_dir" fetch --depth 1 origin d179b4484759423312073f5fbb232501aa491047
+          git -C "$sdk_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$sdk_dir" rev-parse HEAD)" = d179b4484759423312073f5fbb232501aa491047
+
+          echo "4e3b4c220dc96641cb5a723f41e68ce41d5261ae9434bb33fbd7f2c59976ded4  $sdk_dir/cpu/wl82/tools/uboot.boot" | sha256sum --check --strict
+          echo "276579954f076886a6a7694f65dc71c034a63a2c204b76749065c0ac7b010d1b  $sdk_dir/cpu/wl82/tools/cfg_tool.bin" | sha256sum --check --strict
+          echo "41167491bffed4651750719c973d2758adeb9021a5670d02d6a53c85ed80ea7d  $sdk_dir/cpu/wl82/tools/cfg/eq_cfg_hw.bin" | sha256sum --check --strict
+          echo "AC79_SDK=$sdk_dir" >> "$GITHUB_ENV"
+          echo "JIELI_DOCKER=0" >> "$GITHUB_ENV"
+
+      - name: Build package and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/fm1/build.py --release "$VERSION"
+          package="build/fm1/mono4k-$VERSION.fwsc"
+          test -s "$package"
+          (cd build/fm1 && sha256sum "mono4k-$VERSION.fwsc" > "mono4k-$VERSION.fwsc.sha256")
+
+      - name: Publish firmware release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="build/fm1/mono4k-$VERSION.fwsc"
+          checksum="$package.sha256"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          MONO4K $VERSION for the M-VAVE FM-1.
+
+          The package contains the firmware update. The adjacent SHA-256 file verifies the download.
+          See [README.md](https://github.com/$GITHUB_REPOSITORY/blob/main/README.md) for supported
+          Monomachine models, known approximations, and hardware limits.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$package" "$checksum" --clobber
+          else
+            gh release create "$TAG" "$package" "$checksum" \
+              --title "MONO4K $VERSION" --notes-file "$notes" --verify-tag
+          fi
