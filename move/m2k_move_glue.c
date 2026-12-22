@@ -412,7 +412,6 @@ static void mv_ready(int pattern)
 {
     store_.set[S_SYNI] = 48;            /* (the FM-1's port choice: a build keeping a store keeps its own aside) */
     ui.splash_end = 0;                  /* (no splash) */
-    ui.splashed = 1;
     if (pattern >= 0 && pattern < M2K_PATTERNS) m2k_pattern(pattern);
     ui.toast_t = 0;                     /* (the pattern opened says so in the header) */
     mv_ctl_init();

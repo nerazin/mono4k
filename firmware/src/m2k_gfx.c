@@ -1,11 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* MONO2K's 1-bit drawing: a 240 x 240 framebuffer (7.2 KB, 1 = ink), dither patterns, text in the owner's pixel font
  * (drawn 2 or 3 times its size) in solid, dithered or outlined-and-dithered fills, the rounded boxes and the 2 px
- * strokes of the knobs' pictures, the machine marks, and the transitions (dissolve, glitch). */
+ * strokes of the knobs' pictures, and the machine marks. */
 
 static uint8_t fb[M2K_FB_BYTES];       /* the frame being drawn */
-static uint8_t fb_prev[M2K_FB_BYTES];  /* the last frame shown before a transition */
-static uint8_t fb_out[M2K_FB_BYTES];   /* what the screen gets */
 static int16_t clip_x0 = 0, clip_y0 = 0, clip_x1 = M2K_W, clip_y1 = M2K_H;
 
 #define ROWB (M2K_W / 8)
@@ -178,14 +176,6 @@ static void rect_grad(int x, int y, int w, int h, int l0, int l1, int vertical)
 
 static void hline(int x, int y, int w, int c) { rect(x, y, w, 1, c); }
 
-/* rows y .. y + h - 1 of the span x .. x + w - 1 slipped dx sideways (a glitch, in place) */
-static void row_slip(int x, int y, int w, int h, int dx)
-{
-    for (int j = y; j < y + h; j++) {
-        if (dx > 0) for (int i = x + w - 1; i >= x; i--) px(i, j, i - dx >= x ? px_get(fb, i - dx, j) : 0);
-        else for (int i = x; i < x + w; i++) px(i, j, i - dx < x + w ? px_get(fb, i - dx, j) : 0);
-    }
-}
 static void vline(int x, int y, int h, int c) { rect(x, y, 1, h, c); }
 static void frame(int x, int y, int w, int h, int c)
 {
@@ -616,112 +606,8 @@ static void blit(const uint8_t *bits, int w, int h, int x, int y, int mode)
         }
 }
 
-/* the same, revealed through a Bayer threshold (0..64) */
-static void blit_dither(const uint8_t *bits, int w, int h, int x, int y, int level)
-{
-    int bpr = (w + 7) >> 3;
-    for (int j = 0; j < h; j++)
-        for (int i = 0; i < w; i++)
-            if (((bits[j * bpr + (i >> 3)] >> (7 - (i & 7))) & 1) && T_BAYER[(y + j) & 7][(x + i) & 7] < level)
-                px(x + i, y + j, 1);
-}
-
-/* ------------------------------------------------------------------------------------------- transitions */
-
-/* out = prev dissolved into fb: level 0 all prev, 64 all new (8 px period: one mask byte per row) */
-static void dissolve(int level)
-{
-    for (int y = 0; y < M2K_H; y++) {
-        uint8_t m = 0;
-        for (int i = 0; i < 8; i++) if (T_BAYER[y & 7][i] < level) m |= (uint8_t)(0x80u >> i);
-        const uint8_t *a = &fb_prev[y * ROWB], *b = &fb[y * ROWB];
-        uint8_t *o = &fb_out[y * ROWB];
-        for (int i = 0; i < ROWB; i++) o[i] = (uint8_t)((b[i] & m) | (a[i] & ~m));
-    }
-}
-
 static inline uint32_t hash32(uint32_t x)
 {
     x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
     return x;
-}
-
-/* the screen change, cyberpunk in one bit: the old screen tears into thin bands that slide sideways and flash
- * inverted; the new one is dealt in band by band (at random, or top down) behind a scan bar; broken 8 x 8 blocks
- * flicker between the two; the last bands slip back into place with a dithered echo. Bands move only sideways
- * and by whole bytes (8 px), so every line of text stays on its line, sharp. p: 0..255 through the change; the
- * same seed, the same change. */
-static void cyber(int p, uint32_t seed, int down)
-{
-    static uint8_t row[ROWB];
-    for (int band = 0; band < M2K_H / 4; band++) {
-        /* bands of 8 px, on the screen's byte grid, a few of them split in two */
-        int pair = band >> 1;
-        uint32_t hp = hash32(seed ^ ((uint32_t)pair * 0x9E3779B9u));
-        uint32_t h = ((hp >> 28) & 3u) == 0 ? hash32(hp + (uint32_t)band) : hp;
-        int y0 = band * 4;
-        int at = down ? 36 + y0 * 150 / M2K_H + (int)(h & 15u) : 44 + (int)(h % 156u);   /* when it turns new */
-        int old = p < at, k = old ? at - p : p - at;
-        int off = (int)((h >> 8) % 7u) - 3;                     /* bytes */
-        int sh = old ? (k < 40 ? off * (40 - k) / 40 : 0)       /* torn away as its turn nears */
-                     : (k < 48 ? -off * (48 - k) / 48 : 0);     /* in from the other side, then still */
-        int flip = ((h >> 16) & 7u) == 0 && k < 12;
-        int echo = !old && ((h >> 20) & 3u) == 0 && k < 72;
-        const uint8_t *src = old ? fb_prev : fb;
-        for (int y = y0; y < y0 + 4; y++) {
-            const uint8_t *r = &src[y * ROWB];
-            for (int i = 0; i < ROWB; i++) { int j = i - sh; row[i] = (j >= 0 && j < ROWB) ? r[j] : 0; }
-            if (echo) { uint8_t d = (y & 1) ? 0xAA : 0x55; for (int i = ROWB - 1; i > 0; i--) row[i] |= row[i - 1] & d; }
-            if (flip) for (int i = 0; i < ROWB; i++) row[i] ^= 0xFF;
-            m_cpy(&fb_out[y * ROWB], row, ROWB);
-        }
-    }
-    /* broken blocks, densest mid-change, reshuffled every 16 steps of p */
-    int dens = p < 128 ? p : 255 - p;
-    dens = (dens * dens) >> 10;                                 /* 0..15 */
-    uint32_t q = (uint32_t)p >> 4;
-    for (int cy = 0; cy < M2K_H / 8; cy++)
-        for (int cx = 0; cx < ROWB; cx++) {
-            uint32_t h = hash32(seed + q * 7919u + (uint32_t)(cy * ROWB + cx) * 2654435761u);
-            if ((int)(h & 255u) >= dens) continue;
-            int kind = (int)((h >> 8) & 3u);
-            for (int y = cy * 8; y < cy * 8 + 8; y++) {
-                uint8_t *o = &fb_out[y * ROWB + cx];
-                if (kind == 0) *o = (uint8_t)~fb[y * ROWB + cx];                     /* the new, negative */
-                else if (kind == 1) *o = (y & 1) ? 0xFF : 0x00;                     /* scanlines */
-                else if (kind == 2) *o = (y & 2) ? 0xAA : 0x55;                     /* a checker */
-                else *o = fb_prev[y * ROWB + cx];                                   /* the old, left behind */
-            }
-        }
-    /* the scan bar: a dithered trail, a gap, then three lines of light */
-    int scan = p * (M2K_H + 32) / 210 - 16;
-    for (int y = scan; y < scan + 12; y++) {
-        if (y < 0 || y >= M2K_H) continue;
-        int d = y - scan;
-        uint8_t m = d >= 9 ? 0xFF : d == 8 ? 0x00 : (d & 1) ? 0x00 : d < 4 ? ((d & 2) ? 0x88 : 0x22) : ((d & 2) ? 0xAA : 0x55);
-        uint8_t *o = &fb_out[y * ROWB];
-        for (int i = 0; i < ROWB; i++) o[i] ^= m;
-    }
-}
-
-/* the glitch, only between screens: two beats of 60 ms. A few bands, on the 8-px grid, slip sideways by one
- * step (8 px) and back the other way; nothing moves up or down, so every line of text stays on its line. The
- * same seed gives the same glitch. bands: how many slip in the first beat. */
-static void glitch(uint8_t *buf, uint32_t t, uint32_t seed, int bands)
-{
-    if (t >= 120) return;
-    uint32_t s = seed | 1u;
-    int beat = (int)(t / 60);
-    static uint8_t row[ROWB];
-    int n = beat == 0 ? bands : (bands + 1) / 2;
-    for (int k = 0; k < n; k++) {
-        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-        int y0 = (int)(s % 27u) * 8 + 16, h = 8 * (1 + (int)((s >> 8) & 1u));
-        int sh = ((k + beat) & 1) ? -1 : 1;           /* one byte: 8 px */
-        for (int y = y0; y < y0 + h && y < M2K_H; y++) {
-            uint8_t *r = &buf[y * ROWB];
-            for (int i = 0; i < ROWB; i++) { int j = i - sh; row[i] = (j >= 0 && j < ROWB) ? r[j] : 0; }
-            m_cpy(r, row, ROWB);
-        }
-    }
 }

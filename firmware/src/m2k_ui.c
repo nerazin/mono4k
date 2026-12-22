@@ -20,7 +20,7 @@ enum {
     K_LSPD, K_LDPT,                                                        /* the LFOs' speed and depth */
     K_DCAY, K_DAMP,                                                        /* the reverb's */
     K_PCT, K_GRES, K_LANE,                                                 /* GRIDS' */
-    K_MUTQ, K_MOTN, K_REST,                                                /* GLO > PLAY's, the screen's motion */
+    K_MUTQ, K_REST,                                                        /* GLO > PLAY */
     K_TLEN,                                                                /* a track's own length (SEQ held) */
     K_PROB,                                                                /* its chance (HOME 2: 16 steps, 100 % first) */
     K_SUS, K_FSUS, K_FREL,                                                 /* the ADSR's: the levels, the filter's release */
@@ -96,7 +96,6 @@ static const pi_t PI_SET[19] = {
     {"NOTE", "NOTES IN", K_NTIN},      /* GLO > IN */
     {"THRU", "MIDI THRU", K_THRU},
     {"MUTE", "MUTES", K_MUTQ},         /* GLO > PLAY */
-    {"MOTN", "MOTION", K_MOTN},        /* GLO > SET on the FM-1, PLAY with projects */
     {"PAGE", "HELP PAGE", K_NUM},      /* GLO > HELP */
     {"REST", "REST FIRST", K_REST},    /* GLO > PLAY: the FM-1's CPU guard, the track that rests when one must */
 };
@@ -201,9 +200,6 @@ static const uint8_t COND_ORDER[C_COUNT] = {C_ALWAYS, C_P90, C_P75, C_P60, C_P50
                                             C_1_2, C_2_2, C_1_3, C_2_3, C_3_3, C_1_4, C_2_4, C_3_4, C_4_4,
                                             C_1ST, C_N1ST, C_PRE, C_NPRE, C_FILL, C_NFILL};
 static int cond_place(int c) { for (int i = 0; i < C_COUNT; i++) if (COND_ORDER[i] == c) return i; return 0; }
-#ifndef M2K_VER
-#define M2K_VER ""                         /* the version the build is made as: tools/fm1/build.py, web/build.sh */
-#endif
 static const char *const NOTE_N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
 static const pi_t PI_NONE = {"-", "-", K_NUM};     /* a knob a page leaves free (NONE) */
@@ -212,7 +208,7 @@ static const pi_t *pinfo(int t, int id)
 {
     if (id == 0xFF) return &PI_NONE;
     if (id >= 0xC0) { int s = id & 0x3F; return &PI_SET[s == 16 ? 1 : s == 17 ? 2 : s >= 18 && s <= 23 ? 7 + s - 18 : s >= S_MCH && s <= S_NOTO ? 3 + s - S_MCH
-                                            : s == S_NTIN ? 13 : s == S_THRU ? 14 : s == S_MUTQ ? 15 : s == S_MOTN ? 16 : s == 24 ? 17 : s == S_REST ? 18 : 0]; }
+                                            : s == S_NTIN ? 13 : s == S_THRU ? 14 : s == S_MUTQ ? 15 : s == 24 ? 16 : s == S_REST ? 17 : 0]; }
     if (id >= 0x80) return &PI_GLOB[id & 0x7F];
     if (id < 8) return &MI[PAT(cur_pat)->machine[t]].syn[id];
     if (id < P_LFO) return &PI_COMMON[id - 8];
@@ -236,7 +232,7 @@ static int kind_choices(int k)
     case K_RATIO: case K_WAVE: return 32;
     case K_FR24: return 24;
     case K_SIDW: return 5;
-    case K_ONOFF: case K_MSRC: case K_THRU: case K_GRES: case K_MUTQ: case K_MOTN: return 2;
+    case K_ONOFF: case K_MSRC: case K_THRU: case K_GRES: case K_MUTQ: return 2;
     case K_REST: return M2K_TRACKS6 + 2;   /* AUTO, T1..T6, NONE */
     case K_SIDM: case K_ALGO: case K_ASPD: case K_ARNG: case K_SYIN: case K_NTIN: case K_LANE: return 4;
     case K_SCRN: return 2;
@@ -553,7 +549,6 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
         break;
     }
 #endif
-    case K_MOTN: s_cpy(out, c ? "GLTCH" : "CALM"); *unit = c ? "GLITCHES" : "CLEAN CUTS"; break;
     case K_REST:                       /* (the FM-1's CPU guard; elsewhere none runs) */
         if (!c) { s_cpy(out, "AUTO"); *unit = "THE QUIETEST"; }
         else if (c > M2K_TRACKS6) { s_cpy(out, "NONE"); *unit = "NO TRACK RESTS"; }
@@ -611,10 +606,10 @@ static int knob_param(int page, int sub, int k)
     case PG_ARP:                    /* (on POLY: KNOB 2 its voices, RNG none) */
         if (sub == 0 && pv.nv[view_trk()] > 1 && (k == 1 || k == 2)) return k == 1 ? GL(G_POLY1 + view_trk()) : NONE;
         return sub == 0 ? P_AMOD + k : sub == 1 ? GL(G_GRX + k) : k < 3 ? GL(G_GRBD + k) : GL(G_LANE1 + view_trk());
-    case PG_GLO: return sub == GS_HELP ? (k == 0 ? SETTING(24) : NONE) : sub == GS_PLAY ? (k == 0 ? SETTING(S_MUTQ) : k == 1 ? SETTING(S_REST) : k == 2 && M2K_PROJECTS > 1 ? SETTING(S_MOTN) : NONE)
+    case PG_GLO: return sub == GS_HELP ? (k == 0 ? SETTING(24) : NONE) : sub == GS_PLAY ? (k == 0 ? SETTING(S_MUTQ) : k == 1 ? SETTING(S_REST) : NONE)
                         : sub == GS_IN ? (k == 0 ? SETTING(S_NTIN) : k == 1 ? SETTING(S_THRU) : NONE)
                         : sub == GS_TIME ? GL(G_TMPO + k) : sub == GS_BUS ? BUS_K[k] : sub == GS_MIDI ? SETTING(S_MCH + k)
-                        : k == 0 ? SETTING(S_SCREEN) : M2K_PROJECTS < 2 ? (k == 1 ? SETTING(22) : k == 2 ? SETTING(23) : SETTING(S_MOTN))
+                        : k == 0 ? SETTING(S_SCREEN) : M2K_PROJECTS < 2 ? (k == 1 ? SETTING(22) : k == 2 ? SETTING(23) : NONE)
                         : k == 1 ? SETTING(16) : k == 2 ? SETTING(17) : k == 3 ? SETTING(22) : NONE;   /* SET: PROJ, LOAD with projects */
     default: return NONE;
     }
@@ -697,20 +692,14 @@ static struct {
     uint32_t focus_t;
     int32_t ease[4];                   /* Q8 */
     uint16_t fdt;                      /* ms since the last frame (its motions go by the time) */
-    /* animations */
-    uint32_t trans_t, glitch_t, card_t, save_t, toast_t;
-    uint16_t trans_len;                /* ms; the boot's is longer than a byte */
-    uint8_t glitch_amt, in_trans, trans_down;
-    uint32_t glitch_seed;
+    uint32_t card_t, save_t, toast_t;
     char toast[24], toast2[24];
     uint8_t seen_trig[M2K_TRACKS];
     uint32_t flash_t[M2K_TRACKS];
     int32_t meter[M2K_TRACKS];
-    /* the splash: when it began (boot_t0) and when it ends (a key, a button or a knob skips to its last part; the
-     * press is its alone, its release too) */
+    /* A press that skips the logo consumes its release too. */
     uint32_t splash_end, skip_keys;
     uint16_t skip_btns;
-    uint8_t splashed, trans_wipe;      /* the wipe into HOME begun; a transition that is the wipe */
     uint32_t pop_t;                    /* a step toggled (its box pops a moment): when, which */
     uint8_t pop_s, pop_trk;
     uint8_t leds[M2K_KEYS + B_COUNT];
@@ -730,8 +719,7 @@ static int ui_tr0(void) { return ui.trk < UI_KT ? 0 : ui.trk - UI_KT + 1; }
 #define ui_tr0() 0
 #endif
 
-#define SPLASH_MS 2100                 /* the splash at power-on, then the wipe into HOME */
-#define WIPE_MS 400
+#define SPLASH_MS 1000
 
 /* a track at home on note n: its new trigs take n, its keys the octave whose lowest F is 1 to 12 semitones under n (a
  * C on their first C), so a kick at C2 plays as a kick from the keys and a bass as a bass */
@@ -1048,34 +1036,6 @@ static void ui_init(void)
     ui.splash_end = SPLASH_MS;
 }
 
-static void start_glitch(int amt);
-
-/* the screen's motion (SET > MOTN, S_MOTN): CALM, the default, cuts pages and values clean and flashes nothing on an
- * action (a player found every glitch a moment's refocusing, on a firmware this full of pages); GLITCH is the
- * first redesign's. The splash and its wipe are the same either way */
-static int calm(void) { return store_.set[S_MOTN] < 64; }
-
-static void start_trans_any(int len, int down)
-{
-    ui.trans_down = (uint8_t)down;
-    ui.trans_wipe = 0;
-    m_cpy(fb_prev, fb_out, sizeof fb_prev);
-    ui.trans_t = ui.now;
-    ui.trans_len = (uint16_t)len;
-    ui.in_trans = 1;
-}
-
-static void start_trans_dir(int len, int down) { if (!calm()) start_trans_any(len, down); }
-static void start_trans(int len) { start_trans_dir(len, 0); }
-static void start_glitch(int amt)
-{
-    if (calm()) return;
-    if (ui.glitch_t && ui.now - ui.glitch_t < 120 && amt <= ui.glitch_amt) return;
-    ui.glitch_t = ui.now | 1u;
-    ui.glitch_amt = (uint8_t)amt;
-    ui.glitch_seed = rnd32();
-}
-
 static int nsub(int page) { return page == PG_SYN && PAT(cur_pat)->machine[ui.trk] == M_WAV ? 4 : NSUB[page]; }
 static int snd_page(void) { return ui.page == PG_SYN && ui.sub >= 2 && ui.sub == nsub(PG_SYN) - 1; }
 
@@ -1106,7 +1066,6 @@ static void go(int page)
         ui.sub = ui.psub[page] < nsub(page) ? ui.psub[page] : 0;
     }
     ui.focus_t = 0;
-    start_trans(250);
 }
 
 /* the verbs' nouns and verbs (below), and the undo's copy, for the knobs' own takings-away */
@@ -1166,7 +1125,6 @@ static void sound_load(m2k_pattern_t *p)
     }
     m_cpy(trk[ui.trk].eff, p->kit[ui.trk], P_COUNT);
     ui.card_t = ui.now | 1u;
-    start_glitch(2);
 }
 
 /* the catalogue (EDIT held alone 400 ms, Hortator's): the library over the page, its knobs SLOT and CAT (SELECT scrolls
@@ -1600,7 +1558,6 @@ static void machine_to(int t, int m)
 static void set_machine(int m)
 {
     machine_to(ui.trk, m);
-    start_glitch(4);
     ui.card_t = ui.now | 1u;
     ui.focus_t = 0;
     syn_sub_check();
@@ -1634,7 +1591,6 @@ static void track_to(int t)
     keys_off();                        /* (a held arp stays with its track, playing on) */
     ui.trk = (uint8_t)t;
     sq.ktrk = ui.trk;
-    start_trans_dir(190, 1);
     syn_sub_check();
 }
 
@@ -1859,7 +1815,6 @@ static void seq_tool(int i)
             s_int(s_cpy(o, "LENGTH "), len * 2);
             toast("SEQ", o);
         }
-        start_glitch(2);
         return;
     case 6: {                                          /* COOK: a few of its notes moved a fourth, fifth, tone or third */
         static const int8_t D[8] = {-7, -5, -3, -2, 2, 3, 5, 7};
@@ -2208,7 +2163,6 @@ static void undo_do(int redo)
         char a[8];
         s_pat(a, cur_pat);
         toast(redo ? "REDO" : "UNDO", a);
-        start_glitch(2);
     } else toast(redo ? "NOTHING TO REDO" : "NOTHING TO UNDO", 0);
 }
 
@@ -2272,7 +2226,6 @@ static void verb(int noun, int v)
             work_reset_current();
             s_cpy(s_cpy(o, "PASTE "), a);
             toast(o, undo_line);
-            start_glitch(2);
             break;
         }
         undo_mark(noun, v);
@@ -2317,7 +2270,6 @@ static void verb(int noun, int v)
         s_cpy(e, v == V_PASTE ? (done == 1 ? " PASTED" : " PASTED INTO") : done == 1 ? " CLEARED" : " PATTERNS CLEARED");
         toast(full ? "PATTERNS FULL" : o, full ? o : v == V_CLEAR ? "HOLD: INIT" : one ? undo_line : "NO UNDO FOR SEVERAL");
         if (v == V_CLEAR) ring_start(N_PICK);
-        start_glitch(2);
         break;
     }
     case N_SND:
@@ -2340,7 +2292,6 @@ static void verb(int noun, int v)
         s_cpy(s_cpy(o, t2), v == V_PASTE ? " SOUND PASTED" : " SOUND INIT");
         toast(o, undo_line);
         ui.card_t = ui.now | 1u;
-        start_glitch(2);
         break;
     case N_STEP: {                                     /* the steps held: copy them, paste them, clear their locks */
         if (v == V_COPY) {
@@ -2428,7 +2379,6 @@ static void grids_written(int m)
     char o[12 + 3 * M2K_TRACKS];
     s_cpy(s_tracks(o, m), ": STEPS");
     toast("LANES WRITTEN", o + 1);
-    start_glitch(3);
 }
 
 static void grids_snapshot(void)
@@ -2480,7 +2430,6 @@ static void ring_tick(void)
     }
     work_reset_current();
     if (home) keys_home();
-    start_glitch(4);
 }
 
 
@@ -2502,7 +2451,6 @@ static void ask_answer(int yes)
         work_reset_current();
         keys_home();
         toast("ALL PATTERNS INIT", "THE SOUND LIBRARY KEPT");
-        start_glitch(5);
         dirty = 1;
         undo.ok = 0;
         break;
@@ -2511,7 +2459,6 @@ static void ask_answer(int yes)
         work_reset_current();
         if (cur_pat < FACTORY_DEMOS) keys_home();
         toast("DEMOS BACK", "A01-A04, THE REST KEPT");
-        start_glitch(5);
         dirty = 1;
         undo.ok = 0;
         break;
@@ -2527,7 +2474,6 @@ static void ask_answer(int yes)
         project_load(ask.proj);
         o[0] = 'P'; o[1] = (char)('1' + ask.proj); o[2] = ' '; s_cpyn(o + 3, m2k_project_name(ask.proj), 9);
         toast("LOADED", o);
-        start_glitch(4);
         dirty = 1;
         undo.ok = 0;
         break;
@@ -2598,7 +2544,6 @@ static int latch_press(int b)
         s_cpy(s_cpy(a, BTN_N[b]), " LATCHED");
         s_cpy(s_cpy(s_cpy(o, "TAP "), BTN_N[b]), ": LET GO");
         toast(a, o);
-        start_trans(150);
         return 1;
     }
     ui.dt_b = 0;
@@ -2676,8 +2621,8 @@ static void button_event(int b, int down)
         case B_REC: verb(noun, V_COPY); break;
         case B_PLAY: verb(noun, V_PASTE); break;
         case B_SEQ: verb(noun, V_CLEAR); break;
-        case B_SAVE: undo_mark(N_PAT, 9); if (pattern_reload()) { char a[8]; s_pat(a, cur_pat); toast("RELOAD", a); } start_glitch(3); break;
-        case B_EDIT: ui.page = PG_SYN; ui.sub = (uint8_t)(nsub(PG_SYN) - 1); start_trans(200); break;
+        case B_SAVE: undo_mark(N_PAT, 9); if (pattern_reload()) { char a[8]; s_pat(a, cur_pat); toast("RELOAD", a); } break;
+        case B_EDIT: ui.page = PG_SYN; ui.sub = (uint8_t)(nsub(PG_SYN) - 1); break;
         case B_HOME:                       /* the keys' mode, a tap each: KEYS, PADS, GRID, KEYS (the owner's combo) */
             keys_off();
             ui.hold_t0 = 0;                /* (HOME's own release: no page, no latch) */
@@ -2690,7 +2635,6 @@ static void button_event(int b, int down)
             } else ui.pads = 1;
             if (ui.grid) toast("GRID: OCT-/+ PAGES", "HOLD G#4-D#5: LENGTH");
             else toast(ui.pads ? "PADS" : "KEYS", ui.pads ? "WHITE 1-6, 9-14: T1-T6" : "PLAY THE TRACK");
-            start_trans(250);
             break;
         case B_ARP:
             keys_off();                    /* (the keys become pads, or keys again) */
@@ -2795,7 +2739,6 @@ static void button_event(int b, int down)
         ui.nheld = 0;
         if (ui.spage * 16 >= view_len()) ui.spage = 0;
         toast(ui.grid ? "GRID: OCT-/+ PAGES" : "KEYS", ui.grid ? "HOLD G#4-D#5: LENGTH" : "PLAY THE TRACK");
-        start_trans(250);
         latch_tapped(b, hd);
         return;
     }
@@ -2935,7 +2878,6 @@ static void select_pattern(int n)
     for (int t = 0; t < M2K_TRACKS; t++) m_cpy(trk[t].eff, PAT(n)->kit[t], P_COUNT);
     if (other) keys_home();
     toast(a, PAT(n)->name);
-    start_glitch(4);
 }
 
 void m2k_pattern(int n) { select_pattern(n); syn_sub_check(); }
@@ -3140,19 +3082,14 @@ static int text_fit_f(const m2k_font_t *f, int x, int y, const char *s, int w, i
     return r < w ? r : w;
 }
 
-/* a big name or value from its top in the size asked (a size down where too wide); as it changes two bands of it slip
- * sideways a moment (the glitch in motion: GLTCH only). Its last row */
-static int big_value(int x, int y, int w, const char *s, const m2k_font_t *f, uint32_t roll)
+/* Last row of a large name or value, scaled down to fit. */
+static int big_value(int x, int y, int w, const char *s, const m2k_font_t *f)
 {
     int tr;
     const char *c = s;
     const m2k_font_t *g = fit_font(f, &c, 0, w, &tr);
     if (!g) g = &F_S;                                   /* (cut: the audit says so) */
     text(g, x, y, c, TX_INK, tr);
-    if (roll < 90 && !calm()) {
-        row_slip(x, y + g->base / 3, w, 2 * (g->base / 7), roll < 45 ? 4 : 2);
-        row_slip(x, y + (2 * g->base) / 3, w, g->base / 7, roll < 45 ? -3 : -1);
-    }
     return y + g->base - 1;
 }
 
@@ -3319,7 +3256,7 @@ static int icon_of(const pi_t *pi)
     case K_FOCT: case K_FWID: return IC_FILT;
     case K_LWAV: case K_DWV4: case K_DWV5: case K_SIDW: return IC_WAVE;
     case K_ALGO: case K_VOIC: case K_VOF1: case K_VOF2: case K_CONS: case K_TRK: case K_DEST: case K_LTRG: case K_AMOD:
-    case K_SCRN: case K_ONOFF: case K_SYIN: case K_NTIN: case K_THRU: case K_MUTQ: case K_MOTN: case K_REST: case K_SCAT: case K_MODT:
+    case K_SCRN: case K_ONOFF: case K_SYIN: case K_NTIN: case K_THRU: case K_MUTQ: case K_REST: case K_SCAT: case K_MODT:
     case K_WBNK: case K_SIDM: case K_MSRC: case K_GRES: case K_LANE: case K_PROJ: case K_SSEL: case K_LOAD: case K_SLOAD:
     case K_SSAVE: case K_WIPE: case K_DEMO:
 #ifdef M2K_SPU
@@ -4040,7 +3977,7 @@ static void syn_picture(int busy)
     const mi_t *mi = &MI[m];
     int x = SX0 + tx_b(&F_S, SX0, 80, mi->cls, 1) + 8;
     lite_fit(x, 80, mi->style, 0, GX + 24 - x);              /* (short of the mark) */
-    big_value(VX, 104 - F_L.base, VW, model_of(mi), &F_L, 1000);
+    big_value(VX, 104 - F_L.base, VW, model_of(mi), &F_L);
     static const char *const ST[3] = {"PNCH", "METL", "PLST"};
     uint32_t age = ui.card_t ? ui.now - ui.card_t : 1000;
     for (int r = 0; r < 3; r++) {
@@ -4739,251 +4676,6 @@ static void param_page(void)
     foot();
 }
 
-/* ---- the splash (2.1 s, then the wipe into HOME, 0.4 s; a key, a button or a knob skips to the wipe). One surface of
- * MONO4K's own shapes in dithered 3D on ink, morphing the whole time, its height eased from each shape into the next
- * (no front, no cut): the wordmark's letters extruded over it, GND-SIN's dome, the wavefolds (DSTR's, folded more to
- * the right), the wave bank as a waterfall (a wave a row, rolling), and back to the letters' relief as the camera,
- * swinging the while, rises over it and the slab narrows to the logotype's band; the light turns with it. The relief
- * resolves into the wordmark, and the type comes in. Drawn front to back with a floating horizon (each pixel once), each strip lit by its slope, the light through the
- * Bayer matrix a byte at a time (T_BMASK). Integer only; about the heaviest page's cost a frame (host/m2k_draw.c) */
-static inline int logo_bit(const uint8_t *b, int x, int y) { return (b[y * ((LOGO_W + 7) >> 3) + (x >> 3)] >> (7 - (x & 7))) & 1; }
-
-/* t through [t0, t1] eased (3s^2 - 2s^3), Q8 */
-static int ease8(int t, int t0, int t1)
-{
-    int s = t <= t0 ? 0 : t >= t1 ? 256 : (t - t0) * 256 / (t1 - t0);
-    return (s * s * (768 - 2 * s)) >> 16;
-}
-
-/* the slab's shapes at (u, q) (Q8 px about its middle, q away from the viewer), Q8 px: 0 GND-SIN's dome (breathing),
- * 1 the wavefolds, 2 the wave bank, 3 the wordmark's relief, 4 the wordmark stretched three times over the slab's depth
- * (the opening). What the frame fixes (the breath, the travel) is in sp, with the shape going (a), the one coming (b)
- * and how far the surface has morphed from one to the other (w, 0..256, eased: everywhere at once) */
-typedef struct { uint8_t a, b; int32_t w, breath; uint32_t fph; int32_t wrow; } slab_t;
-
-static inline __attribute__((always_inline)) int32_t slab_shape(int k, int32_t u, int32_t q, const slab_t *sp)
-{
-    switch (k) {
-    case 0: {
-        int32_t a = 6400 - ((u >> 8) * (u >> 8) + (q >> 8) * (q >> 8));    /* (80 px) */
-        if (a <= 0) return 0;
-        int32_t b = (a * 41) >> 11;                                       /* (a / 50) */
-        return ((b * b) >> 7) * sp->breath;
-    }
-    case 1: {                                      /* a triangle sweeping across, folded more to the right */
-        uint32_t ph = (uint32_t)(u * 4 + q) * 140000u + sp->fph;
-        int32_t s = (int32_t)(ph >> 17);
-        s = 2 * ((s < 16384 ? s : 32767 - s) - 8192);                       /* +-16384 */
-        int32_t g = 300 + ((u + 30000) >> 7);      /* x1.2 at the left .. x2.0 at the right */
-        return fold16((s * g) >> 7) * 11 >> 7;
-    }
-    case 2: {                                      /* a wave every 8 px of depth, rolling in, each blended to the next */
-        int32_t r = (q >> 3) + sp->wrow;           /* Q8 rows of 8 px */
-        int w0 = (r >> 8) & 63, f = r & 255, i = ((((u >> 8) + 116) * 9) >> 3) & 255;
-        int32_t a = T_WAVES64[w0 * 256 + i], b = T_WAVES64[((w0 + 1) & 63) * 256 + i];
-        return (a + (((b - a) * f) >> 8)) * 16 >> 7;
-    }
-    default: {
-        int lx = (u >> 8) + LOGO_W / 2, ly = LOGO_H / 2 - 1 - (k == 4 ? (q >> 8) / 3 : q >> 8);
-        return lx >= 0 && lx < LOGO_W && ly >= 0 && ly < LOGO_H && logo_bit(LOGO_BITS, lx, ly) ? (k == 4 ? 18 : 14) * 256 : 0;
-    }
-    }
-}
-
-/* the height there: the two shapes' heights blended by the morph (one worked out where it is all of it) */
-static inline __attribute__((always_inline)) int32_t slab_h(int32_t u, int32_t q, const slab_t *sp)
-{
-    if (!sp->w) return slab_shape(sp->a, u, q, sp);
-    int32_t hb = slab_shape(sp->b, u, q, sp);
-    if (sp->w == 256) return hb;
-    int32_t ha = slab_shape(sp->a, u, q, sp);
-    return ha + (((hb - ha) * sp->w) >> 8);
-}
-
-/* rows y0..y1 of the column pair at x (even), lit l (0..64): paper where the Bayer matrix is under l, on the ink the
- * splash is drawn on (each pixel is drawn once: only the paper is set; under 4 the strip is ink, nothing to do); its
- * rows to y0 + n0 - 1 lit l0 instead (the waterfall's line on its strip, one pass) */
-static inline void slab_run(int x, int y0, int y1, int l, int n0, int l0)
-{
-    if (y1 > M2K_H - 1) y1 = M2K_H - 1;
-    if (y0 < 0) { n0 += y0; y0 = 0; }
-    if (y0 > y1) return;
-    const uint8_t pm = (uint8_t)(0xC0u >> (x & 7));
-    uint8_t *b = &fb[y0 * ROWB + (x >> 3)], *e = b + (y1 - y0 + 1) * ROWB;
-    int k = y0 & 7;
-    if (n0 > 0) {
-        const uint8_t *m = T_BMASK[CLAMP(l0, 0, 64)];
-        for (uint8_t *e0 = n0 < y1 - y0 + 1 ? b + n0 * ROWB : e; b < e0; b += ROWB, k = (k + 1) & 7) *b &= (uint8_t)~(m[k] & pm);
-    }
-    if (l < 4) return;
-    if (l >= 64) { for (; b < e; b += ROWB) *b &= (uint8_t)~pm; return; }
-    const uint8_t *m = T_BMASK[l];
-    for (; b < e; b += ROWB, k = (k + 1) & 7) *b &= (uint8_t)~(m[k] & pm);
-}
-
-/* the columns c where a + c d lies within +-lim (a row's u or q, Q8): [*lo, *hi] narrowed to them, exactly (the
- * samples are not tested again) */
-static void slab_span(int32_t a, int32_t d, int32_t lim, int *lo, int *hi)
-{
-    if (!d) { if (a < -lim || a > lim) *hi = -1; return; }
-    if (d < 0) { a = -a; d = -d; }                     /* (the same columns: -lim <= -a - c d <= lim) */
-    int32_t n0 = -lim - a, n1 = lim - a;               /* d c in [n0, n1] */
-    int32_t c0 = n0 >= 0 ? (n0 + d - 1) / d : -((-n0) / d), c1 = n1 >= 0 ? n1 / d : -((-n1 + d - 1) / d);
-    if (c0 > *lo) *lo = (int)c0;
-    if (c1 < *hi) *hi = (int)c1;
-}
-
-#ifndef MORPH_CUT
-#define MORPH_CUT 64                    /* (of 256: the rows a morph's middle gives up) */
-#endif
-static void slab(int t, int fade)
-{
-    /* the turn and the camera's elevation (Q14 sine and cosine): one swing, 30 degrees to -16 and home to 0 as it rises
-     * over the relief; the slab's half depth; the light's direction, turning with them */
-    int fold = ease8(t, 1150, 1700);
-    int yaw = (30 * 256 - 46 * ease8(t, 0, 1350)) * (256 - fold) >> 8;          /* Q8 degrees */
-    int elev = 38 * 256 + 6 * ease8(t, 0, 1150) + 46 * fold;
-    int la = ease8(t, 0, 1700);                                                 /* the light from the left, to the front */
-    const int LX = 20 - (8 * la >> 8), LZ = 8 + (10 * la >> 8);
-    uint32_t ay = (uint32_t)((int32_t)yaw * 46603), ae = (uint32_t)((int32_t)elev * 46603);   /* (2^32 / 360 / 256) */
-    int32_t sy = sinp(ay) >> 1, cy = sinp(ay + 0x40000000u) >> 1, se = sinp(ae) >> 1, ce = sinp(ae + 0x40000000u) >> 1;
-    const int32_t PU = 116 << 8, PQ = (116 << 8) - (98 << 8) * fold / 256;
-    slab_t sp;
-    /* the morphs: the wordmark, the waves, the dome, the folds, the wordmark again, each into the next from MS[k] to
-     * ME[k] ms (eased), a short hold between (the shapes keep moving: the waves' roll, the breath, the folds' travel) */
-    static const int16_t MS[4] = {120, 540, 920, 1300}, ME[4] = {440, 840, 1220, 1700};
-    static const uint8_t SHAPE[5] = {4, 2, 0, 1, 3};   /* (the waves and the folds never blended: the dearest pair) */
-    int k = 0;
-    while (k < 3 && t >= MS[k + 1]) k++;
-    sp.a = SHAPE[k];
-    sp.b = SHAPE[k + 1];
-    sp.w = ease8(t, MS[k], ME[k]);
-    if (sp.w < 12) sp.w = 0;                            /* (a morph's first and last 5 %: one shape, a sample cheaper) */
-    if (sp.w > 244) { sp.a = sp.b; sp.w = 0; }
-    const int ww = (sp.a == 2 ? 256 - sp.w : 0) + (sp.b == 2 && sp.a != 2 ? sp.w : 0);   /* the wave bank's share */
-    const int wv = ww > 128 ? (ww - 128) * 2 : 0;      /* its lines: only while it is most of the surface (they are dear
-                                                        * drawn down a tall dome) */
-    sp.breath = 72 + (sinp((uint32_t)t * 2900000u) >> 11);
-    sp.fph = 0u - (uint32_t)t * 7000000u;                               /* (unsigned: the phase wraps) */
-    sp.wrow = t << 2;                                                    /* (16 waves a second) */
-    /* the rows, front first: fewer as the slab narrows into the logotype's band (a pixel apart at the end), and a
-     * quarter fewer while a morph works out two shapes a sample (the FM-1's budget), eased in over its first 6 % */
-    const int act = sp.w ? CLAMP(12 * (sp.w < 128 ? sp.w : 256 - sp.w), 0, 256) : 0, nr0 = 24 + 14 * (PQ - (18 << 8)) / (98 << 8);   /* (act 0..256) */
-    const int NR = nr0 - ((nr0 * act * MORPH_CUT) >> 16), T = 12 * ce >> 14, yc = 128 - 8 * fold / 256;
-    uint8_t hz[M2K_W / 2];
-    int16_t hp[M2K_W / 2];
-    m_set(hz, 0xFF, sizeof hz);
-    for (int r = 0; r < NR; r++) {
-        int32_t z = -PQ + 2 * PQ * r / (NR - 1);                       /* Q8 */
-        int32_t k12 = (360 << 12) / (360 + ((z * ce) >> 22));          /* the perspective: 360 px off */
-        int32_t dx = (1 << 20) / k12;                                  /* Q8 plane px a screen px */
-        int32_t x0 = -120 * dx;
-        int32_t u0 = (x0 * cy - z * sy) >> 14, q0 = (x0 * sy + z * cy) >> 14;
-        int32_t du = (2 * dx * cy) >> 14, dq = (2 * dx * sy) >> 14;
-        int32_t zs = (z * se) >> 14;
-        int32_t rx = (1 << 16) / (2 * dx), rz = (1 << 16) / (2 * PQ / (NR - 1) + 1);
-        int lo = 0, hi = M2K_W / 2 - 1;
-        slab_span(u0, du, PU, &lo, &hi);
-        slab_span(q0, dq, PQ, &lo, &hi);
-        int32_t hl = 0, u = u0 + lo * du, q = q0 + lo * dq;
-        int in = 0, yl = 0x7FFF;
-        for (int c = lo; c <= hi; c++, u += du, q += dq) {
-            int32_t h = slab_h(u, q, &sp), hpc = hp[c], hlc = hl;
-            int y = yc - (int)(((zs + ((h * ce) >> 14)) * k12) >> 20), x = c * 2, first = hz[c] == 0xFF, was = in;
-            hl = h;
-            in = 1;
-            hp[c] = (int16_t)h;                                         /* (+-60 px, Q8: a halfword) */
-            int ly = yl == 0x7FFF ? y : yl;                             /* (the crest a column before) */
-            yl = y;
-            if (first) {                                                /* the slab's edge: its side, down T */
-                slab_run(x, y, y + T, (8 * fade) >> 8, 0, 0);
-                hz[c] = (uint8_t)CLAMP(y, 0, 239);
-                continue;
-            }
-            if (y >= hz[c]) continue;                                   /* behind what is drawn */
-            /* the slope across (rising to the right faces the light, from the left) and away (facing the viewer),
-             * through a soft knee (tanh: T_SAT); the waterfall's strips dark under their lit crests */
-            int32_t gx = was ? ((h - hlc) * rx) >> 8 : 0, gz = ((h - hpc) * rz) >> 8;
-            int32_t lt = (T_SAT[CLAMP(((gz * LZ + gx * LX) >> 7) + 128, 0, 256)] * 42) >> 15;   /* 42 tanh(x / 4096) */
-            int l = ((14 + lt) * (256 - ww * 7 / 8) >> 8) * fade >> 8, wl = (wv * fade) >> 10;   /* (the lines: 64 at full) */
-            if (wl) {                                                   /* the waterfall's lines, joined where seen */
-                if (ly < y) slab_run(x, ly, y - 1, wl, 0, 0);
-                slab_run(x, y, hz[c] - 1, l, (ly > y ? ly - y : 0) + 1, wl);
-            } else slab_run(x, y, hz[c] - 1, l, 0, 0);
-            hz[c] = (uint8_t)(y < 0 ? 0 : y);
-        }
-    }
-}
-
-/* the boot logotype resolved, white on ink: its outline paper, inside a Bayer dither from sparse to solid left to
- * right, drifting slowly (sines out of step); through the matrix at level `in` (another phase of it) over what is
- * there. A screen byte at a time: the logotype's 232 columns from x 4, half a byte off */
-static void wordmark(int t, int in)
-{
-    const int y0 = 120 - LOGO_H / 2, BPR = (LOGO_W + 7) >> 3;
-    uint8_t dm[ROWB];
-    for (int i = 0; i < ROWB; i++) {                                    /* the density about each byte's middle */
-        int x = CLAMP(8 * i, 0, LOGO_W - 1);
-        int32_t a = sinp((uint32_t)x * 41700000u + (uint32_t)t * 321000u) >> 8;
-        int32_t b2 = sinp((uint32_t)x * 11600000u - (uint32_t)t * 212000u) >> 8;
-        dm[i] = (uint8_t)CLAMP(26 + LOGO_DENS[x] * 5 / 8 + ((a * b2 * 7) >> 14), 0, 64);   /* (fuller, on ink) */
-    }
-    for (int y = 0; y < LOGO_H; y++) {
-        int sy = y0 + y;
-        const uint8_t *lb = LOGO_BITS + y * BPR, *le = LOGO_EDGE + y * BPR;
-        uint8_t *o = &fb[sy * ROWB];
-        const uint8_t inm = T_BMASK[in][(sy + 3) & 7];
-        for (int i = 0; i < ROWB; i++) {
-            unsigned bits = (((i ? lb[i - 1] : 0u) << 4) | (i < BPR ? lb[i] >> 4 : 0u)) & 0xFFu;
-            unsigned edge = (((i ? le[i - 1] : 0u) << 4) | (i < BPR ? le[i] >> 4 : 0u)) & 0xFFu;
-            uint8_t lit = (uint8_t)(bits & (edge | T_BMASK[dm[i]][sy & 7]));
-            o[i] = (uint8_t)((o[i] & ~inm) | (~lit & inm));
-        }
-    }
-}
-
-static void splash(int t)
-{
-    m_set(fb, 0xFF, sizeof fb);                                         /* ink */
-    int fade = ease8(t, 0, 320) * (256 - ease8(t, 1820, 1960)) >> 8;   /* (the relief fades as the wordmark comes) */
-    if (t < 1960) slab(t, fade);
-    if (t >= 1640) wordmark(t, ease8(t, 1640, 1880) >> 2);    /* (the relief dissolves into it: no cut) */
-    /* the type comes in */
-    if (t >= 1760) {
-        static const char sub[] = "SIX MONO MACHINES";
-        int n = CLAMP((t - 1760) / 14, 0, (int)sizeof sub - 1);
-        char o[24];
-        m_cpy(o, sub, (uint32_t)n);
-        o[n] = 0;
-        text(&F_S, 4, 120 + LOGO_H / 2 + 12, o, TX_PAPER, 2);
-    }
-    if (t >= 1880) {
-        text(&F_S, 4, 6, "FM-1", TX_PAPER, 0);
-        if (M2K_VER[0]) text_r(&F_S, 236, 6, "V" M2K_VER, TX_PAPER, 0);
-        text(&F_S, 4, 222, "MONO4K", TX_PAPER, 0);
-        text_r(&F_S, 236, 222, "6 X 64", TX_PAPER, 0);
-    }
-}
-
-/* out of the splash into HOME: a dithered front sweeps down and across (the old screen through the Bayer matrix as
- * it passes), the rows at the front slipping a byte; p 0..256 */
-static void wipe(int p)
-{
-    int front = -60 + p * 380 / 256;                                    /* along (x + 2 y) / 3 */
-    for (int y = 0; y < M2K_H; y++) {
-        const uint8_t *a = &fb_prev[y * ROWB], *b = &fb[y * ROWB];
-        uint8_t *o = &fb_out[y * ROWB];
-        int d = front - (2 * y) / 3, sl = 0;
-        if (d > -8 && d < 40 && (hash32((uint32_t)(y >> 2) * 7919u + (uint32_t)(p >> 5)) & 3u) == 0) sl = (y >> 2) & 1 ? 1 : -1;
-        for (int i = 0; i < ROWB; i++) {
-            int l = CLAMP((d - (8 * i + 4) / 3) * 2 + 32, 0, 64);
-            int j = CLAMP(i - sl, 0, ROWB - 1);
-            uint8_t m = T_BMASK[l][y & 7];
-            o[i] = (uint8_t)((b[i] & m) | (a[j] & ~m));
-        }
-    }
-}
-
 /* ---- the panels over the stage (the held layers, the button cards, the catalogue, the question, the clear's ring),
  * only where a layer covers the page: Elektron's title bar, solid with rounded ends, its title in paper from the left,
  * over a 1 px frame round the rest, cleared 2 px round; rows 16 apart from baseline P_B0, the keys' hints on the
@@ -5301,15 +4993,6 @@ static void overlays(void)
     hline(0, hgt, w, 1);
 }
 
-/* Drawing has finished. The inverted copy can live in the drawing buffer until the next frame. */
-
-static const uint8_t *present(void)
-{
-    if (store_.set[S_SCREEN] < 64) return fb_out;
-    for (int i = 0; i < M2K_FB_BYTES; i++) fb[i] = (uint8_t)~fb_out[i];
-    return fb;
-}
-
 void m2k_render_ui_tick(void);
 
 const uint8_t *m2k_frame(uint32_t ms)
@@ -5372,13 +5055,12 @@ const uint8_t *m2k_frame(uint32_t ms)
         else toast("PROJECT FULL", "NOT SAVED");
     }
 
-    uint32_t bt = ms - ui.boot_t0;
-    if (bt < ui.splash_end) {
-        splash((int)bt);
-        m_cpy(fb_out, fb, sizeof fb_out);
-        return present();
+    if (splash_on()) {
+        m_set(fb, 0xFF, sizeof fb);
+        blit(LOGO_BITS, LOGO_W, LOGO_H, (M2K_W - LOGO_W) / 2, (M2K_H - LOGO_H) / 2, 4);
+        return fb;
     }
-    if (!ui.splashed) { ui.splashed = 1; start_trans_any(WIPE_MS, 0); ui.trans_wipe = 1; }   /* out of the splash */
+    ui.splash_end = 0;    /* stay on the page when the millisecond clock wraps */
 
     cls();
     if (ui.page == PG_HOME) { header(); home(); }
@@ -5395,16 +5077,9 @@ const uint8_t *m2k_frame(uint32_t ms)
     ask_draw();
     overlays();
 
-    if (ui.in_trans) {
-        uint32_t a = ms - ui.trans_t;
-        if (a >= ui.trans_len) { ui.in_trans = 0; ui.trans_wipe = 0; m_cpy(fb_out, fb, sizeof fb_out); }
-        else if (ui.trans_wipe) wipe((int)(a * 256 / ui.trans_len));
-        else cyber((int)(a * 256 / ui.trans_len), ui.glitch_seed ^ ui.trans_t, ui.trans_down);
-    } else {
-        m_cpy(fb_out, fb, sizeof fb_out);
-    }
-    if (ui.glitch_t && ms - ui.glitch_t < 120) glitch(fb_out, ms - ui.glitch_t, ui.glitch_seed, ui.glitch_amt);
-    return present();
+    if (store_.set[S_SCREEN] >= 64)
+        for (int i = 0; i < M2K_FB_BYTES; i++) fb[i] = (uint8_t)~fb[i];
+    return fb;
 }
 
 const uint8_t *m2k_leds(void)

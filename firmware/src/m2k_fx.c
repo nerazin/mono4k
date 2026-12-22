@@ -1,23 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONO2K's effects. Each track has its own delay, as on the Monomachine (time in 1/64 notes, feedback, and a
- * base / width band in the loop); here it runs at half rate in 8-bit mu-law, which is the memory budget and the
- * colour. The bus is the lofi part: a reverb at 22 kHz (a feedback delay network, 0.3 to 24 s), a 4-bit ADPCM crunch
+/* Each track has its own delay with a variable line clock and a band in
+ * the feedback loop. The bus has a 22 kHz reverb, a 4-bit ADPCM crunch
  * and a drive into the soft clip; and PERFORM's effects over them while FX is held (the repeats from the glitch's
  * ring, the tape's wow). 1.5 cut the bus's HISS, TAPE and GLCH for the FM-1's time (the owner's: "the important are
  * ADPC, reverb, drive"): a pattern keeps their bytes, unheard. */
-
-static uint8_t mulaw_enc(int32_t x)
-{
-    int sign = 0;
-    if (x < 0) { sign = 0x80; x = -x; }
-    if (x > 32635) x = 32635;
-    x += 0x84;                         /* 0x84 .. 0x7FFF: the segment is the top bit's place over bit 7 */
-    int exp = x >= 0x800 ? 4 : 0;
-    if (x >= (0x200 << exp)) exp += 2;
-    if (x >= (0x100 << exp)) exp += 1;
-    int man = (x >> (exp + 3)) & 0x0F;
-    return (uint8_t)~(sign | (exp << 4) | man);
-}
 
 static uint32_t sps_q8 = 1411200;      /* samples per sixteenth, Q8; the sequencer sets it */
 
@@ -37,7 +23,7 @@ static void dub_end(void);
 /* the bus's record of a block (the render's, below: the bus plays a block behind the tracks) */
 typedef struct { uint8_t kd, dtim, dfb, dbas, dwid, pan, levl; } dl_par_t;
 typedef struct {
-    int32_t L[M2K_SUB], R[M2K_SUB], rs[M2K_SUB];   /* the tracks' sums */
+    int32_t L[M2K_SUB], R[M2K_SUB], rs[M2K_SUB];   /* the tracks' sums, rs in Q8 */
     int32_t dds[M2K_SUB];                          /* DUB's track's own send, its line run with the bus */
     dl_par_t dp;                                   /* and that line's settings as the block had them */
     uint32_t sps;                                  /* the tempo (sps_q8) */
@@ -53,29 +39,67 @@ static uint8_t dub_snap;               /* DUB's track + 1 as the block began: it
 static uint32_t bsps = 1411200;
 static uint8_t brun;
 
-/* one line's sample at a fractional position, Q8 of a line sample (unsigned: it wraps, after minutes) */
-static inline int32_t dl_read(const uint8_t *b, uint32_t mask, uint32_t pos)
+/* One sign, three exponent and eight fraction bits. Linear through
+ * +/-511, then double the step per octave up to 64. Each sample has an
+ * aligned byte for the fraction and shares a byte for sign and exponent.
+ * Index is local to the bank, both sizes are even. */
+static inline int32_t dl_get(const uint8_t *b, uint32_t n, uint32_t j)
 {
-    uint32_t j = pos >> 8;
-    int32_t f = (int32_t)(pos & 255);
-    return (T_MULAW[b[j & mask]] * (256 - f) + T_MULAW[b[(j + 1) & mask]] * f) >> 8;
+    unsigned h = b[n + j / 2] >> ((j & 1) * 4);
+    int32_t e = h & 7, a = b[j];
+    if (e) a = (256 + a) << (e - 1);
+    return h & 8 ? -a : a;
 }
 
-/* a line's sample, encoded. Under GATE (a feedback under unity's dead band: rounded to the nearest mu-law step, an
- * echo DFB / 64 as loud as the last can round back to it, a pass after a pass, for ever) it takes the step below
- * it instead, so a tail ends in silence */
-static inline uint8_t mulaw_line(int32_t x, int32_t gate)
+static inline void dl_put(uint8_t *b, uint32_t n, uint32_t j, int32_t x)
 {
-    uint8_t q = mulaw_enc(x);
-    int32_t a = x < 0 ? -x : x, d = T_MULAW[q];
-    if (a < gate && q != 0xFF && q != 0x7F && (d < 0 ? -d : d) >= a) q++;   /* (a code on is a step nearer silence) */
-    return q;
+    unsigned a = (unsigned)(x < 0 ? -x : x);
+    if (a > 32704) a = 32704;
+    unsigned e = 0;
+    if (a >= 256) {
+        e = 24u - (unsigned)__builtin_clz(a);
+        if (e > 1) {
+            a = (a + (1u << (e - 2))) >> (e - 1);
+            if (a == 512) a = 256, e++;
+        }
+    }
+    b[j] = (uint8_t)a;
+    uint8_t *hi = b + n + j / 2;
+    unsigned shift = (j & 1) * 4;
+    *hi = (uint8_t)((*hi & ~(15u << shift)) | ((e | (x < 0 ? 8u : 0u)) << shift));
+}
+
+static inline int32_t dl_read(const uint8_t *b, uint32_t n, uint32_t pos)
+{
+    uint32_t j = pos >> 8;
+    int32_t a = dl_get(b, n, j), f = (int32_t)(pos & 255);
+    if (!f) return a;
+    /* Cubic interpolation recovers some of the treble at slower speeds. */
+    uint32_t k = j + 1 == n ? 0 : j + 1;
+    int32_t y = dl_get(b, n, k);
+    int32_t u = dl_get(b, n, j ? j - 1 : n - 1);
+    int32_t v = dl_get(b, n, k + 1 == n ? 0 : k + 1);
+    int32_t d = 3 * (a - y) + v - u;
+    d = ((d * f) >> 8) + 2 * u - 5 * a + 4 * y - v;
+    d = ((d * f) >> 8) + y - u;
+    return sat16(a + ((d * f + 256) >> 9));
+}
+
+/* Restore the missing sample between half-rate reads with a cubic
+ * midpoint. The one half-rate sample of lookahead suppresses images near
+ * 22 kHz without darkening the first echo. History is per return. */
+static inline void fx_return(int32_t *out, int32_t *z, int32_t x, int shift)
+{
+    int32_t mid = 9 * (z[1] + z[2]) - z[0] - x;
+    out[0] += (mid + (8 << shift)) >> (4 + shift);
+    out[1] += (z[2] + ((1 << shift) >> 1)) >> shift;
+    z[0] = z[1]; z[1] = z[2]; z[2] = x;
 }
 
 /* the track's delay, after the Monomachine's (measured): DTIM in 256ths of a note plus 7.6 ms; the send |d| / 64
  * (format 17: the Monomachine's square, (d / 64)^2, left a third of the knob near silent), negative keeping the
  * source's side, positive ping-pong; feedback DFB / 64, unity at 64 and saturating above; the
- * echoes through a one-pole HP at DBAS and a one-pole LP at DBAS + DWID. The line runs at half rate in 8-bit mu-law;
+ * echoes through a one-pole HP at DBAS and a one-pole LP at DBAS + DWID. The line runs at half rate in 12-bit floating point;
  * a time longer than the line slows its clock instead, the echoes darker, as a tape or a BBD would. Ping-pong
  * keeps a sum and a difference line, each half the memory */
 /* a delay's settings as its track has them now */
@@ -112,25 +136,29 @@ static void delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub
     if (!p) { dl_par(ti, &now); p = &now; }          /* (a line asleep reads none) */
     int kd = p->kd, dual = dio ? 1 : t->dmode ? kd >= 64 : kd > 64;
     if (dual != t->dmode) {            /* the lines change their layout: start them empty */
-        m_set(t->dl, 0x7F, DL_LEN);
+        m_set(t->dl, 0, DL_BYTES);
+        m_set(t->dprev, 0, sizeof t->dprev);
         t->dmode = (uint8_t)dual;
-        t->dacc[0] = t->dacc[1] = t->dn = 0;
+        t->dw = t->dph = 0;
+        t->dacc[0] = t->dacc[1] = t->drem = 0;
         t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = 0;
         t->dhr[0] = t->dhr[1] = t->dlr[0] = t->dlr[1] = 0;
         t->dquiet = DL_LEN;
     }
     if (t->dcut == 1 && !dio) {        /* the CPU guard's cut faded out (m2k_guard): the line wiped, asleep */
-        m_set(t->dl, 0x7F, DL_LEN);
-        t->dacc[0] = t->dacc[1] = t->dn = 0;
-        t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = t->dprev[0] = t->dprev[1] = 0;
+        m_set(t->dl, 0, DL_BYTES);
+        m_set(t->dprev, 0, sizeof t->dprev);
+        t->dacc[0] = t->dacc[1] = t->drem = 0;
+        t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = 0;
         t->dhr[0] = t->dhr[1] = t->dlr[0] = t->dlr[1] = 0;
         t->dquiet = DL_LEN;
+        t->dph = 0;
         t->dcut = 0;
         t->dsleep = 1;
         mon.dly[ti] = 0;
         return;
     }
-    uint32_t n = dual ? DL_LEN / 2 : DL_LEN, mask = n - 1;
+    uint32_t n = dual ? DL_LEN / 2 : DL_LEN, stride = n * 3 / 2;
     /* nothing sent, every entry of the line written silent since, the filters settled: nothing to hear, nothing to
      * work out (most tracks, most of the time; the FM-1's time) */
     int quiet = t->dquiet >= n;
@@ -138,12 +166,15 @@ static void delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub
     if (quiet) {
         int32_t s = 0;
         for (int c = 0; c < 2; c++) {
-            int32_t v[4] = {t->dhp[c], t->dlp[c], t->dprev[c], t->dacc[c]};
+            int32_t v[4] = {t->dhp[c], t->dlp[c], t->dprev[c][2], t->dacc[c]};
             for (int k = 0; k < 4; k++) s |= v[k] > 3 || v[k] < -3;
         }
         if (!s) {
-            t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = t->dprev[0] = t->dprev[1] = t->dacc[0] = t->dacc[1] = 0;
+            t->dhp[0] = t->dhp[1] = t->dlp[0] = t->dlp[1] = t->dacc[0] = t->dacc[1] = 0;
             t->dhr[0] = t->dhr[1] = t->dlr[0] = t->dlr[1] = 0;
+            m_set(t->dprev, 0, sizeof t->dprev);
+            t->dph = 0;
+            t->drem = 0;
             mon.dly[ti] = 0;
             if (dio && !dub_on()) dub_end();
             t->dsleep = 1;
@@ -162,10 +193,12 @@ static void delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub
     uint32_t th = (uint32_t)t->dt_q8 >> 8, room = n - 4;
     uint32_t rate = th <= room ? 65536u : (room << 16) / th;                  /* the line's clock, Q16 */
     int32_t back = th <= room ? t->dt_q8 : (int32_t)(room << 8);               /* the delay in line samples, Q8 */
+    if (rate == 65536u && t->dph) {
+        /* Once back at full rate, read and write whole samples again. */
+        t->dph = 0;
+        t->dacc[0] = t->dacc[1] = 0;
+    }
     int dfb = dio ? DUB_FB : p->dfb;
-    /* mulaw_line's gate: the dead band of mu-law's first segment is 256 / (64 - DFB), the next ones' to 4 x that (DFB 62
-     * and 63, a band wide open, can still hold an echo a little over it) */
-    int32_t fb = dfb * 512, gate = dfb < 64 ? 1024 / (64 - dfb) : 0;
     int dbas = dio ? DUB_BAS : p->dbas;
     int32_t ahp = T_DLY_HP[dbas], alp = T_DLY_LP[CLAMP(dbas + (dio ? DUB_WID : p->dwid), 0, 127)];
     int pan = dio ? DUB_PAN : p->pan;
@@ -180,57 +213,65 @@ static void delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub
     uint8_t *b = t->dl;
     int32_t pk = 0;
     for (int i = 0; i < M2K_SUB; i += 2) {
-        int32_t x = (in[i] + in[i + 1]) >> 1;
+        /* Round once after downsampling. Carry only the input remainder:
+         * an echo below unity must be able to decay to digital silence. */
+        int32_t pair = in[i] + in[i + 1] + t->drem;
+        int32_t x = (pair + SEND_ONE) >> (SEND_FRAC + 1);
+        t->drem = pair - x * (2 * SEND_ONE);
         uint32_t pos = (t->dw << 8) + (t->dph >> 8) - (uint32_t)back;
+        if (pos >= (n << 8)) pos += n << 8;
         int32_t e[2];
         for (int c = 0; c <= dual; c++) {
             /* the one-poles carry their remainders (as zop_lp does): without, they stalled up to 252 off zero and the
              * delay never went quiet */
-            int32_t y = dl_read(b + c * n, mask, pos);
+            int32_t y = dl_read(b + c * stride, n, pos);
             int32_t q = (y - t->dhp[c]) * ahp + t->dhr[c];
             t->dhp[c] += q >> 15;
             t->dhr[c] = q & 32767;
-            q = (y - t->dhp[c] - t->dlp[c]) * alp + t->dlr[c];
-            t->dlp[c] += q >> 15;
-            t->dlr[c] = q & 32767;
+            int64_t lp = mul_sh(y - t->dhp[c] - t->dlp[c], alp, 0) + t->dlr[c];
+            t->dlp[c] += (int32_t)(lp >> 15);
+            t->dlr[c] = (int32_t)lp & 32767;
             e[c] = t->dlp[c];
         }
-        int32_t l, r;
+        int32_t l, r, put[2];
         if (dual) {                    /* sum and difference: the echo crosses sides on every pass */
-            /* the echo comes off its filters past 16 bits and DFB runs to 1.75: its product takes 64 bits */
-            uint64_t ef = mul2_q15(fb, e[0], e[1]);
-            t->dacc[0] += ((x * (gl + gr)) >> 15) + (int32_t)ef;
-            t->dacc[1] += ((x * (gl - gr)) >> 15) - (int32_t)(ef >> 32);
+            /* Truncate the feedback toward zero on both signs. A negative
+             * one-count echo must decay too. The filtered 16-bit line by
+             * DFB (0..127) fits in a word. DUB can send a full bus. */
+            uint64_t lr = mul2_q15(x, gl + gr, gl - gr);
+            put[0] = (int32_t)lr + (e[0] * dfb) / 64;
+            put[1] = (int32_t)(lr >> 32) - (e[1] * dfb) / 64;
             l = (e[0] - e[1]) >> 1;
             r = (e[0] + e[1]) >> 1;
         } else {
-            t->dacc[0] += x + (int32_t)mul_sh(e[0], fb, 15);
+            put[0] = x + (e[0] * dfb) / 64;
             l = (e[0] * gl) >> 15;
             r = (e[0] * gr) >> 15;
         }
-        t->dn++;
+        /* Long times run the line more slowly. Split an input across the
+         * tick by its actual overlap. Averaging whole samples in alternating
+         * groups of one and two modulated the pitch of a steady note. */
+        int32_t ph = (int32_t)(t->dph >> 8);
         t->dph += rate;
-        if (t->dph >= 65536u) {        /* the clock ticks: the inputs since the last tick, averaged, go in */
+        if (t->dph >= 65536u) {
             t->dph -= 65536u;
             int loud = 0;
             for (int c = 0; c <= dual; c++) {
-                uint8_t q = mulaw_line(t->dacc[c] / t->dn, gate);
-                b[c * n + (t->dw & mask)] = q;
-                loud |= q != 0xFF && q != 0x7F;           /* mu-law's two silences */
+                int32_t q = (t->dacc[c] + put[c] * (256 - ph) + 128) >> 8;
+                dl_put(b + c * stride, n, t->dw, q);
+                loud |= q;
+                t->dacc[c] = put[c] * (int32_t)(t->dph >> 8);
             }
             t->dquiet = loud ? 0 : t->dquiet < 0x40000000u ? t->dquiet + 1 : t->dquiet;
-            t->dw++;
-            t->dacc[0] = t->dacc[1] = t->dn = 0;
+            if (++t->dw == n) t->dw = 0;
+        } else {
+            for (int c = 0; c <= dual; c++) t->dacc[c] += put[c] * ((int32_t)(t->dph >> 8) - ph);
         }
         l = (l * lev) >> 15;
         r = (r * lev) >> 15;
         lev += dlev;
-        L[i] += (t->dprev[0] + l) >> 1;
-        R[i] += (t->dprev[1] + r) >> 1;
-        L[i + 1] += l;
-        R[i + 1] += r;
-        t->dprev[0] = l;
-        t->dprev[1] = r;
+        fx_return(L + i, t->dprev[0], l, 0);
+        fx_return(R + i, t->dprev[1], r, 0);
         int32_t a = (l < 0 ? -l : l) + (r < 0 ? -r : r);
         if (a > pk) pk = a;
     }
@@ -249,7 +290,7 @@ static void delay_block(int ti, const int32_t *restrict in, int32_t *restrict L,
 
 #define GL_LEN 16384u
 static int16_t gl_buf[GL_LEN][2] POOL;
-static int16_t tp_buf[2048][2] LOW_BUF;
+static int16_t tp_buf[2048][2];     /* space freed by the two transition frames */
 /* the reverb's four lines at their whole size (22 kHz: 31 .. 47 ms, primes) and its two input diffusers, all in one
  * ring with one write place: each sits its longest (and the sample read past it) behind the next, so none reaches
  * another's, and none needs a wrap of its own */
@@ -257,15 +298,24 @@ static const uint16_t RV_LEN[4] = {683, 797, 907, 1031}, RD_LEN[2] = {149, 211};
 #define RV_N 4096u
 static const uint16_t RV_AT[6] = {685, 685 + 799, 685 + 799 + 909, 685 + 799 + 909 + 1033,
                                   685 + 799 + 909 + 1033 + 151, 685 + 799 + 909 + 1033 + 151 + 213};   /* (3790) */
-static int16_t rv_buf[RV_N] LOW_BUF;
+/* Keep the send's fractions all the way around the feedback loop. With 16-bit
+ * lines a single mixer count fed back through the diffusers became audible hiss.
+ * The former tape buffer in low RAM supplies the extra 8 KiB. */
+static int32_t rv_buf[RV_N] LOW_BUF;
+static inline int32_t rv_clip(int32_t x) { return CLAMP(x, -32767 * SEND_ONE, 32767 * SEND_ONE); }
+
+static inline int32_t rv_mul(int32_t a, int32_t b)
+{
+    return ((int32_t)mul_sh(a, b, 14) + 1) >> 1;
+}
+
 static const int8_t ADPCM_IDX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
 
 static struct {
     /* reverb */
     uint32_t rw;                       /* the ring's write place */
-    int32_t rlp[4], rlr[4];            /* the lines' damping and its remainders */
-    int32_t rq[4], rdq[2], rrq[2];     /* the lines', the diffusers' and the swing's remainders */
-    int32_t rbw, rbr;                  /* the input's top, and its remainder */
+    int32_t rlp[4], rbw;             /* damping and input low-pass, Q8 */
+    int32_t rdq[2];                   /* fractional carry for the two diffusers */
     int32_t rgo;                       /* its level out, Q12: T_RV_GO's, glided */
     /* DUB: the track whose line it has + 1 (0 none), its send now (Q15), the mix it sends for the next block and its
      * echoes this one */
@@ -277,7 +327,7 @@ static struct {
     int32_t sh_snd;
     uint32_t sh_ph, sh_q;
     int32_t sh_hp;                     /* its high-pass's low part */
-    int32_t rv_l, rv_r;                /* the last output, for the half-rate's in-between */
+    int32_t rv_out[2][3];              /* half-rate output history */
     uint32_t rsz;                      /* the room's size now, Q12 (it glides to DCAY's) */
     uint32_t rmph;                     /* the swing's phase */
     uint8_t rv_v, rv_d, rsleep;        /* DCAY and DAMP the coefficients were worked out for, rv_s the room */
@@ -922,10 +972,9 @@ static void rv_clear(void)
 {
     m_set(rv_buf, 0, sizeof rv_buf);
     m_set(bus.rlp, 0, sizeof bus.rlp);
-    m_set(bus.rlr, 0, sizeof bus.rlr);
-    m_set(bus.rq, 0, sizeof bus.rq);
-    bus.rdq[0] = bus.rdq[1] = bus.rrq[0] = bus.rrq[1] = 0;
-    bus.rbw = bus.rbr = bus.rv_l = bus.rv_r = 0;
+    bus.rdq[0] = bus.rdq[1] = 0;
+    bus.rbw = 0;
+    m_set(bus.rv_out, 0, sizeof bus.rv_out);
     bus.rquiet = 0;
 }
 
@@ -944,31 +993,31 @@ static inline __attribute__((always_inline)) void rv_run(const int32_t *rsend, i
                                                          int32_t shim)
 {
     int32_t xin[M2K_SUB / 2], ol[M2K_SUB / 2], orr[M2K_SUB / 2];
-    int16_t *b = rv_buf;
+    int32_t *b = rv_buf;
     const uint32_t M = RV_N - 1;
     uint32_t w0 = bus.rw;
     {
-        int32_t gi = T_RV_GI[v], bw = T_RV_BW[damp], rbw = bus.rbw, rbr = bus.rbr, dq0 = bus.rdq[0], dq1 = bus.rdq[1];
+        int32_t gi = T_RV_GI[v], bw = T_RV_BW[damp], rbw = bus.rbw, dq0 = bus.rdq[0], dq1 = bus.rdq[1];
         uint32_t w = w0;
         for (int k = 0; k < M2K_SUB / 2; k++, w++) {
-            int32_t x = (((rsend[2 * k] + rsend[2 * k + 1]) >> 3) * gi) >> 15;   /* (six tracks' sends at most: < 2^16) */
-            if (bw < 32767) {                             /* the input's top, its remainder carried */
-                int32_t q = (x - rbw) * bw + rbr;
-                rbw += q >> 15;
-                rbr = q & 32767;
+            /* Average the pair and leave 12 dB of headroom for the room.
+             * For the allpasses 0.625 is exactly 5/8. Carry the three bits in
+             * their feedback so that a final single step always decays. */
+            int32_t x = rv_mul((rsend[2 * k] + rsend[2 * k + 1] + 4) >> 3, gi);
+            if (bw < 32767) {
+                rbw += rv_mul(x - rbw, bw);
                 x = rbw;
             }
-            /* two allpasses smear the attack */
-            int32_t d = b[(RV_AT[4] - RD_LEN[0] + w) & M], p = d * 20480 + dq0, u = sat16(x + (p >> 15));
-            dq0 = p & 32767;
-            b[(RV_AT[4] + w) & M] = (int16_t)u;
-            x = d - ((u * 20480 + 16384) >> 15);
-            d = b[(RV_AT[5] - RD_LEN[1] + w) & M]; p = d * 20480 + dq1; u = sat16(x + (p >> 15));
-            dq1 = p & 32767;
-            b[(RV_AT[5] + w) & M] = (int16_t)u;
-            xin[k] = d - ((u * 20480 + 16384) >> 15);
+            int32_t d = b[(RV_AT[4] - RD_LEN[0] + w) & M], p = d * 5 + dq0, u = rv_clip(x + (p >> 3));
+            dq0 = p & 7;
+            b[(RV_AT[4] + w) & M] = u;
+            x = d - ((u * 5 + 4) >> 3);
+            d = b[(RV_AT[5] - RD_LEN[1] + w) & M]; p = d * 5 + dq1; u = rv_clip(x + (p >> 3));
+            dq1 = p & 7;
+            b[(RV_AT[5] + w) & M] = u;
+            xin[k] = d - ((u * 5 + 4) >> 3);
         }
-        bus.rbw = rbw; bus.rbr = rbr; bus.rdq[0] = dq0; bus.rdq[1] = dq1;
+        bus.rbw = rbw; bus.rdq[0] = dq0; bus.rdq[1] = dq1;
     }
     {
         uint32_t rd[4];
@@ -981,29 +1030,27 @@ static inline __attribute__((always_inline)) void rv_run(const int32_t *rsend, i
         }
         int32_t a = bus.ra, h = bus.rgh;
         int32_t lp0 = bus.rlp[0], lp1 = bus.rlp[1], lp2 = bus.rlp[2], lp3 = bus.rlp[3];
-        int32_t lr0 = bus.rlr[0], lr1 = bus.rlr[1], lr2 = bus.rlr[2], lr3 = bus.rlr[3];
-        int32_t q0 = bus.rq[0], q1 = bus.rq[1], q2 = bus.rq[2], q3 = bus.rq[3], rr0 = bus.rrq[0], rr1 = bus.rrq[1];
         uint32_t sph = bus.sh_ph;
         int32_t shp = bus.sh_hp;
         uint32_t w = w0;
-#define RV_RD(c) (glide ? b[(rd[c] + w) & M] + (((b[(rd[c] + w - 1) & M] - b[(rd[c] + w) & M]) * fr[c] + 128) >> 8) \
+#define RV_RD(c) (glide ? b[(rd[c] + w) & M] + ((((b[(rd[c] + w - 1) & M] - b[(rd[c] + w) & M]) >> 1) * fr[c] + 64) >> 7) \
                         : b[(rd[c] + w) & M])
-#define RV_LP(s, lp, lr) do { int32_t q_ = ((s) - lp) * a + lr; lp += q_ >> 15; lr = q_ & 32767; } while (0)
+        /* Drop one low bit of the difference on a gliding read to keep
+         * even opposite 24-bit peaks times 255 in one signed word. Pair
+         * products at twice the gain to round instead of truncating. */
         for (int k = 0; k < M2K_SUB / 2; k++, w++) {
             int32_t s0 = RV_RD(0), s1 = RV_RD(1), s2 = RV_RD(2), s3 = RV_RD(3);
-            RV_LP(s0, lp0, lr0);                          /* (|s - lp| < 2^16) */
-            RV_LP(s1, lp1, lr1);
-            RV_LP(s2, lp2, lr2);
-            RV_LP(s3, lp3, lr3);
-            /* (the angle under 0.2 rad: each sum under 2^31) */
-            int32_t p1 = rc_ * lp1 - rs_ * lp3 + rr0, p3 = rs_ * lp1 + rc_ * lp3 + rr1;
-            rr0 = p1 & 32767;
-            rr1 = p3 & 32767;
-            int32_t y1 = p1 >> 15, y3 = p3 >> 15;
+            uint64_t l01 = mul2_q15(2 * a, s0 - lp0, s1 - lp1);
+            uint64_t l23 = mul2_q15(2 * a, s2 - lp2, s3 - lp3);
+            lp0 += ((int32_t)l01 + 1) >> 1;
+            lp1 += ((int32_t)(l01 >> 32) + 1) >> 1;
+            lp2 += ((int32_t)l23 + 1) >> 1;
+            lp3 += ((int32_t)(l23 >> 32) + 1) >> 1;
+            int32_t y1 = (int32_t)((dot(rc_, lp1, -rs_, lp3) + 16384) >> 15);
+            int32_t y3 = (int32_t)((dot(rs_, lp1, rc_, lp3) + 16384) >> 15);
             int32_t s01 = lp0 + y1, d01 = lp0 - y1, s23 = lp2 + y3, d23 = lp2 - y3;
-            /* the matrix's rows (< 2^17) by the gain / 2 (under 2^14), each with its remainder */
-            int32_t f0 = (s01 + s23) * h + q0, f1 = (d01 + d23) * h + q1, f2 = (s01 - s23) * h + q2, f3 = (d01 - d23) * h + q3;
-            q0 = f0 & 32767; q1 = f1 & 32767; q2 = f2 & 32767; q3 = f3 & 32767;
+            uint64_t f01 = mul2_q15(2 * h, s01 + s23, d01 + d23);
+            uint64_t f23 = mul2_q15(2 * h, s01 - s23, d01 - d23);
             int32_t x = xin[k];
             if (shim) {                                   /* SHIMMER: the longest line an octave up, back in */
                 int32_t s = 0;
@@ -1011,50 +1058,44 @@ static inline __attribute__((always_inline)) void rv_run(const int32_t *rsend, i
                     uint32_t ph = sph + t * (SH_G / 3), j = RV_AT[3] + w - 1 - 3 - SH_G + ph;
                     if (ph >= SH_G) ph -= SH_G, j -= SH_G;
                     int32_t sn = sinp(ph * (0x80000000u / SH_G)), wn = (sn * sn) >> 15;
-                    s += (((b[(j - 1) & M] + 2 * b[j & M] + b[(j + 1) & M]) >> 2) * wn) >> 15;   /* ([1 2 1]: no fold) */
+                    s += rv_mul((b[(j - 1) & M] + 2 * b[j & M] + b[(j + 1) & M]) >> 2, wn);   /* ([1 2 1]: no fold) */
                 }
                 sph = sph + 1 >= SH_G ? 0 : sph + 1;
                 /* a high-pass at 240 Hz first: an octave of the bass's, the taps agreeing, would feed the lines back
                  * more than they lose a pass (DC's stays DC) and grow without end */
-                shp += ((s - shp) * 2190) >> 15;
-                x += ((s - shp) * shim) >> 15;            /* (|s| < 1.5 x 2^15) */
+                shp += rv_mul(s - shp, 2190);
+                x += rv_mul(s - shp, shim);
             }
-            b[(RV_AT[0] + w) & M] = (int16_t)sat16(x + (f0 >> 15));
-            b[(RV_AT[1] + w) & M] = (int16_t)sat16((f1 >> 15) - x);
-            b[(RV_AT[2] + w) & M] = (int16_t)sat16(x + (f2 >> 15));
-            b[(RV_AT[3] + w) & M] = (int16_t)sat16((f3 >> 15) - x);
+            b[(RV_AT[0] + w) & M] = rv_clip((((int32_t)f01 + 1) >> 1) + x);
+            b[(RV_AT[1] + w) & M] = rv_clip((((int32_t)(f01 >> 32) + 1) >> 1) - x);
+            b[(RV_AT[2] + w) & M] = rv_clip((((int32_t)f23 + 1) >> 1) + x);
+            b[(RV_AT[3] + w) & M] = rv_clip((((int32_t)(f23 >> 32) + 1) >> 1) - x);
             /* out before the damping: each pass darker than the last, the first as it came in */
             ol[k] = s0 + s2;
             orr[k] = -s1 - s3;
         }
 #undef RV_RD
-#undef RV_LP
         bus.rw = w;
         bus.rlp[0] = lp0; bus.rlp[1] = lp1; bus.rlp[2] = lp2; bus.rlp[3] = lp3;
-        bus.rlr[0] = lr0; bus.rlr[1] = lr1; bus.rlr[2] = lr2; bus.rlr[3] = lr3;
-        bus.rq[0] = q0; bus.rq[1] = q1; bus.rq[2] = q2; bus.rq[3] = q3;
-        bus.rrq[0] = rr0; bus.rrq[1] = rr1;
         bus.sh_ph = sph;
         bus.sh_hp = shp;
     }
     {
-        int32_t go = bus.rgo, pl = bus.rv_l, pr = bus.rv_r;     /* (T_RV_GO[v], glided) */
+        int32_t go = bus.rgo;     /* (T_RV_GO[v], glided) */
         if (fade < 32767) go = (go * fade) >> 15;         /* (go < 2^15) */
         for (int k = 0; k < M2K_SUB / 2; k++) {
-            int32_t l = (ol[k] * go) >> 12, r = (orr[k] * go) >> 12;           /* (|ol| < 2^16) */
-            L[2 * k] += (pl + l) >> 1; R[2 * k] += (pr + r) >> 1;            /* the half rate's in-between */
-            L[2 * k + 1] += l; R[2 * k + 1] += r;
-            pl = l;
-            pr = r;
+            uint64_t lr = mul2_q15(go * 8, ol[k], orr[k]);
+            int32_t l = (int32_t)lr, r = (int32_t)(lr >> 32);
+            fx_return(L + 2 * k, bus.rv_out[0], l, SEND_FRAC);
+            fx_return(R + 2 * k, bus.rv_out[1], r, SEND_FRAC);
         }
-        bus.rv_l = pl; bus.rv_r = pr;
     }
 }
 
 /* the reverb at half rate: four lines through a Hadamard matrix (each feeds all: dense soon, smooth long), damped,
- * two of them turned into each other by a swaying angle. Every recursive product carries its remainder (a tail
- * decays at its rate to the last step, not faster, and holds no DC); once the input and the lines stay within a step
- * for a whole pass it empties and sleeps. Turned to 0 its tail fades in 6 ms */
+ * two of them turned into each other by a swaying angle. The matrix rounds at 1/256 of a mixer
+ * count. Once the input stops and every line stays below the output resolution
+ * for a pass, clear the residual state. DCAY 0 fades the return over 6 ms. */
 static void reverb_block(int verb, int damp, const int32_t *rsend, int32_t *L, int32_t *R, int32_t shim)
 {
     int v = verb ? verb : bus.rv_v;
@@ -1086,7 +1127,7 @@ static void reverb_block(int verb, int damp, const int32_t *rsend, int32_t *L, i
     else if (bus.rsz == tgt) rv_run(rsend, L, R, v, damp, fade, sinp(ang), sinp(ang + 0x40000000u), 0, 0);
     else rv_run(rsend, L, R, v, damp, fade, sinp(ang), sinp(ang + 0x40000000u), 1, 0);
     int32_t big = 0;
-    for (int c = 0; c < 4; c++) big |= bus.rlp[c] > 1 || bus.rlp[c] < -1;
+    for (int c = 0; c < 4; c++) big |= bus.rlp[c] > SEND_ONE / 8 || bus.rlp[c] < -SEND_ONE / 8;
     /* quiet: nothing in, the lines within a step, a whole pass of the longest */
     bus.rquiet = in || big ? 0 : bus.rquiet + M2K_SUB / 2;   /* (the lines looked at once a block) */
     if (bus.rquiet > RV_LEN[3] + 2u && verb) { rv_clear(); bus.rsleep = 1; }
@@ -1301,7 +1342,7 @@ static void bus_block(brec_t *b, int16_t *out)
         bus.dub_snd = perf.on[PF_DUB] ? (s0 + 1024 > 32767 ? 32767 : s0 + 1024) : (s0 > 1024 ? s0 - 1024 : 0);
         for (int i = 0; i < M2K_SUB; i++) {               /* ((L + R) / 4 under 2^16, x s / 2) */
             int32_t s = s0 + (((bus.dub_snd - s0) * (i + 1)) >> 4);
-            bus.dub_io[0][i] = (((L[i] + R[i]) >> 2) * (s >> 1)) >> 13;
+            bus.dub_io[0][i] = (int32_t)mul_sh((L[i] + R[i]) >> 2, s >> 1, 13 - SEND_FRAC);
             L[i] += bus.dub_io[1][i];
             R[i] += bus.dub_io[2][i];
             bus.dub_io[1][i] = bus.dub_io[2][i] = 0;
@@ -1319,7 +1360,7 @@ static void bus_block(brec_t *b, int16_t *out)
         bus.sh_snd = perf.on[PF_SHIM] ? (s0 + 1024 > 32767 ? 32767 : s0 + 1024) : (s0 > 1024 ? s0 - 1024 : 0);
         for (int i = 0; i < M2K_SUB; i++) {               /* (a quarter of the mix: (L + R) / 4 under 2^16, x s / 2) */
             int32_t s = s0 + (((bus.sh_snd - s0) * (i + 1)) >> 4);
-            rs2[i] = rsend[i] + ((((L[i] + R[i]) >> 2) * (s >> 1)) >> 15);
+            rs2[i] = rsend[i] + (int32_t)mul_sh((L[i] + R[i]) >> 2, s >> 1, 15 - SEND_FRAC);
         }
         rs = rs2;
         if (verb < SH_V) verb = SH_V;
@@ -1331,7 +1372,9 @@ static void bus_block(brec_t *b, int16_t *out)
      * (m2k_spu.c); the FDN then rests (DCAY 0's fade), or plays SHIMMER's wash alone on SHIMMER's send. Type 0, the
      * FDN: none of this runs past the chip's first test (at rest), the FDN's path as ever */
     const int rvty = (g[G_RVTY] * (SRV_N + 1)) >> 7;
-    spu_rv_block(rvty, g[G_VERB], g[G_DAMP], bsps, rsend, L, R);
+    int32_t spu_in[M2K_SUB];
+    for (int i = 0; i < M2K_SUB; i++) spu_in[i] = (rsend[i] + SEND_ONE / 2) >> SEND_FRAC;
+    spu_rv_block(rvty, g[G_VERB], g[G_DAMP], bsps, spu_in, L, R);
     if (rvty) {
         if (!bus.sh_on) verb = 0;
         else for (int i = 0; i < M2K_SUB; i++) rs2[i] -= rsend[i];

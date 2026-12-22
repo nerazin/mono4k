@@ -29,7 +29,7 @@ SECTIONS
         *(.text.m4k_pairs .text.m_cpy .text.mulu_hi .text.mul2_q15 .text.mul_sh .text.dot_x4
           .text.mm_mpy .text.mm_mpysu .text.mm_mac2 .text.mm_ch_read .text.mm_ch_mix .text.mm_curve
           .text.mm_pair .text.mm_resonator .text.mm_channel .text.mm_filter
-          .text.m2k_render .text.par_channel .text.par_ready .text.par_publish .text.par_end)
+          .text.m2k_render .text.par_channel .text.par_ready .text.par_end)
         . = ALIGN(4); _rt_end = .;
     } > HOT
     .text : { KEEP(*(.text.crt0)) *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP

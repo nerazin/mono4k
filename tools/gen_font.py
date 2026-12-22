@@ -232,29 +232,15 @@ def main():
         print("%s: mono2k-font x%d, capitals %d, line %d, %d bytes" % (name, z, cap * z, h, len(bits)))
 
     # the logotype: the brand's (web/panel.js, LOGO), 232 px wide, rasterized from its paths (each its own fill rule,
-    # sampled 4 x 4 a pixel). LOGO_BITS its fill, LOGO_EDGE its outline (a fill pixel with an empty neighbour), as the
-    # web's hero draws it: the outline solid, the inside dithered
+    # sampled 4 x 4 a pixel). The boot screen uses the solid fill.
     on = logo_mask(232)
     lw, lh = on.size
-    edge = Image.new("1", (lw, lh), 0)
-    for y in range(lh):
-        for x in range(lw):
-            if on.getpixel((x, y)) and any(not (0 <= x + dx < lw and 0 <= y + dy < lh) or not on.getpixel((x + dx, y + dy))
-                                           for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
-                edge.putpixel((x, y), 1)
-    lb, eb = pack(on), pack(edge)
+    lb = pack(on)
     lines.append("#define LOGO_W %d\n#define LOGO_H %d\nstatic const uint8_t LOGO_BITS[%d] = {\n" % (lw, lh, len(lb)))
     for j in range(0, len(lb), 24):
         lines.append("    " + ",".join("0x%02x" % b for b in lb[j:j + 24]) + ",\n")
-    lines.append("};\nstatic const uint8_t LOGO_EDGE[%d] = {\n" % len(eb))
-    for j in range(0, len(eb), 24):
-        lines.append("    " + ",".join("0x%02x" % b for b in eb[j:j + 24]) + ",\n")
     lines.append("};\n")
-    # the dither's density per column, sparse to solid left to right (the hero's 0.14 + 0.86 u^1.3), of 64
-    dens = [round((0.14 + 0.86 * (x / lw) ** 1.3) * 64) for x in range(lw)]
-    lines.append("static const uint8_t LOGO_DENS[%d] = {%s};\n" % (lw, ",".join(str(v) for v in dens)))
     previews.append(on)
-    previews.append(edge)
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:
