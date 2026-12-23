@@ -185,8 +185,10 @@ static struct {
 /* the machine each track renders this block: its own, a POLY voice its lead's (the sequencer's, every block: the
  * tracks read it as they read the pattern's before, so their code is the same) */
 static uint8_t rmach[M2K_TRACKS];
-#define MOD_LEN 1024u                  /* 23 ms: room for the chorus' sweep */
-static int16_t mod_mem[M2K_TRACKS][MOD_LEN] POOL;
+/* The longest tap is 309 + (32767 * 127 * 441 >> 14) / 256,
+ * strictly below 747 samples. Keep a full block of margin. */
+#define MOD_LEN 768u
+static int16_t mod_mem[M2K_TRACKS][MOD_LEN];
 /* A track can have either SWAV-ENS or FX-CHORUS. T1 has no neighbour and needs only ENS.
  * Two of the other tracks use the free space in app.ld on either side of the main RAM banks.
  * ENS clears on assignment, FX-CHORUS writes one full turn before reading. */
@@ -208,6 +210,19 @@ static int32_t mml[M2K_TRACKS][M2K_SUB], mmr[M2K_TRACKS][M2K_SUB];
 static int32_t tpan[M2K_TRACKS];              /* each track's PAN as its last block took it (Q8): FX-RING hears the track
                                                * before panned, as the Monomachine's does (the track's own block sets it:
                                                * the same on one core and two) */
+/* Connections that cross the two halves of a pipelined chain. While
+ * the worker advances the prefix, the suffix reads this block's copy.
+ * RING can also hear back two tracks via EXT. */
+static struct {
+    int16_t pre[2][M2K_SUB], post[M2K_SUB], side[M2K_SUB];
+    int32_t pan;
+    int active;                       /* first track in the suffix, or 0 */
+} bridge;
+
+static inline int32_t fx_pan(int ti)
+{
+    return ti && ti == bridge.active ? bridge.pan : ti ? tpan[ti - 1] : 64 * 256;
+}
 static inline int mm_machine(int m)
 {
     return m == M_SID || m == M_GSIN || m == M_GNOI || m == M_FMS || m == M_FMD || m == M_FMP || m == M_SAW || m == M_PUL || m == M_ENS ||
@@ -474,18 +489,28 @@ MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
     }
     int32_t ctl[8], in[2][M2K_SUB], y[2][M2K_SUB];
     for (int k = 0; k < 8; k++) ctl[k] = P8(t, P_SYN + k) << 8;
-    const int32_t sp = ti ? tpan[ti - 1] : 64 * 256;
+    const int32_t sp = fx_pan(ti);
     const int alike = m != M_FXC && sp == 64 * 256;
     const int pp = mm_sat(mm_shl(mm_mpy(0x408e05, sp << 8), 1)) >> 12;
-    int32_t gr = MM_SINE[pp & 0x1fff], gl = MM_SINE[(pp + 0x801) & 0x1fff];
+    int32_t gr = mm_wave[pp & 0x1fff], gl = mm_wave[(pp + 0x801) & 0x1fff];
     if (alike) gl = gr = (gl + gr) >> 1;
-    const int16_t *src = ti ? (m == M_FXR ? tvol[ti - 1] : tout[ti - 1]) : 0;
+    const int cross = ti && ti == bridge.active;
+    const int16_t *src = cross ? (m == M_FXR ? bridge.post : bridge.pre[1]) :
+                         ti ? (m == M_FXR ? tvol[ti - 1] : tout[ti - 1]) : 0;
+    const int16_t *sd = cross ? bridge.side : ti ? tside[ti - 1] : 0;
+#ifdef M2K_PI32_DSP
+    extern void m4k_input(const int16_t *, const int16_t *, const int32_t *, int32_t (*)[M2K_SUB]);
+    const int32_t pan[] = {gl, gr, alike};
+    if (src) m4k_input(src, m == M_FXC ? sd : 0, pan, in);
+    else m_set(in, 0, sizeof in);
+#else
     for (int i = 0; i < M2K_SUB; i++) {
         const int32_t v = src ? src[i] : 0;
-        const int32_t side = m == M_FXC ? tside[ti - 1][i] : 0;
+        const int32_t side = m == M_FXC ? sd[i] : 0;
         in[0][i] = mm_sat(mm_mpy((v + side) * RG_IN, gl));
         if (!alike) in[1][i] = mm_sat(mm_mpy((v - side) * RG_IN, gr));
     }
+#endif
     if (m == M_FXC && par_ch == ti) {
         t->mm.h = ch_read.state;
         mm_ch_mix(&t->mm.h, mach_line(ti)->ch, ctl, in, ch_read.taps, y);
@@ -495,7 +520,13 @@ MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
         /* EXT uses the track two before, in place of the unit's external audio input. */
         const int32_t ring[4] = {ctl[0], ctl[1], ctl[3], ctl[7]};
         int32_t ex[M2K_SUB];
-        for (int i = 0; i < M2K_SUB; i++) ex[i] = ti > 1 ? tout[ti - 2][i] * RG_IN : 0;
+        const unsigned cross_ext = (unsigned)(ti - bridge.active);
+        const int16_t *ext = bridge.active && cross_ext < 2 ? bridge.pre[cross_ext] :
+                             ti > 1 ? tout[ti - 2] : 0;
+        /* With EXT at zero that track can be running on the other CPU. */
+        if (ring[1] && ext)
+            for (int i = 0; i < M2K_SUB; i++) ex[i] = ext[i] * RG_IN;
+        else m_set(ex, 0, sizeof ex);
         mm_ring_block(&t->mm.r, ring, mm_pitch(pitch, 64 * 256), in, ex, alike, y);
     }
     for (int i = 0; i < M2K_SUB; i++) {
@@ -509,6 +540,7 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
 {
     trk_t *t = &trk[ti];
     int16_t *o = blk[ti];
+    int32_t *x24 = mml[ti];  /* mono machines write the filter input directly */
     const uint8_t *e = t->eff;
     (void)e;
     switch (m) {
@@ -614,11 +646,11 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
         break;
     }
     case M_SID: {
-        int32_t syn[7], x[M2K_SUB];
+        int32_t syn[7];
         for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
-        mm_sid_block(&t->mm.sid, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), t->prch, t->mm_trig, x);
+        mm_sid_block(&t->mm.sid, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), t->prch, t->mm_trig, x24);
         t->mm_trig = 0;
-        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
+        for (int i = 0; i < M2K_SUB; i++) o[i] = (int16_t)sat16(x24[i] >> 6);
         break;
     }
     case M_FMS: case M_FMP: case M_FMD: {
@@ -626,12 +658,12 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
          * 1FRQ 1FIN 1ENV 1FB 2FRQ 2VOL TONE TUNE / 1FRQ 1ENV 2FRQ 2ENV 3FRQ 3ENV TONE TUNE / 1FRQ 1FEN 1VOL 1VEN 2FRQ
          * 2ENV 2FB TUNE. A knob is its block word (its LFO's share in the low bits); out of the machine 24 bits, a
          * carrier at an eighth of full scale */
-        int32_t syn[7], x[M2K_SUB];
+        int32_t syn[7];
         for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
         mm_fm_block(&t->mm.f, m == M_FMS ? MM_STAT : m == M_FMP ? MM_PAR : MM_DYN, syn,
-                    mm_pitch(pitch, P8(t, P_SYN + 7)), t->mm_trig, x);
+                    mm_pitch(pitch, P8(t, P_SYN + 7)), t->mm_trig, x24);
         t->mm_trig = 0;
-        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
+        for (int i = 0; i < M2K_SUB; i++) o[i] = (int16_t)sat16(x24[i] >> 6);
         break;
     }
     case M_SAW: case M_PUL: {
@@ -645,20 +677,20 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
             t->ms[4] = CLAMP(t->ms[4], -(drift >> 5), drift >> 5);
             pq += t->ms[4] >> 6;
         }
-        int32_t syn[7], x[M2K_SUB];
+        int32_t syn[7];
         for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
-        mm_sw_block(&t->mm.s, m == M_SAW ? MM_SAW : MM_PULS, syn, mm_pitch(pq, P8(t, P_SYN + 7)), t->mm_trig, x);
+        mm_sw_block(&t->mm.s, m == M_SAW ? MM_SAW : MM_PULS, syn, mm_pitch(pq, P8(t, P_SYN + 7)), t->mm_trig, x24);
         t->mm_trig = 0;
-        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
+        for (int i = 0; i < M2K_SUB; i++) o[i] = (int16_t)sat16(x24[i] >> 6);
         break;
     }
     case M_ENS: {                      /* PCH2 PCH3 PCH4 WAVE PW CHRL CHRW TUNE */
         /* ENS is mono into the filter. Its own stereo chorus follows the filter below. */
-        int32_t syn[7], x[M2K_SUB];
+        int32_t syn[7];
         for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
-        mm_sw_block(&t->mm.s, MM_ENS, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), 0, x);
+        mm_sw_block(&t->mm.s, MM_ENS, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), 0, x24);
         t->mm_trig = 0;
-        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
+        for (int i = 0; i < M2K_SUB; i++) o[i] = (int16_t)sat16(x24[i] >> 6);
         break;
     }
     case M_WAV: {                      /* WAVE SCAN STIM SYNC BITS DTUN MIX2 STEP */
@@ -835,16 +867,16 @@ MM_BLOCK mach_instrument(int ti, int m, int32_t pitch)
          * it: MONO2K's envelope here, 24 bits of it, and through an attack over a note still heard no less than that
          * note's level (afloor). A track that rested left its vowel at 0, as the Monomachine's amp at 0 does within a
          * block (the machine itself rests with the track here: there it runs on) */
-        int32_t syn[7], x[M2K_SUB];
+        int32_t syn[7];
         for (int k = 0; k < 7; k++) syn[k] = P8(t, P_SYN + k) << 8;
         if (t->mm_idle) { t->mm.v.v_level = t->mm.v.g_last = 0; t->mm_idle = 0; }
         uint32_t av = t->aprev;
         if (t->astage != 1) t->afloor = 0;
         else if (av < t->afloor) av = t->afloor;
         mm_vo_block(&t->mm.v, syn, mm_pitch(pitch, P8(t, P_SYN + 7)), (int32_t)(av >> 7 > MM_ONE ? MM_ONE : av >> 7),
-                    t->mm_trig, x);
+                    t->mm_trig, x24);
         t->mm_trig = 0;
-        for (int i = 0; i < M2K_SUB; i++) MM_OUT(i, x[i]);
+        for (int i = 0; i < M2K_SUB; i++) o[i] = (int16_t)sat16(x24[i] >> 6);
         break;
     }
     default:
@@ -1038,7 +1070,7 @@ static void env_filter(trk_t *t)
     }
 }
 
-static void env_block(trk_t *t)
+MM_BLOCK env_block(trk_t *t)
 {
     if (t->eff[P_SUS] || t->mod[P_SUS]) env_adsr(t);
     else { env_amp(t); env_park(t); }
@@ -1287,8 +1319,22 @@ static inline int32_t mod_blend(int32_t x, int32_t wet, int mix, int fine)
  * the mid (their mean) goes back into x, the side (half their difference) into side in Q8; the phaser stays in the middle.
  * Its state in locals through the block (the line's 16-bit writes may alias its write place: through t it was read
  * again after each), one type a loop, a sample at a time as before */
-static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int type, uint32_t inc, int32_t dep, int32_t mix, int fine)
+MM_BLOCK mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int type, uint32_t inc, int32_t dep, int32_t mix, int fine)
 {
+#ifdef M2K_PI32_DSP
+    extern void m4k_mod(int32_t *, int16_t *, int32_t *, int32_t *);
+    extern void m4k_phase(int32_t *, int32_t *, int32_t *, int32_t *);
+    _Static_assert(MOD_LEN == 768 && M2K_SUB == 16, "MOD assembly layout");
+    int32_t c[] = {(int32_t)t->mph, (int32_t)inc, dep, mix, t->mw, (type ? 20 : 309) << 8, fine, t->mfb};
+    if (type == 2) {
+        m4k_phase(c, x, side, t->map);
+        t->mfb = c[7];
+    } else {
+        m4k_mod(c, buf, x, side);
+        t->mw = (uint16_t)c[4];
+    }
+    t->mph = (uint32_t)c[0];
+#else
     uint32_t mph = t->mph;
     if (type == 2) {
         int32_t m0 = t->map[0], m1 = t->map[1], m2 = t->map[2], m3 = t->map[3], mfb = t->mfb;
@@ -1307,7 +1353,7 @@ static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int typ
         }
         t->map[0] = m0; t->map[1] = m1; t->map[2] = m2; t->map[3] = m3; t->mfb = mfb;
     } else {
-        uint32_t mw = t->mw;
+        int32_t mw = t->mw;
         const int32_t base = type == 0 ? 309 << 8 : 20 << 8;
         for (int i = 0; i < M2K_SUB; i++) {
             mph += inc;
@@ -1316,16 +1362,17 @@ static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int typ
             int32_t ys[2];
             for (int c = 0; c < 2; c++) {
                 int32_t tr = c ? 32767 - tri : tri;
-                int32_t pos = ((int32_t)(uint16_t)mw << 8) - (base + ((tr * dep) >> 14));
-                uint32_t j = (uint32_t)(pos >> 8);
+                int32_t pos = (mw << 8) - (base + ((tr * dep) >> 14));
+                uint32_t j = (uint32_t)(pos < 0 ? pos + (int32_t)(MOD_LEN << 8) : pos) >> 8;
                 int32_t f = pos & 255;
                 /* One bit of headroom in the delay, also used by the flanger's feedback. */
-                ys[c] = (buf[j & (MOD_LEN - 1)] * (256 - f) + buf[(j + 1) & (MOD_LEN - 1)] * f + 64) >> 7;
+                int32_t a = buf[j], b = buf[j == MOD_LEN - 1 ? 0 : j + 1];
+                ys[c] = (a * 256 + (b - a) * f + 64) >> 7;
             }
             int32_t xi = fine ? (x[i] + 128) >> 8 : x[i];
             int32_t w = type == 1 ? xi + ((ys[0] * 18000 + 16384) >> 15) : xi;
-            buf[mw & (MOD_LEN - 1)] = (int16_t)sat16((w + 1) >> 1);
-            mw++;
+            buf[mw] = (int16_t)sat16((w + 1) >> 1);
+            if (++mw == MOD_LEN) mw = 0;
             int32_t y = (ys[0] + ys[1]) >> 1;
             side[i] = ((ys[0] - ys[1]) * mix) >> 1;
             x[i] = mod_blend(x[i], y, mix, fine);
@@ -1333,6 +1380,7 @@ static void mod_block(trk_t *t, int16_t *buf, int32_t *x, int32_t *side, int typ
         t->mw = (uint16_t)mw;
     }
     t->mph = mph;
+#endif
 }
 
 /* Both effects get mixer samples with eight fractional bits. Fold
@@ -1399,23 +1447,30 @@ static int32_t glide_next(const trk_t *t)
 /* Snapshot before the CPUs split the tracks. The previous track on the same
  * DSP supplies this block's pitch, including PTCH and TUNE. Model the link
  * across the two triples (6->1 and 3->4) with one block of latency. */
+static inline void sid_neighbour(int i)
+{
+    int prev = i ? i - 1 : M2K_TRACKS6 - 1;
+    const trk_t *t = &trk[prev];
+    int32_t next = t->sounding || t->astage ? glide_next(t) : t->pitch;
+    int32_t q = mm_pitch(next + (PB8(t, P_PTCH) >> 2), filter_tune(rmach[prev]) ? P8(t, P_SYN + 7) : 64 * 256);
+    trk[i].prch = i == 0 || i == 3 ? trk[i].link_pitch : q;
+    trk[i].link_pitch = q;
+}
+
 MM_BLOCK sid_neighbours(void)
 {
-    for (int i = 0; i < M2K_TRACKS; i++) if (rmach[i] == M_SID || i == 0 || i == 3) {
-        int prev = i ? i - 1 : M2K_TRACKS6 - 1;
-        const trk_t *t = &trk[prev];
-        int32_t next = t->sounding || t->astage ? glide_next(t) : t->pitch;
-        int32_t q = mm_pitch(next + (PB8(t, P_PTCH) >> 2), filter_tune(rmach[prev]) ? P8(t, P_SYN + 7) : 64 * 256);
-        trk[i].prch = i == 0 || i == 3 ? trk[i].link_pitch : q;
-        trk[i].link_pitch = q;
-    }
+    for (int i = 0; i < M2K_TRACKS; i++)
+        if (rmach[i] == M_SID || i == 0 || i == 3) sid_neighbour(i);
 }
+
+/* Sampled on CPU0 with the bus parameters. Never use the pattern cache
+ * on the audio worker; a miss can pack and replace a cache entry. */
+static uint8_t track_accent;
 
 /* one control block of one track: modulation, envelopes, the machine, then the chain, summed into lr */
 static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_t *restrict dsend, int32_t *restrict rsend)
 {
     trk_t *t = &trk[ti];
-    const m2k_pattern_t *pp = PAT(cur_pat);
     int m = rmach[ti];                                 /* (a POLY voice plays its lead's) */
     if (t->gate_left > 0 && --t->gate_left == 0) { t->gate = 0; t->gate_left = -1; mx_gate_end(ti); }   /* the step's gate:
                                                           * hold and decay go on; its note out marked, sent after */
@@ -1428,11 +1483,13 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
                       (ti + 2 < M2K_TRACKS && mc[ti + 2] == M_FXR);
     const int chorus = ti + 1 < M2K_TRACKS && mc[ti + 1] == M_FXC;
     if (chorus) m_set(tside[ti], 0, sizeof tside[ti]);
-    if (heard) {
-        m_set(tout[ti], 0, sizeof tout[ti]);
-        m_set(tvol[ti], 0, sizeof tvol[ti]);
-    }
     if (!t->sounding && t->astage == 0) {
+        /* Active voices overwrite both taps and the whole delay send. */
+        if (heard) {
+            m_set(tout[ti], 0, sizeof tout[ti]);
+            m_set(tvol[ti], 0, sizeof tvol[ti]);
+        }
+        if (t->delay.count) m_set(dsend, 0, 2 * M2K_SUB * sizeof *dsend);
         t->amp0 = t->amp1 = 0;
         t->peak = 0;
         /* A sleeping track does not keep processing silence. Clear its ringing state
@@ -1479,7 +1536,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     /* Once the sides diverge, let the right resonators ring through a return to mono input. */
     int side = m == M_FXC ||
                (m == M_GNOI && (t->filter.stereo || (P7(t, P_SYN + 2) >= 64 && P8(t, P_SYN)))) ||
-               ((m == M_FXR || m == M_FXD) && (t->filter.stereo || (ti && tpan[ti - 1] != 64 * 256)));
+               ((m == M_FXR || m == M_FXD) && (t->filter.stereo || fx_pan(ti) != 64 * 256));
     if (!mm_machine(m))
         for (int i = 0; i < M2K_SUB; i++) mml[ti][i] = blk[ti][i] * 64;
     mm_filter(&t->filter, m, hp, lp, P8(t, P_HPQ), P8(t, P_LPQ), P8(t, P_DIST),
@@ -1495,7 +1552,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     mon.astage[ti] = t->astage;
     /* the rest between their table's steps too (an LFO on VOL, PAN, a send: no zipper); BITS and XOR are steps */
     int32_t vol = tq_u16(T_VOLK, P8(t, P_VOL));
-    int32_t acc = 256 + (t->vel > 100 ? (pp->glob[G_ACNT] * 2) : 0);
+    int32_t acc = 256 + (t->vel > 100 ? (track_accent * 2) : 0);
     vol = (vol * acc) >> 8;
     int32_t a_0 = t->amp0 ? t->acc : acc;               /* the accent the last block, on a sounding note */
     t->acc = acc;
@@ -1532,6 +1589,34 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     int32_t x[M2K_SUB], xs[M2K_SUB], msd[M2K_SUB];
     const int plain = !srr && bits >= 16 && !side;
     const int32_t a0 = t->amp0, da = t->amp1 - a0;
+#ifdef M2K_PI32_DSP
+    extern int32_t m4k_mix(int32_t *cfg, const int32_t *in, int32_t *l, int32_t *r);
+    extern int32_t m4k_stereo(int32_t *cfg, const int32_t *in, int32_t *l, int32_t *r);
+    extern void m4k_side(zop_t *, int32_t *, int32_t, int32_t);
+    extern uint32_t m4k_crush(const int32_t *, int32_t *, int32_t *, int16_t *);
+    _Static_assert(sizeof(intptr_t) == 4 && T_CLIP * 256 == 8254464 && M2K_SUB == 16 &&
+                   SEND_FRAC == 8 && sizeof(zop_t) == 12 && ZS_MAX == 0x10000000 &&
+                   __builtin_offsetof(trk_t, mhp2) == __builtin_offsetof(trk_t, mhp1) + 12 &&
+                   __builtin_offsetof(trk_t, srr_prev) == __builtin_offsetof(trk_t, srr_hold) + 4 &&
+                   __builtin_offsetof(trk_t, srr_prevs) == __builtin_offsetof(trk_t, srr_holds) + 4 &&
+                   __builtin_offsetof(trk_t, msrr_prev) == __builtin_offsetof(trk_t, msrr_hold) + 4,
+                   "mixer assembly layout");
+    /* Optional pre/post VOL and side for the next two FX. The send
+     * pair is needed even at DSND 64 for a still-ringing delay. */
+    int32_t cfg[] = {a0 * 16, da, vol, gl, gr, lev,
+                     side ? (int32_t)(intptr_t)mmr[ti] : t->mix_rem[0], t->mix_rem[1],
+                     heard ? (int32_t)(intptr_t)tout[ti] : 0, heard ? (int32_t)(intptr_t)tvol[ti] : 0,
+                     chorus ? (int32_t)(intptr_t)tside[ti] : 0,
+                     ds || t->delay.count ? (int32_t)(intptr_t)dsend : 0,
+                     rs ? (int32_t)(intptr_t)rsend : 0, rs, 0};
+    if (!srr && bits == 16 && !mmix && !fold && !xr && a_0 == acc) {
+        if (side) pk = m4k_stereo(cfg, mml[ti], L, R);
+        else {
+            extern int32_t m4k_dry(int32_t *, const int32_t *, int32_t *, int32_t *);
+            pk = !heard && !cfg[11] && !rs ? m4k_dry(cfg, mml[ti], L, R) : m4k_mix(cfg, mml[ti], L, R);
+            t->mix_rem[0] = (uint8_t)cfg[6]; t->mix_rem[1] = (uint8_t)cfg[7];
+        }
+#else
     if (side && !heard && !ds && !t->delay.count && !rs && !srr && bits == 16 && !mmix && !fold && !xr && a_0 == acc) {
         /* Direct stereo return. Keep both Q15 truncations, and pan mid and side
          * separately before clipping. At most 288768 after filter_level, AMP <= 1,
@@ -1551,6 +1636,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             L[i] += (l * lev) >> 15;
             R[i] += (r * lev) >> 15;
         }
+#endif
         t->peak = pk;
         if (pk > mon.peak[ti]) mon.peak[ti] = pk;
         PROF(2);
@@ -1566,6 +1652,11 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
                 x[i] = (int32_t)mul_sh(-141 * mml[ti][i], a0 + ((da * i) >> 4), 12 + 15 - 8);
         }
     } else {
+#ifdef M2K_PI32_DSP
+        extern void m4k_fold_amp(const int32_t *, const int32_t *, const int32_t *, int32_t *);
+        int32_t pre[] = {a0 * 16, da, fold ? fold + 256 : 0, xm, (int32_t)(intptr_t)xs};
+        m4k_fold_amp(pre, mml[ti], side ? mmr[ti] : 0, x);
+#else
         for (int i = 0; i < M2K_SUB; i++) {
             int32_t s = filter_level(side ? (mml[ti][i] + mmr[ti][i]) >> 1 : mml[ti][i]);
             if (side) xs[i] = filter_level((mml[ti][i] - mmr[ti][i]) >> 1);
@@ -1573,6 +1664,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             if (xr) s = (int32_t)(int16_t)((uint16_t)sat16(s) ^ (uint16_t)xm);
             x[i] = (int32_t)mul_sh(s, a0 + ((da * i) >> 4), 15);
         }
+#endif
     }
     if (plain && (fold || xr))
         for (int i = 0; i < M2K_SUB; i++) x[i] *= 256;
@@ -1587,7 +1679,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             tside[ti][i] = (int16_t)sat16(v + (mmix ? msd[i] >> 8 : 0));
         }
     }
-    int16_t *to = tout[ti], *tv = tvol[ti];
+    int16_t *to = tout[ti];
     int hto = heard;                   /* (an FX machine hears it before VOL: its tout below, but not where taken here) */
     if (a_0 != acc) {                  /* an accent coming or going on a sounding note: across this block from the last
                                         * one's, as the amp's ramp (a step at the block's edge clicked): what VOL scales,
@@ -1602,13 +1694,43 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         hto = 0;
     }
     if (plain && !vol) {
-        /* VOL 0 is the wet-only routing. Keep the pre-VOL neighbour. tvol and
-         * dsend are already zero, and adding silence leaves mix_rem unchanged. */
+        /* VOL 0 keeps the pre-VOL neighbour. Only the post-VOL tap
+         * and the delay get silence. The mix remainders stay unchanged. */
         if (hto) for (int i = 0; i < M2K_SUB; i++) to[i] = (int16_t)sat16(x[i] >> 8);
+        if (heard) m_set(tvol[ti], 0, sizeof tvol[ti]);
+        if (t->delay.count) m_set(dsend, 0, 2 * M2K_SUB * sizeof *dsend);
         t->peak = 0;
         PROF(2);
         return;
     }
+#ifdef M2K_PI32_DSP
+    const int mod_side = mmix && mtype != 2;
+    cfg[0] = -1; cfg[1] = 0;                  /* already through the amp */
+    if (mod_side) {
+        m4k_side(&t->mhp1, msd, vol, plain ? T_PAN[64] : 0);
+        cfg[14] = (int32_t)(intptr_t)msd;
+    }
+    if (plain) {
+        if (!hto) cfg[8] = 0;                  /* pre-accent tap already taken */
+        pk = m4k_mix(cfg, x, L, R);
+        t->mix_rem[0] = (uint8_t)cfg[6]; t->mix_rem[1] = (uint8_t)cfg[7];
+    } else {
+        int32_t c[] = {-1, 0, vol, srr ? (int32_t)sinc : 0, (int32_t)t->srr_acc,
+                       bits < 16 ? -(1 << (16 - bits)) : 0, 0};
+        t->srr_acc = m4k_crush(c, x, &t->srr_hold, hto ? to : 0);
+        if (mod_side) {
+            c[2] = -1; c[6] = T_PAN[64];
+            m4k_crush(c, msd, &t->msrr_hold, 0);
+        }
+        if (side) {
+            c[0] = a0 * 16; c[1] = da; c[2] = vol; c[6] = 0;
+            m4k_crush(c, xs, &t->srr_holds, 0);
+        }
+        cfg[6] = side ? (int32_t)(intptr_t)xs : 0;
+        pk = m4k_stereo(cfg, x, L, R);
+    }
+#else
+    int16_t *tv = tvol[ti];
     if (plain) {
         int32_t el = t->mix_rem[0], er = t->mix_rem[1];
         for (int i = 0; i < M2K_SUB; i++) {
@@ -1748,6 +1870,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         dsend[i] = l * 256; dsend[16 + i] = r * 256;
         rsend[i] += fx_send(mm, rs);
     }
+#endif
     t->peak = pk;
     if (pk > mon.peak[ti]) mon.peak[ti] = pk;
     PROF(2);

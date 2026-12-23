@@ -285,11 +285,27 @@ def check(img, syms, dis, rt):
     # The flash driver and parked worker must stay below _dsp_start.
     # DSP code uses flash, and only runs while the chip is readable.
     start, dsp, end = sym("_rt_start"), sym("_dsp_start"), sym("_rt_end")
-    if not 0x01C70F00 == start < dsp < end <= 0x01C74000:
+    if not 0x01C6C300 == start < dsp < end <= 0x01C77000:
         errors.append("invalid RAM code layout")
-    for name in ("m4k_eq", "m4k_up", "m4k_lp", "m4k_hp", "m4k_smooth", "m4k_down", "m4k_dc", "m4k_taps"):
+    for name in ("mm_channel", "m4k_eq", "m4k_up", "m4k_lp", "m4k_hp", "m4k_smooth", "m4k_down", "m4k_dc",
+                 "m4k_lp_fix", "m4k_hp_fix", "m4k_smooth_fix", "m4k_dc_fix",
+                 "m4k_sweep", "m4k_rotate", "m4k_ch_mix", "m4k_delay", "m4k_interp", "m4k_return", "m4k_sparse",
+                 "m4k_mod", "m4k_phase", "m4k_side", "m4k_crush",
+                 "m4k_mix", "m4k_stereo", "m4k_dry", "m4k_fold_amp", "m4k_osc", "m4k_fb", "m4k_fmix", "mm_dl_block"):
         if not dsp <= sym(name) < end:
             errors.append(f"{name} must be in the DSP part of .ram_text")
+    for name in ("m4k_sid", "m4k_sid_ring", "m4k_sid_sync"):
+        if not APP_XIP <= sym(name) < sym("_etext") or sym(name) % 16:
+            errors.append(f"{name} must be 16-byte aligned in cached flash")
+    if sym("_guard0") != 0x01C77000 or sym("_ustack_lo") - sym("_guard0") != 256 or \
+            sym("_ustack_top") - sym("_ustack_lo") < 12032:
+        errors.append("CPU0 stack or guard too small")
+    ss, se = sym("_store_sector_start"), sym("_store_sector_end")
+    g1, slo, shi = sym("_guard1"), sym("_sstack_lo"), sym("_sstack_top")
+    if not sym("_ustack_top") == ss == 0x01C7A000 <= se <= g1 == 0x01C7B000 or \
+            slo - g1 != 256 or shi - slo != 3840 or shi != 0x01C7C000:
+        errors.append("invalid store sector or CPU0 interrupt stack layout")
+    notes.append(f"store sector {se - ss} B of 4096; CPU0 supervisor stack {shi - slo} B")
     rt_calls = []
     for ln in rt.splitlines():
         a = LINE.match(ln)
@@ -333,20 +349,20 @@ def check(img, syms, dis, rt):
     if len(img) > APP_SLOT:
         errors.append(f"the image, {len(img)} B, is bigger than the app slot ({APP_SLOT} B)")
     ram = sym("_bss_end") - 0x01C08000
-    pool = max(sym("_pool_end"), sym("_cpu1_stacks_hi")) - 0x01C20000
-    notes.append(f"image {len(img)} B of {APP_SLOT}; RAM .data+.bss {ram} B of 98304; "
-                 f"pool including CPU1 stacks {pool} B of 331520")
+    pool = max(sym("_pool_end"), sym("_cpu1_stacks_hi")) - 0x01C1E400
+    notes.append(f"image {len(img)} B of {APP_SLOT}; RAM .data+.bss {ram} B of 91136; "
+                 f"pool including CPU1 stacks {pool} B of 319232")
     for section, label, base, limit in [("low buffers", "_low_buf_end", 0x01C00000, 0x01C07E00),
-                                        ("RAM code", "_rt_end", 0x01C70F00, 0x01C74000),
+                                        ("RAM code", "_rt_end", 0x01C6C300, 0x01C77000),
                                         ("boot records and high buffers", "_high_buf_end", 0x01C7C000, 0x01C7FD50)]:
         end = sym(label)
         notes.append(f"{section} {end - base} B of {limit - base}")
         if not base <= end <= limit:
             errors.append(f"{section}: {label} at {end:#x}, outside {base:#x}..{limit:#x}")
-    if ram > 96 * 1024:
-        errors.append(f"RAM .data+.bss {ram} B > 96 KiB")
-    if pool > 0x50F00:
-        errors.append(f"pool {pool} B > {0x50F00} B")
+    if ram > 89 * 1024:
+        errors.append(f"RAM .data+.bss {ram} B > 89 KiB")
+    if pool > 0x4DF00:
+        errors.append(f"pool {pool} B > {0x4DF00} B")
     return errors, notes
 
 

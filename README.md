@@ -6,8 +6,11 @@ arithmetic: ported by hand from OS 1.32B's DSP code to fixed-point C and proven 
 emulator (the [mono-*-clap](https://github.com/nerazin) cores). The table below lists which machines
 match, which still use MONO2K's models and where the surrounding signal path differs.
 
-**Audio tested on one FM-1 at the stock clock.** Reverb, delay and track modulation are cleaner at low levels.
-Dense patterns can still lose notes or drop audio. Check **GLO → PLAY** while playing.
+[**Download MONO4K 0.3.0 for the FM-1**](https://github.com/nerazin/mono4k/releases/tag/v0.3.0)
+
+On one FM-1 at the stock clock all four factory
+patterns and all 19 six-track dry tests played without underruns. Dense patterns can
+still lose notes or drop audio. Check **GLO → PLAY** while playing.
 Back up patterns and sounds before installing. The [FM-1 build instructions](firmware/fm1/README.md)
 cover MONO4K. The USB port appears as **MONO4K FM-1**. The original 32-wave bank now reads **M4K**.
 The rename preserves the MIDI protocol, project and store extensions, and existing save locations.
@@ -170,6 +173,78 @@ For a saw into FX-CHORS, keep both tracks light. Start with the other tracks sil
 
 ## What it costs
 
+### MONO4K 0.3.0
+
+The FM-1 runs the six tracks at 44,100 Hz and the stock clock. A block of 128 frames
+has 2.90 ms to render. The scheduler overlaps independent tracks with the previous bus
+block. When a chain of effects must run in order, the first part can start the next
+16 frames while the second part finishes the current 16. The normal overload guard
+still applies. A chain of five stereo effects or six tracks with heavy modulation,
+resonance, distortion and delays can still overload this build.
+
+Turning **GLO → BUS → DRIV** quickly now ramps the gain into the limiter
+without applying the PERFORM key's level compensation. This prevents a loud
+bass signal from wrapping to the opposite polarity as the knob moves.
+Steady drive settings and the PERFORM key keep their previous response.
+
+Pressing **SAVE** during playback still queues the write for Stop. The FM-1
+now refills the audio queue between flash operations. A sector erase can
+still interrupt the sound briefly while the flash is unavailable.
+
+The filter, mixer, delay and oscillator loops use pi32v2 assembly on the FM-1. The
+portable core supplies an independent arithmetic reference. SID keeps the rounding and
+limiting of all twelve updates per sample. Its combined waveform and the shared delay
+pool retain the limitations described above.
+
+On one FM-1 the median load across 49 matched workloads fell from 142.7% to 79.0%.
+Each percentage is the mean time to render a block, including waiting for the
+worker, divided by its deadline. Both versions ran for about 1.6 seconds per case.
+The first 48 blocks are excluded. These measurements used muted diagnostics with
+the guard off to measure all six tracks even when they missed the deadline.
+
+| Workload | 0.2.0 | 0.3.0 |
+|---|---:|---:|
+| A01 CIRCUIT | 48.5% | 32.9% |
+| A02 TIDE | 128.0% | 56.6% |
+| A03 SUSPEND | 142.7% | 60.3% |
+| A04 LANTERN | 123.2% | 59.3% |
+| Six dry SID | 126.0% | 67.0% |
+| Six dry FM+PAR | 150.1% | 62.8% |
+| Six dry VO-6 | 145.6% | 71.3% |
+| SAW into five dry FX-CHORS | 230.0% | 79.5% |
+| Six wet FM+STAT | 192.2% | 95.2% |
+| DENSE | 233.7% | 103.1% |
+| Six wet SID | 209.5% | 114.8% |
+| SAW into five wet FX-CHORS | 367.0% | 128.6% |
+| SAW into five wet FX-RING | 497.6% | 142.7% |
+
+Dry keeps the machines and filters running with sends, track modulation effects and
+bit effects off. Wet uses moving resonant filters, distortion, modulation, bit and
+sample-rate reduction, six track delays and reverb. INIT keeps the kit effects.
+An effect on track 1 has no input, so the effects tests use a saw on track 1.
+
+In a separate 87-scene test with the audio queue primed, 73 scenes ran without
+underruns at full load. Of those, 62 averaged below 80%. All 19 dry tests and all
+19 INIT tests had zero underruns. Peaks can exceed a block's budget even when
+the mean stays under it. A further 36 extreme tests combined random settings,
+end stops and long stereo effects chains. Only two ran without underruns.
+
+With normal protection, 73 of the 87 standard scenes matched the audio reference
+without a drop, track rest or shortened tail. That includes all four factory patterns,
+all ten mixed dry and INIT kits, and 11 of the 19 wet tests. The other 14 scenes
+triggered 31 track rests and 20 shortened tails. There were 41 underruns, four after
+the first 48 blocks. Only two of the 36 extra extremes passed with no intervention
+or drop. A rest can silence a track even if the dropout counter stays at zero.
+
+In four protected two-minute runs, dry SID, LANTERN and three pairs of instruments
+and effects averaged 67.0%, 69.1% and 72.1% respectively. The screen ran at 28.7 fps.
+Six SID tracks with delays averaged 96.2% and peaked at 107%. The queue covered
+451 blocks over budget, but the display slowed to 9.6 fps. All four runs finished
+with no drops, rests or shortened tails. A separate control test saw 7.8 fps in
+DENSE after a rest. One of 1,200 USB encoder commands timed out during dry SID.
+
+### Earlier SID and delay measurements
+
 On one FM-1 at the stock clock, the normal build shares chorus tap reads and one stereo filter
 channel with the second core. Plain mono wet-only routing also skips a silent mixer pass. SYN machine
 marks use one still pose on the FM-1. The Move keeps its twelve frame marks. SID and a full-rate delay
@@ -225,16 +300,17 @@ The engine is reinitialised for each scene. The first 48 blocks, about 139 ms, a
 excluded from the post-setup count. The automated DEL messages use the same encoder handler as the
 panel. They measure USB and host timing, not a physical knob turn or the LCD transfer.
 
-### Current memory use
+### 0.3.0 memory use
 
-- The normal image uses 463,076 of 581,564 bytes of flash and 96,136 of 98,304 bytes of main RAM.
-  The pool including worker stacks uses 331,488 of 331,520 bytes. The flash routines, worker loop and
-  selected audio routines use 12,540 of 12,544 bytes of executable RAM. High buffers use 15,412 of
-  15,696 bytes. The delay pool is shared dynamically among active tracks.
+- The normal image uses 488,892 of 581,564 bytes of flash and 89,768 of 91,136 bytes of main RAM.
+  The pool including worker stacks uses 319,200 of 319,232 bytes. The flash routines, worker loop and
+  selected audio routines use 44,080 of 44,288 bytes of executable RAM. High buffers use 15,412 of
+  15,696 bytes. Low buffers use all 32,256 bytes. The store sector has its own 4,096 bytes.
 - The dedicated delay pool is about 96 KiB. It holds one full-rate 24-bit stereo line, two full-rate
   12-bit stereo lines or up to six sparse lines that keep every third frame. It is not shared with
   chorus storage. The chorus tap worker uses one additional 184 byte buffer shared across tracks.
-  The worker's longest direct call path is estimated at 3,056 bytes from the disassembly.
+  The longest direct call paths in the disassembly use an estimated 5,288 bytes on the
+  main core and 2,408 on the worker. These estimates exclude indirect calls and interrupts.
 - The FM-1 SYN marks use one still pose per machine. The Move keeps its twelve frame marks. SWAV-SAW's
   animated teeth remain removed.
 - **One table is copied from the OS**, with the owner's OK. It is the 515 word band limited impulse
@@ -242,19 +318,41 @@ panel. They measure USB and host timing, not a physical knob turn or the LCD tra
 
 ## How it was checked
 
+- The drive test checks 640,000 channel samples through fast turns, reversals
+  and PERFORM holds. The store test compares the release tail and the entire
+  flash image with and without audio rendering between writes. Muted FM-1
+  tests simulated erase and program delays without writing to the store.
 - The 17 machine and effect hashes, including SID without MIX and the delay core, match their
   fixed-point reference implementations over 40,000 random blocks. Host ASan and UBSan runs passed.
-  The filter emulator comparison matched all 5,760,000 pre-AMP channel samples and the checked state.
+  Earlier filter emulator comparisons matched all 5,760,000 pre-AMP channel samples and the checked state.
   FX-CHORS matched OS 1.32B for 6,400,000 channel samples and the checked delay state.
 - The delay self test matched output, clocks, both packed stereo lines and state for 200,000 blocks.
   The OS emulator matched 640,000 non-MIX SID samples and 1,280,000 delay samples with state checks.
   MIX intentionally differs because it uses the formula model described above.
-- The FM-1 package passed compiler instruction checks and simulated updates on both supported flash
-  chips. The pi32v2 routines matched C for filter samples, chorus sums and the SID decimator with
-  state checks. The guard-disabled hardware comparison matched 40 of 41 scene captures in one run.
-  A repeated capture of the unfinished scene, plus the factory and DENSE scenes, matched completely.
+- The 0.3.0 FM-1 package passed compiler instruction checks and simulated updates in both
+  directions. The normal image and the muted diagnostic image have identical linked code
+  for all 54 hand-written DSP routines. The diagnostic ran on the FM-1. Nine groups of
+  isolated checks matched portable C over 36,864 blocks. Simultaneous tests matched on
+  both cores over another 131,072 blocks per core. All 24 six-SID runs matched at every
+  128-frame boundary through 768 blocks, including the final audio interrupt checksum.
+- In a 40-second USB capture at 48 kHz, the FM-1 matched the reference over 1,194,805
+  aligned stereo frames from CIRCUIT, LANTERN, dry SID and dry pairs. All four windows
+  had zero sample differences. The capture reported no timestamp gaps. Rendering stayed
+  at 44,100 Hz and the check used a scalar reference for the USB resampler.
+- On the host, 49 patterns rendered by 0.2.0 and 0.3.0 matched across 12,845,056 channel
+  samples. The scheduler test checked all 47,045,881 machine assignments with EXT off
+  and on. A separate 2,123-scene run compared audio, state and MIDI across seven schedules
+  including a real worker thread. These tests run without the hardware's time limit.
+- The long host test rendered every assignment with dry, INIT and wet settings. Each
+  got one 16-frame update in a continuous series of kit changes. Serial and deferred
+  worker execution matched on 4,516,439,232 channel samples including the last bus
+  block. This checks audio across changes. Sustained tests on the FM-1 used selected kits.
+- In a separate comparison against 0.2.0, randomized live edits in 2,048 scenes
+  matched byte for byte across 37,748,736 stereo frames and 147,308 MIDI messages.
+  The playback regression checks the resulting audio and MIDI hashes.
 - Host sanitizer builds for six and eight tracks, Intel x86_64 builds, the guard bench, USB test,
-  browser checks and the 160-phase resampler test passed. The full track fidelity suite has 896 PASS,
+  native versus WebAssembly comparisons and the 160-phase resampler test passed.
+  The full track fidelity suite has 896 PASS,
   15 known XFAIL and 0 FAIL.
 - The separate upstream wave bank and bus curve checks still differ from their older records. Those
   differences predate this branch and the reference files remain unchanged. USB tests cover the digital

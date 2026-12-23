@@ -14,6 +14,14 @@
  * The tables are firmware/gen/m2k_mm_tables.h (tools/gen_mm.c: from formulas, no word of the OS copied). */
 #include "m2k_mm_tables.h"
 
+/* The FM-1 can keep a read-only copy of the generated curve in spare
+ * RAM. Only CPU0 changes this pointer, between renders (m2k_proj.c). */
+#ifdef M2K_FW
+static const int32_t *mm_wave = MM_SINE;
+#else
+#define mm_wave MM_SINE
+#endif
+
 /* The JieLi compiler otherwise inlines most machines into one 6 KiB stack frame on a 4 KiB worker. */
 #ifdef M2K_MUL_OUT
 #define MM_BLOCK static __attribute__((noinline)) void
@@ -35,6 +43,7 @@ MUL_FN mm_acc mm_mpysu(int32_t s, uint32_t u) { return (mm_acc)((uint64_t)((int6
 static inline int32_t mm_hi(mm_acc a) { return (int32_t)((uint32_t)(a >> 24) << 8) >> 8; }
 static inline uint32_t mm_lo(mm_acc a) { return (uint32_t)a & 0xffffff; }
 static inline int32_t mm_sx(uint32_t v) { return (int32_t)(v << 8) >> 8; }
+static inline int32_t mm_clip24(int32_t v) { return CLAMP(v, -0x800000, MM_ONE); }
 static inline mm_acc mm_long(int32_t hi, uint32_t lo) { return mm_w(hi) | (lo & 0xffffff); }
 static inline mm_acc mm_raw(mm_acc a) { return mm_long(mm_hi(a), mm_lo(a)); }
 static inline int32_t mm_sat(mm_acc a)
@@ -58,26 +67,7 @@ static inline int32_t mm_t3(const uint8_t *t, int i)
     const uint8_t *p = t + 3 * i;
     return (int32_t)(p[0] | (uint32_t)p[1] << 8) + (int8_t)p[2] * 65536;
 }
-/* The filter and VO-6 share the cosine curve. First three differences per group from gen_mm.c.
- * After the first two steps the remaining differences fit a signed byte each. */
-static int32_t mm_curve(const uint8_t *table, int i)
-{
-    const uint8_t *p = table + (i >> 3) * 13;
-    int32_t y = mm_t3(p, 0), d = mm_t3(p, 1);
-    int32_t dd = p[6] + (int8_t)p[7] * 256;
-    int j = i & 7;
-    if (!j) return y;
-    y += d;
-    if (j == 1) return y;
-    d += dd;
-    y += d;
-    for (int k = 3; k <= j; k++) {
-        dd += (int8_t)p[k + 5];
-        d += dd;
-        y += d;
-    }
-    return y;
-}
+static inline int32_t mm_curve(const int32_t *table, int i) { return table[i]; }
 
 /* x times a 48-bit long word, the upper 48 bits */
 static inline mm_acc mm_dmul(int32_t x, mm_acc y) { return (mm_mpysu(x, mm_lo(y)) >> 24) + mm_mpy(x, mm_hi(y)); }
@@ -93,14 +83,16 @@ static inline int32_t mm_pitch(int32_t pq6, int32_t tune8)
 /* the kernel's frequency word for a pitch index */
 static mm_acc mm_freq(int32_t pitch)
 {
-    const int32_t x = mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, pitch & 0x7ff)) >> 10, pitch >> 11));
+    const int32_t x = mm_sat(mm_shl(mm_w(MM_EXP[pitch & 0x7ff]) >> 10, pitch >> 11));
     return mm_mpy(x, 0x1d22a) >> 3;
 }
 /* the sine between two entries at a 24-bit fraction, x 2 >> shift */
 static inline int32_t mm_sine_at(int k, uint32_t fr, int shift)
 {
-    const int32_t a = MM_SINE[k], b = MM_SINE[(k + 1) & 0x1fff];
-    return mm_sat((mm_w(a) + mm_w(a) + mm_mpysu(b - a, fr)) >> shift);
+    const int32_t a = mm_wave[k], b = mm_wave[(k + 1) & 0x1fff];
+    /* The interpolant is between two signed 24-bit endpoints. Truncating
+     * first at bit 24 and then by shift-1 loses exactly the same low bits. */
+    return (a + (int32_t)mul_sh(b - a, (int32_t)fr, 24)) >> (shift - 1);
 }
 
 /* ---------------------------------------------------------------------------------------------------- GND */
@@ -147,7 +139,7 @@ static const int32_t MM_PINK[7] = {-0x008371, 0x05e4f1, -0x0b2de8, 0x05d05a, 0x1
 MM_BLOCK mm_nois(mm_gnd_t *s, const int32_t *syn, int32_t out[2][M2K_SUB])
 {
     enum { N = 2 * M2K_SUB };
-    int32_t x[6 + N], y[6 + N], red[N], mix[N];
+    int32_t x[6 + N], y[6 + N], mix[N];
     uint32_t b = s->noise[0], q = s->noise[1];
     for (int i = 0; i < N; i += 2) {
         b = (b + q) & 0xffffff;
@@ -159,14 +151,21 @@ MM_BLOCK mm_nois(mm_gnd_t *s, const int32_t *syn, int32_t out[2][M2K_SUB])
     s->noise[1] = b;
     m_cpy(x, s->in, sizeof s->in);
     m_cpy(y, s->pink, sizeof s->pink);
+#ifdef M2K_PI32_DSP
+    extern void m4k_pink(const int32_t *x, int32_t *y, const int32_t *coef);
+    m4k_pink(x, y, MM_PINK);
+#else
     for (int i = 0; i < N; i++) {
         mm_acc a = 0;
         for (int t = 0; t < 4; t++) a += mm_mpy(MM_PINK[t], x[i + 2 * t]);
         for (int t = 0; t < 3; t++) a += mm_mpy(MM_PINK[4 + t], y[i + 2 * t]);
         y[6 + i] = mm_sat(mm_shl(a, 2));
     }
+#endif
     m_cpy(s->in, x + N, sizeof s->in);
     m_cpy(s->pink, y + N, sizeof s->pink);
+#ifndef M2K_PI32_DSP
+    int32_t red[N];
     for (int c = 0; c < 2; c++) {      /* red: its value before it adds the noise / 64 and leaks 839 / 2^23 */
         mm_acc a = mm_w(s->red[c]);
         for (int i = c; i < N; i += 2) {
@@ -175,6 +174,7 @@ MM_BLOCK mm_nois(mm_gnd_t *s, const int32_t *syn, int32_t out[2][M2K_SUB])
         }
         s->red[c] = mm_sat(a);
     }
+#endif
     const int32_t r = syn[1];
     int32_t gw = 0, gp, gr = 0;
     const mm_acc d = mm_w(MM_ONE) - mm_w(r) - mm_w(r);
@@ -186,15 +186,27 @@ MM_BLOCK mm_nois(mm_gnd_t *s, const int32_t *syn, int32_t out[2][M2K_SUB])
         gr = mm_sat(e);
         gp = mm_sat(mm_w(MM_ONE) - e);
     }
-    for (int i = 0; i < N; i++)        /* (a gain at 0: its product left out) */
-        mix[i] = mm_sat((gw ? mm_mpy(gw, x[6 + i]) : 0) + (gp ? mm_mpy(gp, y[6 + i]) : 0) + (gr ? mm_mpy(red[i], gr) : 0));
     const int32_t g_own = mm_sat(mm_w(0x400000) + mm_mpy(syn[0], 0x400000));
     const int32_t g_oth = mm_sat(mm_w(0x400000) - mm_mpy(syn[0], 0x400000));
+#ifdef M2K_PI32_DSP
+    extern void m4k_red(int32_t *state, const int32_t *x, const int32_t *y, int32_t *mix);
+    extern void m4k_width(const int32_t *mix, int32_t *out, int32_t gl, int32_t gr);
+    for (int c = 0; c < 2; c++) {
+        int32_t state[] = {s->red[c], gw, gp, gr};
+        m4k_red(state, x + 6 + c, y + 6 + c, mix + c);
+        s->red[c] = state[0];
+    }
+    m4k_width(mix, out[0], g_own, g_oth);
+    if (syn[2] < 0x400000) m_cpy(out[1], out[0], sizeof out[0]);
+#else
+    for (int i = 0; i < N; i++)        /* (a gain at 0: its product left out) */
+        mix[i] = mm_sat((gw ? mm_mpy(gw, x[6 + i]) : 0) + (gp ? mm_mpy(gp, y[6 + i]) : 0) + (gr ? mm_mpy(red[i], gr) : 0));
     for (int i = 0; i < M2K_SUB; i++) {
         const int32_t l = mix[2 * i], rr = mix[2 * i + 1];
         out[0][i] = mm_sat(mm_mpy(g_own, l) + mm_mpy(g_oth, rr));
         out[1][i] = syn[2] >= 0x400000 ? mm_sat(mm_mpy(l, g_oth) + mm_mpy(rr, g_own)) : out[0][i];
     }
+#endif
 }
 
 /* ---------------------------------------------------------------------------------------------------- FM+ */
@@ -228,50 +240,71 @@ static void mm_fm_init(mm_fm_t *f)
 }
 
 static inline mm_acc mm_wrap(mm_acc p) { return mm_w((mm_hi(p) & 0x1fff) + MM_ADDR) | mm_lo(p); }
+static inline int32_t mm_lookup(mm_acc p, int shift) { return mm_sine_at(mm_hi(p) - MM_ADDR, mm_lo(p), shift); }
 
 /* a block's phases, the step ramped from the last block's to inc (each taken before its step); mod, if given, added
  * to each step >> 12 (the carrier's FM) */
-static void mm_phases(mm_osc_t *o, mm_acc inc, const int32_t *mod, mm_acc *ph)
+#ifdef M2K_PI32_DSP
+extern void m4k_osc(mm_acc *p, int32_t *out, const int32_t *mod, const int32_t *sine);
+extern void m4k_fb(mm_acc *p, int32_t *out, int32_t amount, const int32_t *sine);
+extern int32_t m4k_fmix(const int32_t *cfg, const int32_t *x, const int32_t *y, int32_t *z);
+extern void m4k_shape(int32_t *s, int32_t *x, int32_t tone, int32_t level);
+extern void m4k_decimate(mm_decim_t *d, const int32_t *in, int32_t *out);
+_Static_assert(sizeof(mm_decim_t) == 32 && MM_N == 32 && sizeof MM_SINE == 8193 * 4, "FM+ assembly layout");
+#endif
+
+/* Run the ramp and interpolation together. Only the low 37 bits address
+ * the sine. Restore the table base once, not at every sample. */
+static void mm_samples(mm_osc_t *o, mm_acc inc, const int32_t *mod, int32_t *x)
 {
     const mm_acc old = o->inc, delta = mm_raw((inc - old) >> 5);
     o->inc = mm_raw(inc);
+#ifdef M2K_PI32_DSP
+    mm_acc p[] = {o->phase, old, delta};
+    m4k_osc(p, x, mod, mm_wave);
+    o->phase = mm_wrap(p[0]);
+#else
     mm_acc a = old, b = o->phase;
     for (int i = 0; i < MM_N; i++) {
         a += delta;
-        ph[i] = b;
+        x[i] = mm_sine_at(mm_hi(b) & 8191, mm_lo(b), mod ? 3 : 1);
         b += a;
         if (mod) b += mm_w(mod[i]) >> 12;
-        b = mm_wrap(b);
     }
-    o->phase = b;
+    o->phase = mm_wrap(b);
+#endif
 }
-static inline int32_t mm_lookup(mm_acc p, int shift) { return mm_sine_at(mm_hi(p) - MM_ADDR, mm_lo(p), shift); }
 
 static void mm_osc(mm_osc_t *o, mm_acc inc, int32_t *x)
 {
-    mm_acc ph[MM_N];
-    mm_phases(o, inc, 0, ph);
-    for (int i = 0; i < MM_N; i++) x[i] = mm_lookup(ph[i], 1);
+    mm_samples(o, inc, 0, x);
 }
 /* an operator fed back into its own phase (not interpolated) */
 static void mm_fb_osc(mm_fbo_t *o, mm_acc inc, int32_t amount, int32_t *x)
 {
+#ifdef M2K_PI32_DSP
+    mm_acc p[] = {o->phase, o->fb, inc};
+    m4k_fb(p, x, amount * 2, mm_wave);
+    o->phase = mm_raw(p[0]);
+    o->fb = mm_raw(p[1]);
+#else
     mm_acc b = o->phase, a = o->fb;
     for (int i = 0; i < MM_N; i++) {
         b = mm_wrap(b + inc + a);
-        x[i] = MM_SINE[mm_hi(b) - MM_ADDR];
+        x[i] = mm_wave[mm_hi(b) - MM_ADDR];
         b -= a;
         a = amount ? mm_mpy(x[i], amount) : 0;
     }
     o->phase = mm_raw(b);
     o->fb = mm_raw(a);
+#endif
 }
 static void mm_diff(int32_t *state, int32_t *x)
 {
     int32_t prev = *state;
     for (int i = 0; i < MM_N; i++) {
         const int32_t s = x[i];
-        x[i] = mm_sat(mm_w(s) - mm_w(prev));
+        x[i] = mm_clip24(s - prev);
         prev = s;
     }
     *state = prev;
@@ -301,10 +334,26 @@ static void mm_level(int32_t *state, int32_t k, int32_t *x)
     if (!k) { *state = x[MM_N - 1]; return; }                              /* (a knob at 64 or under: as it is) */
     for (int i = 0; i < MM_N; i++) {
         const int32_t s = x[i];
-        x[i] = mm_sat(mm_shl(mm_mpy(prev, k), 4) + mm_w(s));
+        x[i] = mm_clip24(s + (int32_t)mul_sh(prev, k, 19));
         prev = s;
     }
     *state = prev;
+}
+/* The difference feeds the tone filter, which outputs its PREVIOUS value.
+ * A feedback oscillator does not have the final level stage (level < 0). */
+static void mm_shape(mm_fm_t *f, int op, int32_t tone, int32_t level, int32_t *x)
+{
+#ifdef M2K_PI32_DSP
+    int32_t s[] = {f->diff[op], f->lp[op], f->fb[op]};
+    m4k_shape(s, x, tone, level > 0 ? level : 0);
+    f->diff[op] = s[0];
+    f->lp[op] = s[1];
+    if (level >= 0) f->fb[op] = s[2];
+#else
+    mm_diff(&f->diff[op], x);
+    mm_lowpass(&f->lp[op], tone, x);
+    if (level >= 0) mm_level(&f->fb[op], level, x);
+#endif
 }
 /* the operators' ratios to the carrier by xFRQ, x 2^20: 1/4, 1/2 to 3 in halves, then 4 5 6 7 in each octave to 64 */
 static inline int32_t mm_ratio(int32_t knob)
@@ -331,6 +380,9 @@ static inline int32_t mm_dyn_rate(int32_t knob)
 /* two stages of allpass pairs, then the two branches' mean: 32 samples to 16 */
 static void mm_decimate(mm_decim_t *d, const int32_t *c, int32_t *out)
 {
+#ifdef M2K_PI32_DSP
+    m4k_decimate(d, c, out);
+#else
     int32_t v[MM_N + 2];
     v[0] = d->v0; v[1] = d->v1;
     int32_t ya = d->ya, xe = d->xe, xo = d->xo;
@@ -352,6 +404,7 @@ static void mm_decimate(mm_decim_t *d, const int32_t *c, int32_t *out)
         out[k] = (yc + mm_sat(yd)) >> 2;                                    /* (each x 1/2, their sum halved) */
     }
     d->yc = yc; d->yd = mm_sat(yd); d->v0 = v[MM_N]; d->v1 = v[MM_N + 1];
+#endif
 }
 
 /* a trig: the envelopes start again */
@@ -368,25 +421,39 @@ static void mm_fm_trig(mm_fm_t *f, int machine, const int32_t *syn)
     f->env[2] = mm_sat(mm_mpy(mm_sat(b < 0 ? -b : b), s));
 }
 
+/* Sum the operators before the modulator's pole. On PAR, clip the first
+ * pair before adding the truncated third product. The third vector, when
+ * present, is the next 32 words after y. */
+static void mm_fmix(mm_fm_t *f, int32_t *mod, int32_t tone, const int32_t *x, int32_t gx,
+                    const int32_t *y, int32_t gy, const int32_t *z, int32_t gz)
+{
+#ifdef M2K_PI32_DSP
+    const int32_t cfg[] = {gx, gy, gz, 2 * tone, f->mod};
+    f->mod = m4k_fmix(cfg, x, y, mod);
+#else
+    for (int i = 0; i < MM_N; i++) {
+        int32_t v = mm_sat(mm_mac2(gx, x[i], gy, y[i]));
+        mod[i] = gz ? mm_clip24(v + (int32_t)mul_sh(z[i], gz, 23)) : v;
+    }
+    mm_lowpass(&f->mod, tone, mod);
+#endif
+}
+
 /* 1FRQ 1FIN 1ENV 1FB 2FRQ 2VOL TONE */
 MM_BLOCK mm_stat(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
 {
     int32_t o2[MM_N], o1[MM_N];
     const int32_t tone = MM_TONE[(syn[6] >> 16) & 127];
     mm_osc(&f->op[0], mm_shl(mm_dmul(mm_ratio(syn[4]), base), 3), o2);
-    mm_diff(&f->diff[0], o2);
-    mm_lowpass(&f->lp[0], tone, o2);
-    mm_level(&f->fb[0], mm_above(syn[5]), o2);
+    mm_shape(f, 0, tone, mm_above(syn[5]), o2);
     const int32_t fine = mm_sat(((mm_w(syn[1]) - mm_w(0x400000)) >> 2) + mm_w(0x400000));
     const int32_t ratio = mm_sat(mm_shl(mm_mpy(fine, mm_ratio(syn[0])), 1));
     mm_fb_osc(&f->fbo, mm_raw(mm_shl(mm_dmul(ratio, base), 3)), mm_sat(mm_w(syn[3]) >> 11), o1);
-    mm_diff(&f->diff[1], o1);
-    mm_lowpass(&f->lp[1], tone, o1);
+    mm_shape(f, 1, tone, -1, o1);
     const int32_t g2 = mm_square4(syn[5]);
     f->env[0] = mm_decay_env(f->env[0], syn[2]);
     const int32_t g1 = mm_sat(mm_mpy(mm_square4(syn[2]), f->env[0]));
-    for (int i = 0; i < MM_N; i++) mod[i] = mm_sat(mm_mpy(g2, o2[i]) + mm_mpy(g1, o1[i]));
-    mm_lowpass(&f->mod, tone, mod);
+    mm_fmix(f, mod, tone, o2, g2, o1, g1, 0, 0);
 }
 /* 1FRQ 1ENV 2FRQ 2ENV 3FRQ 3ENV TONE */
 MM_BLOCK mm_par(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
@@ -395,17 +462,13 @@ MM_BLOCK mm_par(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
     const int32_t tone = MM_TONE[(syn[6] >> 16) & 127];
     for (int k = 0; k < 3; k++) {
         mm_osc(&f->op[k], mm_shl(mm_dmul(mm_ratio(syn[2 * k]), base), 3), o[k]);
-        mm_diff(&f->diff[k], o[k]);
-        mm_lowpass(&f->lp[k], tone, o[k]);
-        mm_level(&f->fb[k], mm_above(syn[2 * k + 1]), o[k]);
+        mm_shape(f, k, tone, mm_above(syn[2 * k + 1]), o[k]);
     }
     for (int k = 0; k < 3; k++) {
         f->env[k] = mm_decay_env(f->env[k], syn[2 * k + 1]);
         g[k] = mm_sat(mm_mpy(mm_square4(syn[2 * k + 1]), f->env[k]));
     }
-    for (int i = 0; i < MM_N; i++)
-        mod[i] = mm_sat(mm_w(mm_sat(mm_mpy(g[0], o[0][i]) + mm_mpy(g[1], o[1][i]))) + mm_mpy(o[2][i], g[2]));
-    mm_lowpass(&f->mod, tone, mod);
+    mm_fmix(f, mod, tone, o[0], g[0], o[1], g[1], o[2], g[2]);
 }
 /* 1FRQ 1FEN 1VOL 1VEN 2FRQ 2ENV 2FB */
 MM_BLOCK mm_dyn(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
@@ -415,21 +478,17 @@ MM_BLOCK mm_dyn(mm_fm_t *f, const int32_t *syn, mm_acc base, int32_t *mod)
     f->env[2] = mm_sat(pe);
     const int32_t r1 = syn[0] > 0x7effff ? MM_ONE : syn[0];
     mm_osc(&f->op[0], mm_shl(mm_dmul(r1, mm_raw(base + (pe >> 12))), 1), o1);
-    mm_diff(&f->diff[0], o1);
-    mm_lowpass(&f->lp[0], 0x400000, o1);
     const mm_acc ve = mm_mpy(-mm_dyn_rate(syn[3]), f->env[1]);          /* its level envelope, about 1VOL */
     f->env[1] = mm_sat(ve);
     const mm_acc above = mm_w(syn[2]) + ve - mm_w(0x400000);
-    mm_level(&f->fb[0], above >= 0 ? mm_sat(above) : 0, o1);
+    mm_shape(f, 0, 0x400000, above >= 0 ? mm_sat(above) : 0, o1);
     const int32_t q = syn[4] > 0x7effff ? MM_ONE : syn[4];
     mm_fb_osc(&f->fbo, mm_raw(mm_shl(mm_dmul(mm_sat(mm_mpy(q, q)), base), 2)), mm_sat(mm_w(syn[6]) >> 11), o2);
-    mm_diff(&f->diff[1], o2);
-    mm_lowpass(&f->lp[1], 0x400000, o2);
+    mm_shape(f, 1, 0x400000, -1, o2);
     const int32_t g1 = mm_sat(mm_shl(mm_mpy(syn[2], syn[2]) + mm_w(f->env[1]), 2));
     f->env[0] = mm_decay_env(f->env[0], syn[5]);
     const int32_t g2 = mm_sat(mm_mpy(mm_square4(syn[5]), f->env[0]));
-    for (int i = 0; i < MM_N; i++) mod[i] = mm_sat(mm_mpy(g1, o1[i]) + mm_mpy(g2, o2[i]));
-    mm_lowpass(&f->mod, 0x400000, mod);
+    mm_fmix(f, mod, 0x400000, o1, g1, o2, g2, 0, 0);
 }
 
 /* a block of an FM+ machine. syn: its first seven SYN words; pitch: the pitch index; trig: a note's trig comes with it */
@@ -438,12 +497,10 @@ MM_BLOCK mm_fm_block(mm_fm_t *f, int machine, const int32_t *syn, int32_t pitch,
     if (trig) mm_fm_trig(f, machine, syn);
     const mm_acc base = mm_sat48(mm_dmul(0x0be37c, mm_freq(pitch)));
     int32_t mod[MM_N], car[MM_N];
-    mm_acc ph[MM_N];
     if (machine == MM_STAT) mm_stat(f, syn, base, mod);
     else if (machine == MM_PAR) mm_par(f, syn, base, mod);
     else mm_dyn(f, syn, base, mod);
-    mm_phases(&f->car, base, mod, ph);
-    for (int i = 0; i < MM_N; i++) car[i] = mm_lookup(ph[i], 3);
+    mm_samples(&f->car, base, mod, car);
     mm_decimate(&f->dec, car, out);
 }
 
@@ -569,16 +626,22 @@ static int mm_clb(mm_acc a)
     int n = 0;
     uint32_t v = (uint32_t)(u >> 32);
     if (!v) { v = (uint32_t)u; n = 32; }
-    if (!(v >> 16)) { n += 16; v <<= 16; }
-    if (!(v >> 24)) { n += 8; v <<= 8; }
-    if (!(v >> 28)) { n += 4; v <<= 4; }
-    if (!(v >> 30)) { n += 2; v <<= 2; }
-    if (!(v >> 31)) n += 1;
-    return 9 - n;
+    return 9 - n - (v ? __builtin_clz(v) : 31);
 }
 static inline mm_acc mm_normf(mm_acc a, int s) { return s >= 0 ? a >> (s > 63 ? 63 : s) : mm_shl(a, -s); }
 static int32_t mm_div(mm_acc a, int32_t s)
 {
+    /* All three callers start with a positive whole word. The first
+     * injected bit is zero, followed by 23 quotient bits. Divide in
+     * 8+8+7 bit chunks: each remainder is below 2^23. Retain the
+     * DSP's non-restoring overflow and zero-divisor behaviour below. */
+    if (a >= 0 && !mm_lo(a) && s > 0 && s <= MM_ONE && a < mm_w(s)) {
+        uint32_t v = (uint32_t)(a >> 16), den = (uint32_t)s;
+        uint32_t q = v / den;
+        v = (v - q * den) << 8;
+        uint32_t mid = v / den;
+        return (int32_t)((q << 15) + (mid << 7) + ((v - mid * den) << 7) / den);
+    }
     uint64_t d = (uint64_t)a & 0xffffffffffffffULL;
     const uint64_t sv = (uint64_t)mm_w(s);
     unsigned carry = 0;
@@ -714,8 +777,8 @@ MM_BLOCK mm_saw(mm_sw_t *s, const int32_t *syn, int32_t pitch, mm_acc freq, int3
     const int32_t p = pitch > 0x6000 ? 0x6000 : pitch;
     const int oct = p >> 11, idx = p & 0x7ff;
     mm_acc period[5], f[5], old[5];
-    period[0] = mm_sat48(mm_mpy(0x17a6, mm_sat(mm_w(mm_t3(MM_EXP, 0x7ff - idx)) >> oct)));
-    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, idx)) >> 12, oct)), 0x56982b));
+    period[0] = mm_sat48(mm_mpy(0x17a6, mm_sat(mm_w(MM_EXP[0x7ff - idx]) >> oct)));
+    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(MM_EXP[idx]) >> 12, oct)), 0x56982b));
     const int i1 = mm_sat(mm_rnd(mm_mpy(syn[1], 0x80))), i2 = mm_sat(mm_rnd(mm_mpy(syn[1], 0x40)));
     const int at[4] = {i1, i1, i2, i2};
     for (int k = 1; k < 5; k++) {
@@ -811,8 +874,8 @@ MM_BLOCK mm_ens(mm_sw_t *s, const int32_t *syn, int32_t pitch, int32_t *x)
     p = p < 0x800 ? 0 : p - 0x800;
     const int oct = p >> 11, idx = p & 0x7ff;
     mm_acc period[4], f[4];
-    period[0] = mm_sat48(mm_mpy(mm_sat(mm_w(mm_t3(MM_EXP, 0x7ff - idx)) >> oct), 0x17a6));
-    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, idx)) >> 12, oct)), 0x56982b));
+    period[0] = mm_sat48(mm_mpy(mm_sat(mm_w(MM_EXP[0x7ff - idx]) >> oct), 0x17a6));
+    f[0] = mm_sat48(mm_mpy(mm_sat(mm_shl(mm_w(MM_EXP[idx]) >> 12, oct)), 0x56982b));
     int32_t ratio[4] = {0};
     for (int k = 1; k < 4; k++) {
         const int n = mm_hi(mm_mpy(0x80, syn[k - 1]));
@@ -875,6 +938,22 @@ MM_BLOCK mm_chorus(mm_sw_t *s, const int32_t *syn, const int32_t *pan, int32_t *
     const int32_t s1 = mm_sat(mm_mpy(MM_ONE, sm)), sw = mm_sat(mm_mpy(sm, across));
     const int32_t gr = mm_sat(mm_mpy(pan[0], s->gate)), gl = mm_sat(mm_mpy(s->gate, pan[1]));
     const int32_t c[4] = {mm_sat(mm_mpy(gl, s1)), mm_sat(mm_mpy(gr, sw)), mm_sat(mm_mpy(sw, gl)), mm_sat(mm_mpy(s1, gr))};
+#ifdef M2K_PI32_DSP
+    extern void m4k_ens_lfo(int32_t *state, int32_t phase[2][16], int32_t rate);
+    extern void m4k_ens_read(const int32_t *line, int32_t *phase, int base);
+    extern void m4k_ens_mix(const int32_t *cfg, int32_t *write, const int32_t tap[2][16], int32_t io[2][16]);
+    int32_t tap[2][M2K_SUB];
+    const int32_t cfg[] = {dry, c[0], c[1], c[2], c[3]};
+    m4k_ens_lfo(s->lfo, tap, 239);
+    if (c[0] | c[1] | c[2] | c[3]) {
+        m4k_ens_read(line, tap[0], s->wp - 400);
+        m4k_ens_read(line, tap[1], s->wp - 400);
+    }
+    /* The write cursor is always aligned to 16 samples. When wet=0
+     * the two LFO vectors are multiplied by zero, no tap reads needed. */
+    m4k_ens_mix(cfg, line + s->wp, tap, io);
+    s->wp = (s->wp + M2K_SUB) & 1023;
+#else
     int32_t lfo[2][M2K_SUB];           /* the LFOs, stepped on (forward Euler, saturating at 48 bits) */
     mm_acc a = mm_w(s->lfo[0]), b = mm_w(s->lfo[1]);
     int32_t y1 = s->lfo[0];
@@ -909,6 +988,7 @@ MM_BLOCK mm_chorus(mm_sw_t *s, const int32_t *syn, const int32_t *pan, int32_t *
             io[1][i] = mm_sat(mm_mpy(io[1][i], dry));
         }
     }
+#endif
 }
 
 /* ------------------------------------------------------------------------------------------------ RINGMOD */
@@ -921,6 +1001,9 @@ MM_BLOCK mm_chorus(mm_sw_t *s, const int32_t *syn, const int32_t *pan, int32_t *
  * 1, in both products. The EXT input is one signal here (the Monomachine's has two sides: with them alike, as a
  * MONO4K track hands it, both sides' carriers are the same). */
 #define MM_AP 4
+#ifdef M2K_PI32_DSP
+extern void m4k_drive(const int32_t *in, int32_t *out, int32_t *copy, int32_t gain);
+#endif
 static const int32_t MM_APC[MM_AP][2] = {      /* a second-order allpass: y = cb x + ca x1 + x2 - ca y1 - cb y2 */
     {0x349cf2, -0x2ce02a}, {0x568ef0, 0x1dafa8}, {0x0075b6, 0x188629}, {-0x4c66eb, 0x170fca},
 };
@@ -946,16 +1029,22 @@ static void mm_ring_init(mm_ring_t *q)
 }
 static void mm_allpass(int32_t s[MM_AP][4], int32_t *x)
 {
+#ifdef M2K_PI32_DSP
+    extern void m4k_ap(int32_t (*state)[4], int32_t *io, const int32_t (*k)[2]);
+    _Static_assert(MM_AP == 4, "FM-1 ring allpass layout");
+    m4k_ap(s, x, MM_APC);
+#else
     for (int j = 0; j < MM_AP; j++) {
         const int32_t ca = MM_APC[j][0], cb = MM_APC[j][1];
         int32_t *m = s[j];
         for (int i = 0; i < M2K_SUB; i++) {
-            const int32_t y = mm_sat(mm_w(m[0]) + mm_mpy(m[1] - m[3], ca) + mm_mpy(x[i] - m[2], cb));
+            const int32_t y = mm_sat(mm_w(m[0]) + mm_mac2(m[1] - m[3], ca, x[i] - m[2], cb));
             m[0] = m[1]; m[1] = x[i];
             m[2] = m[3]; m[3] = y;
             x[i] = y;
         }
     }
+#endif
 }
 /* a block. ctl: the block words of WAVE EXT MIX INP; pitch: the pitch index; in: the input, left and right; ext: the
  * EXT input; alike: the two inputs are the same (once the two sides' memories are too, so are their outputs: one side
@@ -963,8 +1052,17 @@ static void mm_allpass(int32_t s[MM_AP][4], int32_t *x)
 MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t in[2][M2K_SUB], const int32_t *ext,
                           int alike, int32_t out[2][M2K_SUB])
 {
-    int32_t sine[M2K_SUB], sq[M2K_SUB + 1], shape[M2K_SUB], wave[M2K_SUB], car[M2K_SUB];
-    int32_t dry[M2K_SUB], ap[2][M2K_SUB], p1[2][M2K_SUB];
+    int32_t sine[M2K_SUB], car[M2K_SUB], ap[2][M2K_SUB];
+#ifdef M2K_PI32_DSP
+    extern void m4k_ring_sine(const mm_acc *, int32_t *, const int32_t *);
+    extern void m4k_square(int32_t *, const int32_t *, int32_t *);
+    extern void m4k_carrier(int32_t *, int32_t *, const int32_t *, const int32_t *);
+    extern void m4k_ring_mul(const int32_t *, int32_t *, int32_t *, const int32_t *);
+    int32_t p1[2][M2K_SUB + 8];
+#else
+    int32_t dry[M2K_SUB], p1[2][M2K_SUB];
+    int32_t sq[M2K_SUB + 1], shape[M2K_SUB], wave[M2K_SUB];
+#endif
     const mm_acc freq = mm_sat48(mm_freq(pitch)), period = mm_period(freq);
 
     /* the sine: this block from the last block's place and step; the next place from the square's phase */
@@ -978,10 +1076,15 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
     mm_acc p = q->phase;
     q->phase = mm_raw(nb);
     const mm_acc step = mm_sat48(old_inc);
+#ifdef M2K_PI32_DSP
+    const mm_acc osc[] = {p, step};
+    m4k_ring_sine(osc, sine, mm_wave);
+#else
     for (int i = 0; i < M2K_SUB; i++) {
         p = mm_wrap(p + step);
         sine[i] = mm_lookup(p, 1);
     }
+#endif
 
     /* the square's phase, rescaled when the frequency changes */
     const mm_acc old_freq = q->freq;
@@ -1002,12 +1105,14 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
     mm_impulses(q->ring, q->slot, &e, h2, &q->sign);
 
     /* integrated into a square (a slight leak) */
+#ifndef M2K_PI32_DSP
     mm_acc a = mm_w(q->square);
     for (int i = 0; i < M2K_SUB; i++) {
         sq[i] = mm_sat(a);
         a += mm_mpy(0x2ccccd, q->ring[q->slot + i]) - mm_mpy(0x54, sq[i]);
     }
     sq[M2K_SUB] = q->square = mm_sat(a);
+#endif
 
     /* WAVE above 64: towards a triangle, through a low-pass that follows the pitch */
     const int32_t c_old = q->shape_coef;
@@ -1018,6 +1123,11 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
     const mm_acc wb = mm_w(ctl[0]) - mm_w(0x400000);
     const int32_t w2 = mm_sat(wb < 0 ? 0 : (mm_acc)((uint64_t)wb << 1));
     const int32_t keep = mm_sat(mm_w(MM_ONE) - mm_w(w2)), tri = mm_sat(mm_mpy(w2, 0x19999a));
+#ifdef M2K_PI32_DSP
+    int32_t pulse[] = {q->square, q->shaped, c_old, keep, tri};
+    m4k_square(pulse, q->ring + q->slot, car);
+    q->square = pulse[0]; q->shaped = pulse[1];
+#else
     a = mm_w(q->shaped);
     for (int i = 0; i < M2K_SUB; i++) {
         const int32_t prev = mm_sat(a);
@@ -1025,11 +1135,13 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
         shape[i] = mm_sat(mm_mpy(keep, prev) + (tri ? mm_mpy(sq[i + 1], tri) : 0));
     }
     q->shaped = mm_sat(a);
+#endif
 
     /* the DC blocker, its corner following the pitch, then x 16 */
     const int32_t kd = mm_t3(MM_DC, q->dc_index);
     q->dc_index = mm_dc_index(pitch, 0x80000);
     const int32_t g = mm_sat((mm_w(MM_ONE) - mm_w(kd) + mm_w(MM_ONE)) >> 1);
+#ifndef M2K_PI32_DSP
     a = mm_w(q->dc);
     int32_t xp = q->dc_in;
     for (int i = 0; i < M2K_SUB; i++) {
@@ -1040,12 +1152,19 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
     }
     q->dc = mm_sat(a);
     q->dc_in = xp;
+#endif
 
     /* the carrier: the sine and the wave by WAVE (below 64), the EXT input by EXT */
     const int32_t w1 = mm_sat((mm_acc)((uint64_t)mm_w(ctl[0]) << 1)), own = mm_sat(mm_w(0x7f0000) - mm_w(ctl[1]));
     const int32_t ws = mm_sat(mm_mpy(own, mm_sat(mm_w(0x7f0000) - mm_w(w1)))), ww = mm_sat(mm_mpy(own, w1));
+#ifdef M2K_PI32_DSP
+    int32_t dc[] = {q->dc, q->dc_in, g, kd, ws, ww, ctl[1]};
+    m4k_carrier(dc, car, sine, ext);
+    q->dc = dc[0]; q->dc_in = dc[1];
+#else
     for (int i = 0; i < M2K_SUB; i++)
         car[i] = mm_sat((ws ? mm_mpy(sine[i], ws) : 0) + (ww ? mm_mpy(wave[i], ww) : 0) + (ctl[1] ? mm_mpy(ext[i], ctl[1]) : 0));
+#endif
 
     /* each side's input, its allpass half and its 8-sample delay half */
     const int32_t gin = mm_sat(mm_mpy(ctl[3], ctl[3]));
@@ -1059,6 +1178,16 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
     } else sides = 2;
     for (int c = sides - 1; c >= 0; c--) {     /* (the right first, as the original) */
         const int32_t *x = in[alike ? 0 : c];                               /* (alike: the left is both) */
+#ifdef M2K_PI32_DSP
+        /* Consume delay8 before overwriting it. The last eight dry
+         * samples of this block survive the in-place carrier loop. */
+        const int32_t cfg[] = {mix, plain, half_mix, q->carrier};
+        m_cpy(p1[c], q->side[c].delay8, sizeof q->side[c].delay8);
+        m4k_drive(x, p1[c] + 8, ap[c], gin);
+        mm_allpass(q->side[c].ap[0], ap[c]);
+        m4k_ring_mul(cfg, p1[c], ap[c], car);
+        m_cpy(q->side[c].delay8, p1[c] + 16, sizeof q->side[c].delay8);
+#else
         for (int i = 0; i < M2K_SUB; i++) ap[c][i] = dry[i] = mm_sat((mm_acc)((uint64_t)mm_mpy(x[i], gin) << 2));
         mm_allpass(q->side[c].ap[0], ap[c]);
         int32_t last = q->carrier;
@@ -1070,6 +1199,7 @@ MM_BLOCK mm_ring_block(mm_ring_t *q, const int32_t *ctl, int32_t pitch, int32_t 
         }
         for (int i = 0; i < 8; i++) q->side[c].delay8[i] = dry[8 + i];
         for (int i = 0; i < M2K_SUB; i++) ap[c][i] = mm_sat(mm_mpy(ap[c][i], mm_sat(mm_mpy(mix, car[i])) + plain));
+#endif
         mm_allpass(q->side[c].ap[1], ap[c]);
     }
     q->carrier = car[M2K_SUB - 1];
@@ -1207,6 +1337,12 @@ static void mm_vo_trig(mm_vo_t *v, const int32_t *syn, int32_t amp)
 /* a biquad over the block (P:$1471ac): y = 2 (c0 x + c1 x[-1] + c2 x[-2] - c3 y[-1] - c4 y[-2]) */
 static void mm_vbiquad(const int32_t *c, int32_t *xs, int32_t *ys, const int32_t *in, int32_t *out)
 {
+#ifdef M2K_PI32_DSP
+    extern void m4k_bq(int32_t *s, const int32_t *k, const int32_t *in, int32_t *out);
+    int32_t s[] = {xs[0], xs[1], ys[0], ys[1]};
+    m4k_bq(s, c, in, out);
+    xs[0] = s[0]; xs[1] = s[1]; ys[0] = s[2]; ys[1] = s[3];
+#else
     int32_t x1 = xs[0], x2 = xs[1], y1 = ys[0], y2 = ys[1];
     for (int n = 0; n < M2K_SUB; n++) {
         const int32_t x = in[n];
@@ -1216,6 +1352,7 @@ static void mm_vbiquad(const int32_t *c, int32_t *xs, int32_t *ys, const int32_t
         out[n] = y1;
     }
     xs[0] = x1; xs[1] = x2; ys[0] = y1; ys[1] = y2;
+#endif
 }
 
 /* a formant resonator over the block (P:$1471f5, $147204), its coefficient and gain ramped from the last block's (a
@@ -1226,27 +1363,35 @@ static void mm_formant(mm_vo_t *v, int chain, int k, int32_t freq, const int32_t
     const mm_acc coef = mm_mpy(mm_curve(MM_FCOS, 139 + mm_hi(mm_mpy(f, 0x614))), MM_VCOSK[k]);
     const int32_t gain = mm_t3(MM_VGAIN, k * 1568 + mm_hi(mm_mpy(f, 0x620)));
     int32_t *last = v->ramp[chain][k];
-    const mm_acc dg = mm_shl(mm_sat(mm_w(gain) - mm_w(last[0])), 20), dc = mm_shl(mm_sat(coef - mm_w(last[1])), 20);
-    mm_acc ga = mm_w(last[0]), ca = mm_w(last[1]);
+    /* Both ramps start on whole words, take sixteen 1/16 steps towards
+     * another signed word and cannot overshoot. Four fractional bits suffice. */
+    const int32_t dg = mm_clip24(gain - last[0]), dc = mm_sat(coef - mm_w(last[1]));
+    int32_t ga = last[0] * 16, ca = last[1] * 16;
     last[0] = gain;
     last[1] = mm_sat(coef);
     const int32_t rad = MM_VRAD[k];
+#ifdef M2K_PI32_DSP
+    extern void m4k_formant(int32_t *s, const int32_t *ctl, const int32_t *in, int32_t *out);
+    const int32_t ctl[] = {ga, ca, dg, dc, rad, sum};
+    m4k_formant(v->res[chain][k], ctl, in, out);
+#else
     int32_t y1 = v->res[chain][k][0], y2 = v->res[chain][k][1];
     const int still = !dg && !dc;              /* nothing to ramp (most blocks): the gain and coefficient as they are */
     int32_t g = last[0], c = last[1];
     for (int n = 0; n < M2K_SUB; n++) {
         if (!still) {
-            g = mm_sat(ga); c = mm_sat(ca);
+            g = ga >> 4; c = ca >> 4;
             ga += dg;
             ca += dc;
         }
-        const mm_acc a = mm_mpy(g, in[n]) - 2 * mm_mpy(c, y1) - mm_mpy(y2, rad);
+        const mm_acc a = mm_mac2(g, in[n], -2 * c, y1) - mm_mpy(y2, rad);
         y2 = y1;
         y1 = mm_sat(a);
         out[n] = sum ? mm_sat(mm_w(out[n]) + a) : y1;
     }
     v->res[chain][k][0] = y1;
     v->res[chain][k][1] = y2;
+#endif
 }
 
 /* one block. syn: the SYN words; pitch: the kernel's index; amp: the track's amp envelope, 24 bits; out: mono */
@@ -1498,6 +1643,12 @@ MM_BLOCK mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t amp,
     mm_acc level;
     {
         const int32_t rate = mm_sat(mm_w(fq) + mm_w(0x20c5));
+#ifdef M2K_PI32_DSP
+        extern void m4k_follow(mm_acc *p, int32_t rate, const int32_t *src);
+        mm_acc p[] = {v->lev_b, v->lev_a};
+        m4k_follow(p, rate * 2, src);
+        const mm_acc lb = p[0], la = p[1];
+#else
         mm_acc lb = v->lev_b, la = v->lev_a;
         for (int n = 0; n < M2K_SUB; n++) {
             const int32_t al = mm_sat(la);
@@ -1505,6 +1656,7 @@ MM_BLOCK mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t amp,
             lb += mm_mpy(src[n], src[n]) - p;
             la += p - mm_mpy(al, rate);
         }
+#endif
         v->lev_b = mm_long(mm_sat(lb), mm_lo(lb));
         v->lev_a = mm_long(mm_sat(la), mm_lo(la));
         level = la;
@@ -1520,26 +1672,32 @@ MM_BLOCK mm_vo_block(mm_vo_t *v, const int32_t *syn, int32_t pitch, int32_t amp,
         if (x < 0) x = 0;
         x = mm_rnd(x >> 7);
         const int shift = mm_hi(x >> 11) & 0x3f, frac = mm_hi(x) & 0x7ff;
-        even = mm_sat(mm_shl(mm_w(mm_t3(MM_EXP, 0x7ff - frac)) >> shift, 12));
+        even = mm_sat(mm_shl(mm_w(MM_EXP[0x7ff - frac]) >> shift, 12));
     }
     const int32_t held = v->v_state == 1 ? 0x7ffff8 : mm_sat(mm_shl(mm_w(amp), 8));
     v->v_level = mm_sat(mm_mpy(v->t_level, mm_sat(mm_mpy(v->v_level, held))));
     {
         const mm_acc gain = mm_mpy(even, v->v_level);
         const int32_t g1 = mm_sat(gain), cv = v->c_vol;
-        const mm_acc dg = mm_shl(mm_sat(gain - mm_w(v->g_last)), 20), de = mm_shl(mm_sat(mm_w(v->c_level) - mm_w(v->e_last)), 20);
-        mm_acc ga = mm_w(v->g_last), ea = mm_w(v->e_last);
+        const int32_t dg = mm_sat(gain - mm_w(v->g_last)), de = mm_clip24(v->c_level - v->e_last);
+        int32_t ga = v->g_last * 16, ea = v->e_last * 16;
         const int cons = cv && (v->e_last || v->c_level);      /* (else its two products are of 0: left out) */
         v->g_last = g1;
         v->e_last = v->c_level;
+#ifdef M2K_PI32_DSP
+        extern void m4k_vgain(const int32_t *p, const int32_t *src, const int32_t *b, int32_t *out);
+        const int32_t p[] = {ga, ea, dg, de, cons ? cv : 0};
+        m4k_vgain(p, src, b, a);
+#else
         for (int n = 0; n < M2K_SUB; n++) {
-            const int32_t g = mm_sat(ga), e = mm_sat(ea);
+            const int32_t g = ga >> 4, e = ea >> 4;
             ga += dg;
             ea += de;
             mm_acc y = mm_shl(mm_mpy(g, src[n]), 12);
             if (cons) y += mm_mpy(e, mm_sat(mm_mpy(b[n], cv)));
             a[n] = mm_sat(y);
         }
+#endif
     }
     static const int32_t shape[5] = {0x3fffd6, 0x941206 - 0x1000000, 0x2e6f69, 0x8b8d50 - 0x1000000, 0x372839};
     mm_vbiquad(shape, v->of_x, v->of_y, a, out);
@@ -1570,12 +1728,28 @@ MM_BLOCK mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], int
     const int sides = alike ? 1 : 2;
     const int32_t g_in = mm_sat(mm_mpy(ctl[7], ctl[7]));
     for (int c = 0; c < sides; c++)
+#ifdef M2K_PI32_DSP
+        m4k_drive(in[c], dry[c], 0, g_in);
+#else
         for (int i = 0; i < M2K_SUB; i++) dry[c][i] = mm_sat(mm_shl(mm_mpy(in[c][i], g_in), 2));
+#endif
 
     const int32_t avg = MM_FAST[mm_dx_index(ctl[6])];
     const mm_acc thr = mm_mpy(ctl[2], -0x300000) + mm_w(0x320000);
     const int32_t slope = mm_sat(mm_shl(mm_w(0x400000) - mm_mpy(ctl[4], 0x3fc000), 1));   /* 1 / the ratio */
     const int32_t atk = MM_FAST[mm_dx_index(ctl[0])], rel = MM_SLOW[mm_dx_index(ctl[1])];
+#ifdef M2K_PI32_DSP
+    extern void m4k_detector(int32_t *, const int32_t *, const int32_t *, int32_t *);
+    extern void m4k_makeup(const int32_t *, const int32_t *, const int32_t *, int32_t *);
+    /* Both smoothed states are convex combinations of unsigned 23-bit
+     * words with coefficients <= 1581119. Keep all 24 fractional bits. */
+    int32_t cfg[] = {(int32_t)mm_lo(x->power), mm_hi(x->power), x->gain, x->target,
+                     avg * 512, slope, mm_hi(thr), (int32_t)(mm_lo(thr) >> 17),
+                     atk * 512, rel * 512, (int32_t)(intptr_t)MM_VLOG, (int32_t)(intptr_t)MM_EXP};
+    m4k_detector(cfg, dry[0], dry[!alike], gain);
+    x->power = mm_long(cfg[1], (uint32_t)cfg[0]);
+    x->gain = cfg[2]; x->target = cfg[3];
+#else
     mm_acc g = mm_w(x->gain);
     for (int i = 0; i < M2K_SUB; i++) {
         /* the detector: the louder side's power */
@@ -1590,7 +1764,7 @@ MM_BLOCK mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], int
         mm_acc cut = mm_mpy(slope, mm_sat(lg - thr)) + mm_w(mm_sat(thr)) - mm_w(mm_sat(lg));
         if (cut < 0) cut = 0;
         const int32_t r = mm_hi(mm_rnd(cut >> 7));
-        const int32_t target = mm_hi(mm_w(mm_t3(MM_EXP, 2047 - (r & 0x7ff))) >> ((r >> 11) & 0x3f));
+        const int32_t target = mm_hi(mm_w(MM_EXP[2047 - (r & 0x7ff)]) >> ((r >> 11) & 0x3f));
         /* the gain after the target */
         const int32_t c = x->target >= target ? atk : rel;
         x->target = target;
@@ -1598,15 +1772,20 @@ MM_BLOCK mm_dx_block(mm_dx_t *x, const int32_t *ctl, int32_t in[2][M2K_SUB], int
         gain[i] = mm_sat(g);
     }
     x->gain = mm_sat(g);
+#endif
 
     const int32_t keep = mm_sat(mm_w(MM_ONE) - mm_w(ctl[3]));
     const int32_t makeup = mm_sat(mm_mpy(mm_sat(mm_mpy(ctl[5], ctl[5])), 0x7f8000) + mm_w(0x8000));
     const int32_t wet = mm_sat(mm_mpy(ctl[3], makeup));
     for (int c = 0; c < sides; c++)
+#ifdef M2K_PI32_DSP
+        m4k_makeup((const int32_t[]){keep, wet}, dry[c], gain, out[c]);
+#else
         for (int i = 0; i < M2K_SUB; i++) {
             const int32_t squeezed = mm_sat(mm_mpy(dry[c][i], gain[i]));
             out[c][i] = mm_sat(mm_s56(mm_shl(mm_mpy(squeezed, wet), 8) + mm_mpy(keep, dry[c][i])));
         }
+#endif
     if (alike) m_cpy(out[1], out[0], sizeof out[0]);
 }
 
@@ -1667,7 +1846,12 @@ static void mm_ch_init(mm_ch_t *h, int32_t del)
 
 #ifdef M2K_PI32_DSP
 _Static_assert(MM_CH_LEN == 2048 && __builtin_offsetof(mm_ch_line_t, lo) == 4096, "FM-1 tap layout");
-extern int32_t m4k_taps(const mm_ch_line_t *r, const mm_acc *delay, int32_t span, const int32_t *phases);
+typedef struct { mm_acc d, step; int32_t span, dw; } mm_sweep_t;
+_Static_assert(__builtin_offsetof(mm_ch_t, cs) == __builtin_offsetof(mm_ch_t, sn) + 4 &&
+               __builtin_offsetof(mm_sweep_t, span) == 16, "FM-1 oscillator and tap ramps");
+extern void m4k_sweep(const mm_ch_line_t *, const mm_sweep_t *, const int32_t (*)[16], int32_t *);
+extern void m4k_rotate(int32_t (*)[16], const int32_t *);
+extern void m4k_ch_mix(int32_t *, const int32_t *, const int32_t *, int16_t *);
 #else
 static inline int32_t mm_ch_tap(const mm_ch_line_t *r, mm_acc d, int32_t span, int32_t phase)
 {
@@ -1703,6 +1887,20 @@ MM_BLOCK mm_ch_read(mm_ch_t *h, const mm_ch_line_t line[2], const int32_t *p, in
     const mm_acc step = (h->delay - d + mm_w(16)) >> 4;
     d += mm_w(h->pos);
 
+#ifdef M2K_PI32_DSP
+    extern void m4k_ens_lfo(int32_t *state, int32_t phase[2][16], int32_t rate);
+    int32_t phase[2][16];
+    m4k_ens_lfo(&h->sn, phase, rate);
+    if (h->fill) {
+        m_set(taps, 0, 2 * M2K_SUB * sizeof **taps);
+        return;
+    }
+    const mm_sweep_t sweep = {d, step, span, dw};
+    const int32_t rot[] = {rs, rc, ds, dc};
+    m4k_sweep(line, &sweep, phase, taps[0]);
+    m4k_rotate(phase, rot);
+    m4k_sweep(line + 1, &sweep, phase, taps[1]);
+#else
     mm_acc s = mm_w(h->sn), co = mm_w(h->cs);
     int32_t late = h->sn;
     for (int i = 0; i < M2K_SUB; i++, d += step, rs += ds, rc += dc, span += dw) {
@@ -1719,14 +1917,9 @@ MM_BLOCK mm_ch_read(mm_ch_t *h, const mm_ch_line_t line[2], const int32_t *p, in
                     y = mm_sat(2 * dot(rc >> 4, sn, -(rs >> 4), cs));
                 }
                 const mm_acc a = mm_w(-x) >> 1, b = mm_mpy(0x6ed9ec, y);
-#ifdef M2K_PI32_DSP
-                const int32_t phases[] = {x, mm_sat(a + b), mm_sat(a - b)};
-                const int32_t sum = m4k_taps(&line[c], &d, span >> 4, phases);
-#else
                 const int32_t sum = mm_ch_tap(&line[c], d, span >> 4, x)
                                   + mm_ch_tap(&line[c], d, span >> 4, mm_sat(a + b))
                                   + mm_ch_tap(&line[c], d, span >> 4, mm_sat(a - b));
-#endif
                 wet = mm_sat(mm_mpy(0x2aaaaa, sum));   /* (1/3 x the open gate), truncated before the sum */
             }
             taps[c][i] = wet;
@@ -1734,6 +1927,7 @@ MM_BLOCK mm_ch_read(mm_ch_t *h, const mm_ch_line_t line[2], const int32_t *p, in
     }
     h->sn = (int32_t)(s >> 24);
     h->cs = (int32_t)(co >> 24);
+#endif
 }
 
 MM_BLOCK mm_ch_mix(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p, const int32_t in[2][M2K_SUB],
@@ -1745,6 +1939,12 @@ MM_BLOCK mm_ch_mix(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p, const int
     const int32_t back = mm_sat(mm_w(fb)), thru = mm_sat(mm_w(MM_ONE - fb) >> 1);
     const int32_t coef = MM_TONE[p[6] >> 16];
     for (int c = 0; c < 2; c++) {
+#ifdef M2K_PI32_DSP
+        int32_t cfg[] = {gain, thru, back, coef, keep, mix, h->lp[c],
+                         (int32_t)(intptr_t)(line[c].lo + h->pos), (int32_t)(intptr_t)out[c]};
+        m4k_ch_mix(cfg, in[c], taps[c], line[c].hi + h->pos);
+        h->lp[c] = cfg[6];
+#else
         mm_acc lp = mm_w(h->lp[c]);
         for (int i = 0; i < M2K_SUB; i++) {
             const int32_t wet = taps[c][i];
@@ -1757,6 +1957,7 @@ MM_BLOCK mm_ch_mix(mm_ch_t *h, mm_ch_line_t line[2], const int32_t *p, const int
             out[c][i] = mm_sat(2 * dot(keep, dry, mix, wet));
         }
         h->lp[c] = mm_sat(lp);
+#endif
     }
     h->pos = (h->pos + M2K_SUB) & (MM_CH_LEN - 1);
     if (h->fill) h->fill--;

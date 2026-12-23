@@ -54,6 +54,13 @@ static inline void fx_return(int32_t *out, int32_t *z, int32_t x, int shift)
  * read them. Retire a bank only between blocks. Each ringing line keeps
  * its first bank and its time, including over a lock across the centre. */
 static unsigned dl_active;
+static uint32_t dl_clock_sps, dl_clock_tick;
+static inline uint32_t dl_tick(uint32_t sps)
+{
+    const uint32_t tick = sps ? (4064256000u + sps / 2) / sps : 2880;
+    return CLAMP(tick, 720u, 7200u);
+}
+
 MM_BLOCK dl_assign(void)
 {
     unsigned mask = 0;
@@ -62,6 +69,10 @@ MM_BLOCK dl_assign(void)
         if (!t->dsleep || dub_snap == i + 1 ||
             ((t->sounding || t->astage) && P8(t, P_DSND) != 64 * 256))
             mask |= 1u << i;
+    }
+    if (mask && (dl_clock_sps != sps_q8 || !dl_clock_tick)) {
+        dl_clock_sps = sps_q8;
+        dl_clock_tick = dl_tick(sps_q8);
     }
     if (mask == dl_active) {
         if (!mask || (mask & (mask - 1))) return;
@@ -126,7 +137,7 @@ static void dl_stop(int ti)
 
 /* Stereo after pan, before LEVL. DUB continues to borrow a free line on
  * the bus CPU. Its throw is already scaled, so use a full ping-pong send. */
-MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub, const int32_t *restrict in,
+MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t tick, int dub, const int32_t *restrict in,
                    int32_t *restrict L, int32_t *restrict R)
 {
     trk_t *t = &trk[ti];
@@ -160,14 +171,14 @@ MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub, c
         return;
     }
     if (!p) { dl_par(ti, &now); p = &now; }
-    uint32_t tick = sps ? (4064256000u + sps / 2) / sps : 2880;
-    tick = CLAMP(tick, 720u, 7200u);
     if (t->dsleep) {
         /* Start at the requested time on a silent line. Unwritten addresses
          * stay silent even if the previous owner left audio in every bank. */
         m_set(d, 0, __builtin_offsetof(mm_dl_t, bank));
         d->fill = d->wide = d->begin = d->end = d->ahead = 0;
-        mm_dl_target(p->ctl[0], tick, &d->time, &d->rate);
+        mm_dl_set_target(d, p->ctl[0], tick);
+        d->time = d->target;
+        d->rate = d->target_rate;
         t->dsleep = 0;
         t->dquiet = 0;
     }
@@ -180,6 +191,12 @@ MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub, c
         lev = lev * (t->dcut - 1) / PARK_N;
         t->dcut--;
     }
+#ifdef M2K_PI32_DSP
+    extern void m4k_return(int32_t *, const int32_t *, int32_t *, int32_t *);
+    int32_t meters[] = {lev, dl};
+    m4k_return(meters, wet, L, R);
+    const int32_t peak = meters[0], active = meters[1];
+#else
     int32_t peak = 0, active = 0;
     for (int i = 0; i < 16; i++) {
         int32_t l = wet[i], r = wet[i + 16];
@@ -191,6 +208,7 @@ MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t sps, int dub, c
         int32_t pk = (l < 0 ? -l : l) + (r < 0 ? -r : r);
         if (pk > peak) peak = pk;
     }
+#endif
     if (!dio) mon.dly[ti] = peak;
     if (sent || active >= 128) t->dquiet = 0;
     else if ((t->dquiet += ((unsigned)mm_hi(d->wpos) - w) & DL_MASK) >= DL_LEN) {
@@ -204,14 +222,17 @@ static void delay_block(int ti, const int32_t *restrict in, int32_t *restrict L,
 {
     int sent = trk[ti].dsent;
     trk[ti].dsent = 0;
-    delay_run(ti, 0, sent, sps_q8, 0, in, L, R);
+    delay_run(ti, 0, sent, dl_clock_tick, 0, in, L, R);
 }
 
 /* ------------------------------------------------------------------------------------------------ the bus */
 
 #define GL_LEN 16384u
 static int16_t gl_buf[GL_LEN][2] POOL;
-static int16_t tp_buf[2048][2];     /* space freed by the two transition frames */
+/* WOW reads 420 +/- 285 frames behind the write head, including the
+ * interpolator. No tap reaches the older half of the old 2048-frame line. */
+#define TP_MASK 1023u
+static int16_t tp_buf[TP_MASK + 1][2];
 /* the reverb's four lines at their whole size (22 kHz: 31 .. 47 ms, primes) and its two input diffusers, all in one
  * ring with one write place: each sits its longest (and the sample read past it) behind the next, so none reaches
  * another's, and none needs a wrap of its own */
@@ -711,7 +732,7 @@ static __attribute__((noinline)) void gl_skip(void)
 }
 
 /* one half-rate sample of the event: the wet's next (gout), its read moved on */
-static void gl_tick(void)
+static __attribute__((noinline)) void gl_tick(void)
 {
     const uint32_t M = GL_LEN - 1;
     uint32_t p = bus.g_pos >> 12, len = bus.g_len, mode = bus.g_mode;
@@ -905,7 +926,7 @@ static void rv_clear(void)
 #define SH_V 92
 #define SH_D 24
 #define SH_FB 3277                     /* the octave's share back in, Q15 (0.1: 0.35 ran away, the loop over unity) */
-static inline __attribute__((always_inline)) void rv_run(const int32_t *rsend, int32_t *L, int32_t *R, int v,
+static __attribute__((noinline)) void rv_run(const int32_t *rsend, int32_t *L, int32_t *R, int v,
                                                          int damp, int32_t fade, int32_t rs_, int32_t rc_, int glide,
                                                          int32_t shim)
 {
@@ -1340,15 +1361,15 @@ static void bus_block(brec_t *b, int16_t *out)
         if (!perf.on[PF_CRSH] && bus.ad_mixq == ad_t) bus.ad_perf = 0;
     }
     int32_t ad_mix = bus.ad_mixq >> 8, ad_div = T_ADPC_DIV[adpc], ad_run = ad_mix || bus.ad_warm;
-    /* the drive: its control's; DRIVE glides up and down over 20 ms, its output held to the level the control's would
-     * give: while it rises, by the gain's own ratio (a small sound's level, a loud one's a little under), then by the
-     * two outputs measured (one-poles on both, ~23 ms), rising to it, and so back down; never louder, never at full
-     * scale */
+    /* Both the knob and PERFORM ramp the input gain. Only PERFORM needs
+     * level matching. During a fast knob turn the target can be much higher
+     * than the ramp. Using that ratio after the limiter can wrap a sample. */
     int32_t drv0 = T_DRIV[g[G_DRIV]], drv_t = perf.on[PF_DRIV] ? T_DRIV[127] : drv0;
     if (!bus.dv) bus.dv = drv0, bus.dv_g = bus.dv_gp = 32767;   /* (from init: the control's, nothing held) */
     int32_t dvp = bus.dv;                                  /* (the gain and the hold ramp across the block: stepped */
     { int32_t d = drv_t - bus.dv; bus.dv += d > 24 ? 24 : d < -24 ? -24 : d; }   /*  a block at a time: a +24 dB click) */
-    int32_t drv = bus.dv, pdrv = drv != drv0 || dvp != drv0 || bus.dv_g < 32767 || bus.dv_gp < 32767;
+    int32_t drv = bus.dv;
+    int pdrv = (perf.on[PF_DRIV] && (drv != drv0 || dvp != drv0)) || bus.dv_g < 32767 || bus.dv_gp < 32767;
     if (!pdrv) bus.dv_e0 = bus.dv_e1 = 0;                 /* (both from 0: their ratio right from the start) */
     int32_t dvg = bus.dv_g, dgp = bus.dv_gp;
     bus.dv_gp = dvg;
@@ -1398,8 +1419,8 @@ static void bus_block(brec_t *b, int16_t *out)
         }
         /* tape (WOW): wow and flutter on a short line, head loss, a little compression */
         if (tape_on) {
-            tp_buf[bus.tw & 2047][0] = (int16_t)sat16(l);
-            tp_buf[bus.tw & 2047][1] = (int16_t)sat16(r);
+            tp_buf[bus.tw & TP_MASK][0] = (int16_t)sat16(l);
+            tp_buf[bus.tw & TP_MASK][1] = (int16_t)sat16(r);
             bus.wow += wow_inc;
             bus.flut += flut_inc;
             /* the pitch a swing of the line makes grows with its rate: the flutter (6.3 Hz, 11x the wow's) takes 1/48
@@ -1410,8 +1431,8 @@ static void bus_block(brec_t *b, int16_t *out)
             uint32_t pos = (bus.tw << 8) - (uint32_t)d;                       /* unsigned: it wraps after 3 minutes */
             uint32_t j = pos >> 8;
             int32_t f = (int32_t)(pos & 255);
-            int32_t tl = (tp_buf[j & 2047][0] * (256 - f) + tp_buf[(j + 1) & 2047][0] * f) >> 8;
-            int32_t tr = (tp_buf[j & 2047][1] * (256 - f) + tp_buf[(j + 1) & 2047][1] * f) >> 8;
+            int32_t tl = (tp_buf[j & TP_MASK][0] * (256 - f) + tp_buf[(j + 1) & TP_MASK][0] * f) >> 8;
+            int32_t tr = (tp_buf[j & TP_MASK][1] * (256 - f) + tp_buf[(j + 1) & TP_MASK][1] * f) >> 8;
             bus.tw++;
             int32_t li = 127 * 1024 - tq, lj = li >> 10;                     /* the head loss: 127 - old / 4, Q10 */
             int32_t a = T_OP[lj] + (((T_OP[lj < 127 ? lj + 1 : 127] - T_OP[lj]) * (li & 1023)) >> 10);
@@ -1449,7 +1470,7 @@ static void bus_block(brec_t *b, int16_t *out)
             int32_t l0 = lim_soft((int32_t)lr0) >> 4, r0 = lim_soft((int32_t)(lr0 >> 32)) >> 4;
             e0 += (uint32_t)(l0 * l0 + r0 * r0) >> 5;
         }
-        int32_t dri = pdrv ? dvp + (((drv - dvp) * (i + 1)) >> 4) : drv;
+        int32_t dri = dvp != drv ? dvp + (((drv - dvp) * (i + 1)) >> 4) : drv;
         uint64_t lr = mul2_q15(mvol, (l * dri) >> 8, (r * dri) >> 8);
         l = lim_soft((int32_t)lr);
         r = lim_soft((int32_t)(lr >> 32));
@@ -1503,7 +1524,7 @@ static void bus_block(brec_t *b, int16_t *out)
         bus.dv_e0 += ((int32_t)e0 - bus.dv_e0) >> 6;
         bus.dv_e1 += ((int32_t)e1 - bus.dv_e1) >> 6;
         int32_t want = 32767;
-        if (drv != drv0) {                                /* (at least the small signal's: drv0 / drv) */
+        if (drv > drv0) {             /* attenuation only, including a knob turn during the release */
             uint32_t w = bus.dv_e1 > 0 ? isqrt32(((uint32_t)bus.dv_e0 << 9) / ((uint32_t)bus.dv_e1 >> 11 | 1u)) << 5 : 32767;
             int32_t lo = (drv0 << 15) / drv;
             want = drv < drv_t ? lo : CLAMP((int32_t)w, lo, 31743);   /* (rising, at the gain's ratio) */
@@ -1525,6 +1546,15 @@ static void bus_block(brec_t *b, int16_t *out)
 /* ------------------------------------------------------------------------------------------- the render */
 
 static void seq_block(void);
+static int seq_quiet(int n, int *lfos);
+static void seq_advance(void);
+
+static void prefix_lfos(int mask)
+{
+    if (mask & 1) lfo_block(0);
+    if (mask & 2) lfo_block(1);
+    mod_apply();
+}
 static int seq_running(void);
 static void mx_gates_out(void);
 
@@ -1540,6 +1570,7 @@ static void brec_take(brec_t *b)
 {
     b->sps = sps_q8;
     m_cpy(b->glob, PAT(cur_pat)->glob, G_COUNT);
+    track_accent = b->glob[G_ACNT];
     b->run = (uint8_t)seq_running();
     b->mvol = master_vol;
 }
@@ -1557,8 +1588,13 @@ uint32_t (*m2k_clock)(void);
 uint32_t m2k_clock_per_ms;
 static int32_t par_meas[M2K_TRACKS + 2];   /* the tracks', the bus's (M2K_TRACKS), the first core's own (+1) */
 static uint16_t par_mcc[M2K_TRACKS];       /* the estimate a track's measure began at (another: measured again) */
-static int8_t clk_k;                       /* what is being timed (the self-test's clock reads it) */
+#ifdef M2K_TEST_CLOCK_TAG
+static int8_t clk_k;                       /* the serial self-test's virtual clock reads it */
 static inline uint32_t clk_now(int k) { clk_k = (int8_t)k; return m2k_clock(); }
+#else
+/* Neither core needs to publish a tag to the other core to read a timer. */
+static inline uint32_t clk_now(int k) { (void)k; return m2k_clock(); }
+#endif
 static inline void par_note(int k, uint32_t dt)
 {
     int32_t v = (int32_t)(dt > 0x3FFFFFu ? 0x3FFFFFu : dt) << 4;
@@ -1569,7 +1605,9 @@ static inline void par_note(int k, uint32_t dt)
 static void run_track(int t, int32_t *L, int32_t *R, int32_t *rs, int32_t *ds)
 {
     uint32_t c0 = m2k_clock ? clk_now(t) : 0;
-    m_set(ds, 0, 2 * M2K_SUB * sizeof *ds);
+    /* A bank always gets a complete block from track_block. DUB can
+     * also snapshot the scratch before a bank has been assigned. */
+    if (t + 1 == dub_snap && !trk[t].delay.count) m_set(ds, 0, 2 * M2K_SUB * sizeof *ds);
     track_block(t, L, R, ds, rs);
     if (t + 1 == dub_snap) {
         brec_t *b = &brec[bcur];
@@ -1596,7 +1634,7 @@ static void bus_run(brec_t *b, int16_t *out)
     brun = b->run;
     for (int i = 0; i < b->nstep; i++) bus_step(b->step[i]);
     /* Drop a retired DUB record. Its track now owns the line again on either CPU. */
-    if (b->dt && b->dt == dub_snap) delay_run(b->dt - 1, &b->dp, b->dsent, b->sps, 1, b->dds, b->L, b->R);
+    if (b->dt && b->dt == dub_snap) delay_run(b->dt - 1, &b->dp, b->dsent, dl_tick(b->sps), 1, b->dds, b->L, b->R);
     bus_block(b, out);
     if (m2k_clock) par_note(M2K_TRACKS, m2k_clock() - c0);
 }
@@ -1657,27 +1695,59 @@ static void par_read(void)
     if (m2k_par_publish) m2k_par_publish();
 }
 
-static void par_mix(void)
+/* One dependency may cross from CPU1 to CPU0. Publish the producing
+ * track before the bus and the other groups. CPU0 runs all independent
+ * groups first. The early signal is shared with tap prefetch, never both. */
+static uint8_t par_first, par_last;
+
+static void par_produce(void)
 {
-    bus_run(&brec[bcur ^ 1], par_out);
     m_set(par_L, 0, sizeof par_L);
     m_set(par_R, 0, sizeof par_R);
     m_set(par_rs, 0, sizeof par_rs);
-    for (int t = 0; t < M2K_TRACKS; t++) if (par_mask >> t & 1) run_track(t, par_L, par_R, par_rs, par_ds);
+    run_track(par_first, par_L, par_R, par_rs, par_ds);
+    if (m2k_par_publish) m2k_par_publish();
+}
+
+static void par_mix(void)
+{
+    bus_run(&brec[bcur ^ 1], par_out);
+    unsigned mask = par_mask;
+    if (!mask) return;
+    if (par_last) mask &= ~(1u << par_first);
+    else {
+        m_set(par_L, 0, sizeof par_L);
+        m_set(par_R, 0, sizeof par_R);
+        m_set(par_rs, 0, sizeof par_rs);
+    }
+    for (int t = 0; t < M2K_TRACKS; t++) if (mask >> t & 1) run_track(t, par_L, par_R, par_rs, par_ds);
 }
 
 static void par_job(void)
 {
-    if (par_ch >= 0) par_read();
+    if (par_last) par_produce();
+    else if (par_ch >= 0) par_read();
     par_mix();
+}
+
+static int can_prefetch(int t)
+{
+    return rmach[t] == M_FXC && trk[t].mach == M_FXC && trk[t].sounding &&
+           !trk[t].xf && !trk[t].mm.h.fill && trk[t - 1].sounding;
 }
 
 static int par_chorus(void)
 {
     for (int t = 1; t < M2K_TRACKS; t++)
-        if (rmach[t] == M_FXC && !(par_mask >> t & 1) && trk[t].mach == M_FXC &&
-            trk[t].sounding && !trk[t].xf && !trk[t].mm.h.fill && trk[t - 1].sounding) return t;
+        if (!(par_mask >> t & 1) && can_prefetch(t)) return t;
     return -1;
+}
+
+/* Never spin on a partial result. A declined job or a missing early
+ * publication is safe: render locally or join the one worker. */
+static inline void wait_taps(int t)
+{
+    if (t == par_ch && par_pending_job && (!m2k_par_ready || !m2k_par_ready(1))) par_join();
 }
 
 /* which tracks the second core takes beside the bus: any set of them, as the tracks' sums are plain adds (the same
@@ -1699,37 +1769,49 @@ static __attribute__((noinline)) int dl_cost(const trk_t *t)
 #define C_PAR 10                       /* the second core's sums */
 #define C_BUS 360                      /* the bus (its reverb, the crunch, the drive, the glitch's ring) */
 static int par_force = -1;             /* (the self-test: a set of its own, its groups kept) */
-static uint8_t par_tie_last = 0xFF, par_age;
-static uint8_t par_split(void)
+static uint8_t par_tie_last = 0xFF, par_age, par_live, par_source, par_depend;
+static uint8_t par_plan;
+static __attribute__((noinline)) uint8_t par_split(void)
 {
     const uint8_t *mc = rmach;         /* (as they render: a POLY voice its lead's machine) */
     uint8_t tie = 0;                   /* track t's bit: it goes where track t - 1 goes */
     for (int t = 1; t < M2K_TRACKS; t++)
-        if (mc[t] == M_FXC || mc[t] == M_FXR || mc[t] == M_FXD || (t + 1 < M2K_TRACKS && mc[t + 1] == M_FXR)) tie |= (uint8_t)(1u << t);
+        if (mc[t] == M_FXC || mc[t] == M_FXR || mc[t] == M_FXD || (t + 1 < M2K_TRACKS &&
+            mc[t + 1] == M_FXR && P8(&trk[t + 1], P_SYN + 1))) tie |= (uint8_t)(1u << t);
     if (par_force >= 0) {
+        par_tie_last = 0xff;
+        par_depend = 0;
         uint8_t m = (uint8_t)par_force;
         for (int t = 1; t < M2K_TRACKS; t++) if (tie >> t & 1) m = (uint8_t)((m & ~(1u << t)) | (m >> (t - 1) & 1u) << t);
         return m;
     }
-    if (tie == par_tie_last && (++par_age & 7)) return par_mask;
+    /* A chord must split on its first block. The old estimate for a
+     * sleeping track is tiny, and ccost is zero on its very first trig. */
+    uint8_t live = 0;
+    for (int t = 0; t < M2K_TRACKS; t++) if (trk[t].sounding || trk[t].astage) live |= 1u << t;
+    if (tie == par_tie_last && live == par_live && (++par_age & 7)) return par_plan;
+    par_depend = 0;
+    const unsigned changed = live ^ par_live;
+    par_live = live;
     par_tie_last = tie;
     par_age = 0;
     int32_t est[M2K_TRACKS], es = 0, ms = 0;
     for (int t = 0; t < M2K_TRACKS; t++) {
-        est[t] = (trk[t].sounding ? trk[t].ccost : C_IDLE) + dl_cost(&trk[t]);
-        if (par_meas[t] && par_mcc[t] != trk[t].ccost) par_meas[t] = 0;   /* (its machine or stages changed) */
+        int voice = trk[t].ccost && trk[t].mach == mc[t] ? trk[t].ccost : T_MCOST[mc[t]];
+        est[t] = ((live >> t & 1) ? voice : C_IDLE) + dl_cost(&trk[t]);
+        if ((changed >> t & 1) || par_mcc[t] != trk[t].ccost) par_meas[t] = 0;
         if (m2k_clock && par_meas[t]) { es += est[t]; ms += par_meas[t] >> 4; }
     }
     const int32_t sc = es ? (int32_t)(((uint32_t)ms << 8) / (uint32_t)es) : 0;   /* ticks an estimate's unit, Q8 */
     int32_t bc = sc ? (par_meas[M2K_TRACKS] ? par_meas[M2K_TRACKS] >> 4 : (C_BUS * sc) >> 8) : C_BUS;
     const int32_t cp = sc ? (C_PAR * sc) >> 8 : C_PAR;
     bc += cp;
-    int32_t u[M2K_TRACKS], all = 0;    /* the groups' costs */
+    int32_t u[M2K_TRACKS], all = 0, first[M2K_TRACKS];    /* the groups' costs */
     uint8_t ub[M2K_TRACKS];            /* and their tracks */
     int n = 0;
     for (int t = 0; t < M2K_TRACKS; t++) {
         int32_t c = !sc ? est[t] : par_meas[t] ? par_meas[t] >> 4 : (est[t] * sc) >> 8;
-        if (!(tie >> t & 1) || !n) { u[n] = 0; ub[n] = 0; n++; }
+        if (!(tie >> t & 1) || !n) { u[n] = 0; ub[n] = 0; first[n] = c; n++; }
         u[n - 1] += c;
         ub[n - 1] |= (uint8_t)(1u << t);
         all += c;
@@ -1747,9 +1829,32 @@ static uint8_t par_split(void)
         int32_t a = all - b, w = a > b + bc ? a : b + bc;
         if (w < best) { best = w; pick = g; }
     }
-    uint8_t m = 0;
+    /* A group of at least two can give its head to CPU1. Charge
+     * waiting for that head as well as the cross-core publication. */
+    if (M2K_TRACKS == 6 && tie && n > 1 && m2k_par_publish && m2k_par_ready) {
+        for (int k = 0; k < n; k++) {
+            unsigned group = ub[k], head = group & (0u - group);
+            if (head == group) continue;
+            for (unsigned set = 0; set < 1u << n; set++) {
+                if (set >> k & 1) continue;
+                int32_t other = 0;
+                for (int j = 0; j < n; j++) if (set >> j & 1) other += u[j];
+                int32_t free = all - u[k] - other;
+                int32_t main = (free > first[k] ? free : first[k]) + u[k] - first[k];
+                int32_t worker = first[k] + other + bc;
+                int32_t wall = (main > worker ? main : worker) + cp * 2;
+                if (wall >= best) continue;
+                best = wall;
+                pick = set;
+                par_depend = (uint8_t)(group ^ head);
+                par_source = 0;
+                while ((1u << par_source) != head) par_source++;
+            }
+        }
+    }
+    uint8_t m = par_depend ? (uint8_t)(1u << par_source) : 0;
     for (int k = 0; k < n; k++) if (pick >> k & 1) m |= ub[k];
-    return m;
+    return par_plan = m;
 }
 
 /* a track's cost a block, for the CPU guard and CPU FULL: what it measured where a clock is (Q4 ticks: the FM-1's),
@@ -1768,18 +1873,140 @@ static int trk_dearest(void)
     return best;
 }
 
+static unsigned render_paths(void)
+{
+    /* The lifted SID filter passed isolated tests, but its residual grows
+     * through the shared wet bus on a six-SID pattern. Keep the exact
+     * decimator on every production render until an end-to-end bound is met. */
+    return 0;
+}
+
+/* A long serial FX chain ties the cores together within a control block.
+ * Between control events the prefix can already produce block n+1 while
+ * the main core consumes block n on the suffix. No work escapes the call.
+ * No dependency on predicted controls, bank owners or MIDI timestamps. */
+static __attribute__((noinline)) int chain_ok(int count)
+{
+    if (M2K_TRACKS != 6 || count < 3 || par_force >= 0 || dub_snap || dub_on()) return 0;
+    for (int i = 3; i < 6; i++) if (rmach[i] < M_FXC || rmach[i] > M_FXD) return 0;
+    if (dl_active && dl_active != M2K_TMASK) return 0;
+    for (int i = 0; i < 6; i++) {
+        const trk_t *t = &trk[i];
+        if (rmach[i] == M_SID || !t->sounding || t->park || t->held || t->dcut ||
+            (t->gate_left > 0 && t->gate_left <= count)) return 0;
+        /* The delay clock cannot advance more than one slot per frame.
+         * A line close to retirement must go back through dl_assign. */
+        if (dl_active && (t->dsleep || t->dquiet >= DL_LEN - (unsigned)count * M2K_SUB)) return 0;
+    }
+    return 1;
+}
+
+/* Include the serial lead-in and the final bus/suffix overlap. A split that
+ * only looks at the steady state can lose time on a short run. Use the
+ * normal measured track costs once available, and estimate at startup. */
+static inline int chain_cut(int count)
+{
+    int32_t cost[6], total = 0, prefix;
+    const int clocked = m2k_clock && par_meas[M2K_TRACKS] &&
+        par_meas[0] && par_meas[1] && par_meas[2] && par_meas[3] && par_meas[4] && par_meas[5];
+    const int32_t bus = clocked ? par_meas[M2K_TRACKS] >> 4 : C_BUS;
+    for (int t = 0; t < 6; t++) {
+        int voice = trk[t].ccost ? trk[t].ccost : T_MCOST[rmach[t]];
+        cost[t] = clocked ? par_meas[t] >> 4 : voice + dl_cost(&trk[t]);
+        total += cost[t];
+    }
+    prefix = cost[0];
+    int pick = 3;
+    int32_t best = INT32_MAX;
+    for (int cut = 2; cut <= 4; cut++) {
+        prefix += cost[cut - 1];
+        int32_t a = total - prefix, b = prefix + bus;
+        /* At most eight blocks (seq_quiet), each at most seven
+         * measurements of at most 0x3fffff ticks (par_note). */
+        int32_t wall = prefix + (a > bus ? a : bus) + (count - 1) * (a > b ? a : b);
+        if (wall < best) { best = wall; pick = cut; }
+    }
+    return pick;
+}
+
+MM_BLOCK chain_render(int16_t *out, int count, int32_t *ds, int lfos)
+{
+    brec_t *rc = &brec[bcur];
+    const uint8_t saved = par_mask;
+    const int cut = chain_cut(count);
+    /* The worker has no tracks during the lead-in. It can already
+     * read the first chorus and take spare right filter channels. */
+    par_mask = 0;
+    par_ch = -1;
+    for (int t = 1; t < cut && par_ch < 0; t++) if (can_prefetch(t)) par_ch = t;
+    if (par_ch >= 0 && !(par_pending_job = m2k_par_begin(par_read))) par_ch = -1;
+    for (int t = 0; t < cut; t++) {
+        wait_taps(t);
+        run_track(t, rc->L, rc->R, rc->rs, ds);
+    }
+    par_join();
+    for (;;) {
+        const int more = --count > 0;
+        bridge.active = more ? cut : 0;
+        if (more) {
+            m_cpy(bridge.pre, tout + cut - 2, sizeof bridge.pre);
+            m_cpy(bridge.post, tvol[cut - 1], sizeof bridge.post);
+            m_cpy(bridge.side, tside[cut - 1], sizeof bridge.side);
+            bridge.pan = tpan[cut - 1];
+            if (cut >= 3) sid_neighbour(3);   /* T3 before the worker advances it */
+            if (lfos) prefix_lfos(lfos);
+        }
+        par_mask = more ? (uint8_t)((1u << cut) - 1u) : 0;
+        par_out = out;
+        /* Balance a mono source against three stereo processors. T5
+         * and T6 read the old ring, never the next block's controls. */
+        par_ch = can_prefetch(5) ? 5 : can_prefetch(4) ? 4 : -1;
+        par_pending_job = m2k_par_begin(par_ch >= 0 ? par_job : par_mix);
+        if (!par_pending_job) { par_ch = -1; par_mix(); }
+        for (int t = cut; t < 6; t++) {
+            wait_taps(t);
+            run_track(t, rc->L, rc->R, rc->rs, ds);
+        }
+        par_join();
+        mx_gates_out();
+        rc->valid = 1;
+        bcur ^= 1;
+        if (!more) break;
+        seq_advance();
+        if (cut < 3) sid_neighbour(3); /* T3 was in the suffix */
+        sid_neighbour(0);              /* T6 is now at the same boundary */
+        out += 2 * M2K_SUB;
+        rc = &brec[bcur];
+        rc->nstep = rc->dt = 0;
+        brec_take(rc);
+        m_cpy(rc->L, par_L, sizeof par_L);
+        m_cpy(rc->R, par_R, sizeof par_R);
+        m_cpy(rc->rs, par_rs, sizeof par_rs);
+    }
+    par_ch = -1;
+    par_mask = saved;
+}
+
 void m2k_render(int16_t *lr, int frames)
 {
     static int32_t ds[2 * M2K_SUB];
+    int quiet = 0, lfos = 0;
     for (int f = 0; f + M2K_SUB <= frames; f += M2K_SUB) {
         PROF_START();
         brec_t *rc = &brec[bcur];
         uint32_t c0 = m2k_clock ? clk_now(M2K_TRACKS + 1) : 0;
         rc->nstep = 0;
         rc->dt = 0;
-        seq_block();
-        for (int t = 0; t < M2K_TRACKS; t++) lfo_block(t);
-        mod_apply();
+        if (quiet) {
+            quiet--;
+            seq_advance();
+            if (lfos) prefix_lfos(lfos);
+        } else {
+            seq_block();
+            for (int t = 0; t < M2K_TRACKS; t++) lfo_block(t);
+            mod_apply();
+            quiet = seq_quiet((frames - f) / M2K_SUB - 1, &lfos);
+        }
         sid_neighbours();
         brec_take(rc);
         m_set(rc->L, 0, sizeof rc->L);
@@ -1789,30 +2016,43 @@ void m2k_render(int16_t *lr, int frames)
         amp_recip = 0x800000 / (24 * (int32_t)CLAMP(hold_bpm, 30u, 300u));   /* (the unit's tempo: 30 .. 300) */
         dub_snap = bus.dub_t;
         dl_assign();
+        render_path = render_paths();
         if (m2k_clock) par_note(M2K_TRACKS + 1, m2k_clock() - c0);
         PROF(0);
+        if (M2K_TRACKS == 6 && m2k_par_begin && quiet >= 2 && chain_ok(quiet + 1)) {
+            chain_render(lr + 2 * f, quiet + 1, ds, lfos);
+            f += M2K_SUB * quiet;
+            quiet = 0;
+            continue;
+        }
         /* the second core: the bus of the block before and its share of this one's tracks; else this core, the bus
          * first */
         int two = 0;
         if (m2k_par_begin) {
             par_mask = par_split();
             par_out = lr + 2 * f;
-            par_ch = par_chorus();
+            par_last = par_depend;
+            par_first = par_source;
+            par_ch = par_last ? -1 : par_chorus();
             two = m2k_par_begin(par_job);
-            if (!two) par_ch = -1;
+            if (!two) { par_ch = -1; par_last = 0; }
         }
         if (!two) bus_run(&brec[bcur ^ 1], lr + 2 * f);
         PROF(4);
         par_pending_job = two;
         for (int t = 0; t < M2K_TRACKS; t++) {
-            if (two && (par_mask >> t & 1)) continue;
-            /* If the taps are still in flight, use the normal bounded join.
-             * A late worker never makes the main core spin on a second flag. */
-            if (t == par_ch && par_pending_job && (!m2k_par_ready || !m2k_par_ready(1))) par_join();
+            if (two && ((par_mask | par_last) >> t & 1)) continue;
+            wait_taps(t);
             run_track(t, rc->L, rc->R, rc->rs, ds);
             PROF(3);
         }
+        if (par_last) {
+            if (par_pending_job && !m2k_par_ready(1)) par_join();
+            for (int t = 0; t < M2K_TRACKS; t++)
+                if (par_last >> t & 1) run_track(t, rc->L, rc->R, rc->rs, ds);
+        }
         par_join();
+        par_last = 0;
         par_ch = -1;
         if (two && par_mask) {
             for (int i = 0; i < M2K_SUB; i++) { rc->L[i] += par_L[i]; rc->R[i] += par_R[i]; rc->rs[i] += par_rs[i]; }

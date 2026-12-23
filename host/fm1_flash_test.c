@@ -224,6 +224,7 @@ static void ota_show(uint32_t step, int32_t code) { (void)code; shown_step = (in
 static void ota_commit(const uint8_t *parm) { (void)parm; committed = 1; }
 #include "../firmware/fm1/src/ota.c"
 
+static void store_audio(void) {}  /* no audio interrupt in the flash model */
 #include "../firmware/fm1/m2k_link.c"
 
 /* the update loader's hooks (loader/loader.c's: the interrupts off throughout, the watchdog fed at each step) */

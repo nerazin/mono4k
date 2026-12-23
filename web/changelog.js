@@ -7,6 +7,14 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-23", title: "MONO4K 0.3.0 for the FM-1",
+    items: [
+      ["sound", "The FM-1 shares more work between its two cores. Six-track patterns have more CPU headroom. Heavy effects chains can still overload the instrument."],
+      ["fixes", "Turning GLO > BUS > DRIV quickly on loud bass no longer makes samples jump to the opposite polarity."],
+      ["fixes", "When SAVE is waiting for Stop, the FM-1 now refills the audio queue between flash operations to prevent CPU FULL. Erasing a sector can still briefly interrupt sound."],
+    ],
+  },
+  {
     date: "2026-12-22", title: "SID-6581 and stereo delay",
     items: [
       ["machines", "SID-6581 now follows the Monomachine’s pulse sweep, noise, sync and ring modulation. MIX uses a model of the combined waveform."],

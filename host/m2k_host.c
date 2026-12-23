@@ -9,6 +9,7 @@
 #include <time.h>
 #include <math.h>
 #define M2K_TEXT_AUDIT 1                  /* every frame's text checked (ta_check) */
+#define M2K_TEST_CLOCK_TAG
 #include "../firmware/src/m2k_core.c"
 #include "m2k_bank_rev9.c"                /* the bank before, for the tests */
 #include "m2k_lib_play.c"                 /* the sound library's audition */
@@ -7885,7 +7886,7 @@ static int selftest(void)
         m_set(dl_end, 0x37, sizeof dl_end);
         int32_t a[16] = {0}, b[16] = {0};
         dl_par_t params = {{127 << 16, 127 << 16, 50 << 16, 0, 127 << 16}, 32767};
-        for (int j = 0; j < 3400; j++) delay_run(1, &params, 1, 1411200, 0, in, a, b);
+        for (int j = 0; j < 3400; j++) delay_run(1, &params, 1, dl_tick(1411200), 0, in, a, b);
         ok = trk[1].delay.count == 6 && trk[1].delay.fill == DL_LEN;
         for (int i = 0; i < 16; i++) ok &= !a[i] && !b[i];
         CHECK(ok, "delay: a slow line never plays another owner's data, even after wrapping");
@@ -7902,10 +7903,10 @@ static int selftest(void)
         dl_assign();
         int32_t in[32] = {[15] = 0x600000}, l[16] = {0}, r[16] = {0};
         dl_par_t params = {{31 << 16, 64 << 16, 32 << 16, 0, 127 << 16}, 32767};
-        delay_run(0, &params, 0, 1411200, 1, in, l, r);
+        delay_run(0, &params, 0, dl_tick(1411200), 1, in, l, r);
         int dry = !trk[0].delay.aa[0] && !trk[0].delay.aa[1];
         bus.dub_io[0][15] = 0x400000;
-        delay_run(0, &params, 0, 1411200, 1, in, l, r);
+        delay_run(0, &params, 0, dl_tick(1411200), 1, in, l, r);
         CHECK(dry && (trk[0].delay.aa[0] || trk[0].delay.aa[1]), "DUB: borrow the line without doubling its track");
     }
     {

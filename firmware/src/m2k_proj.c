@@ -31,13 +31,41 @@ typedef struct {
     char name[8];
     uint32_t used;
     uint16_t len[M2K_PATTERNS];
-    uint8_t data[IMG_DATA];
+    union {
+        uint8_t data[IMG_DATA];
+        int32_t words[IMG_DATA / 4];   /* aligned view of the free suffix */
+    };
 } m2k_img_t;
 
 static m2k_img_t proj[M2K_PROJECTS] POOL;
 static m2k_img_t work_img POOL;              /* scratch: packing a whole project, the store */
+#ifndef M2K_FW
 static uint8_t blob[BLOB_MAX];
+#endif
 static int cur_proj;
+
+#ifdef M2K_FW
+/* At initialization only, mirror the sine in the unused end of the
+ * saved project, never in the working patterns. The image is still
+ * entitled to every byte. Writers evict the mirror BEFORE crossing
+ * its boundary, even on a short read. No refill on the audio path.
+ * Only the first used bytes are copied, serialized or exported. */
+_Static_assert(sizeof(m2k_img_t) == 12 + 2 * M2K_PATTERNS + IMG_DATA, "image alignment");
+static void img_wave_init(void)
+{
+    mm_wave = MM_SINE;
+    if (sizeof MM_SINE + proj[0].used > IMG_DATA) return;
+    int32_t *dst = proj[0].words + (IMG_DATA - sizeof MM_SINE) / 4;
+    m_cpy(dst, MM_SINE, sizeof MM_SINE);
+    mm_wave = dst;
+}
+static inline void img_writing(const m2k_img_t *im, uint32_t bytes)
+{
+    if (im == proj && bytes + sizeof MM_SINE > IMG_DATA) mm_wave = MM_SINE;
+}
+#else
+#define img_writing(im, n) ((void)0)
+#endif
 
 /* -------------------------------------------------------------------------------------- one pattern, packed */
 
@@ -432,6 +460,7 @@ static int img_put(m2k_img_t *im, int i, const uint8_t *b, int n)
 {
     uint32_t off = img_off(im, i), old = im->len[i];
     if (im->used - old + (uint32_t)n > IMG_DATA) return 0;
+    img_writing(im, im->used - old + (uint32_t)n);
     uint32_t tail = im->used - off - old;
     /* move the tail to its new place; regions overlap: copy in the safe direction */
     uint8_t *src = im->data + off + old, *dst = im->data + off + (uint32_t)n;
@@ -464,25 +493,38 @@ static void pattern_init_blank(m2k_pattern_t *p);
 static uint8_t blank_blob[1024] HIGH_BUF;             /* (a blank packs to about 500 bytes) */
 static int blank_n;
 
-static void blank_set(void)                         /* the blank, packed (-1: too large to keep; none then) */
+static void blank_pack(uint8_t *buf)                /* the blank, packed (-1: too large to keep; none then) */
 {
     pattern_init_blank(&pat_tmp);
-    int n = pat_pack(&pat_tmp, blob);
+    int n = pat_pack(&pat_tmp, buf);
     if (n > (int)sizeof blank_blob) { blank_n = -1; return; }
-    m_cpy(blank_blob, blob, (uint32_t)n);
+    m_cpy(blank_blob, buf, (uint32_t)n);
     blank_n = n;
 }
 
-static int pat_pack_img(const m2k_pattern_t *p)     /* into blob; a blank is 0 */
+/* One 3632-byte scratch space, live only while packing. On the FM-1
+ * this is on CPU0's stack, never the worker's: render snapshots ACNT
+ * with the bus controls and does not open a pattern from run_track.
+ * The host's format tests also inspect the packed bytes after return. */
+static __attribute__((noinline)) int pack_slot(m2k_img_t *im, int i, const m2k_pattern_t *p)
 {
-    if (!blank_n) blank_set();
+#ifdef M2K_FW
+    uint8_t blob[BLOB_MAX];
+#endif
+    if (!p || !blank_n) blank_pack(blob);
+    if (!p) return 0;
     int n = pat_pack(p, blob);
-    if (n != blank_n) return n;
-    for (int k = 0; k < n; k++) if (blob[k] != blank_blob[k]) return n;
-    return 0;
+    if (n == blank_n) {
+        int k = 0;
+        while (k < n && blob[k] == blank_blob[k]) k++;
+        if (k == n) n = 0;
+    }
+    return im ? img_put(im, i, blob, n) : n;
 }
 
-static int img_put_pat(m2k_img_t *im, int i, const m2k_pattern_t *p) { int n = pat_pack_img(p); return img_put(im, i, blob, n); }
+static void blank_set(void) { pack_slot(0, 0, 0); }
+static int pat_pack_img(const m2k_pattern_t *p) { return pack_slot(0, 0, p); }
+static int img_put_pat(m2k_img_t *im, int i, const m2k_pattern_t *p) { return pack_slot(im, i, p); }
 
 #if PAT_CACHE
 /* the cache: two patterns unpacked (pat_idx), the rest packed in the working image. A slot is taken for another
@@ -575,6 +617,7 @@ static int img_pack_work(const char *name)
 static int img_pack_all(m2k_img_t *dst, const char *name)
 {
     if (!img_pack_work(name)) return 0;
+    img_writing(dst, work_img.used);
     m_cpy(dst, &work_img, (uint32_t)(sizeof *dst - IMG_DATA + work_img.used));
     return 1;
 }
@@ -851,11 +894,16 @@ static int deser_img(m2k_img_t *im, uint32_t len, int direct, int n)
         sum += v;
         if (i < M2K_PATTERNS) { t->len[i] = v; keep += v; }
     }
-    if (sum != used || keep > IMG_DATA || !st_get(t->data, keep, len)) return 0;
+    if (sum != used || keep > IMG_DATA) return 0;
+    img_writing(t, keep);
+    if (!st_get(t->data, keep, len)) return 0;
     if (st_at + (used - keep) > len) return 0;
     st_at += used - keep;
     t->used = keep;
-    if (!direct) m_cpy(im, t, (uint32_t)(sizeof *im - IMG_DATA + t->used));
+    if (!direct) {
+        img_writing(im, keep);
+        m_cpy(im, t, (uint32_t)(sizeof *im - IMG_DATA + t->used));
+    }
     return 1;
 }
 

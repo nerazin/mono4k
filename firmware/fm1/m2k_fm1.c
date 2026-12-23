@@ -327,6 +327,17 @@ static void lights(void)
     for (i = 0; i < 14u; i++) fm1_led_key(i, l[M2K_KEYS + button_of(i)] >= 64u);
 }
 
+/* A deferred SAVE runs after Stop. The DMA still consumes release tails
+ * between flash operations. Refill only with XIP back on and the worker
+ * parked. No panel or MIDI input may change the project mid-save. */
+static void store_audio(void)
+{
+    if (ring_w - ring_r < render_limit()) {
+        render_ahead();
+        midi_drain();
+    }
+}
+
 #include "m2k_link.c"                          /* the store and the Patch Editor's link */
 
 #if M2K_FM1_DIAG

@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define M2K_TEST_CLOCK_TAG
 #include "m2k_core.c"
 #include "m2k_dense.c"
 #include "m2k_poly.c"

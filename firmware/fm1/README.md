@@ -10,7 +10,7 @@ Dinghy, SLOOP and Felucca) with the few changes listed below.
 ```bash
 .venv/bin/python tools/fm1/build.py            # build/fm1/mono4k.fwsc, identity FM-1_980
 .venv/bin/python tools/fm1/build.py --diag     # build/fm1/mono4k-test.fwsc: a load meter along the screen's top
-.venv/bin/python tools/fm1/build.py --release 0.1.0 # build/fm1/mono4k-0.1.0.fwsc, version 0.1.0, identity FM-1_980
+.venv/bin/python tools/fm1/build.py --release 0.3.0 # build/fm1/mono4k-0.3.0.fwsc, identity FM-1_980
 ```
 
 It needs JieLi's Linux toolchain (clang 4.0.1 for pi32v2) in `~/.jieli/toolchain` (`JIELI_TOOLCHAIN`), the JieLi
@@ -33,15 +33,23 @@ long multiplies near loads are checked on the linked program, including the asse
 
 ## How it runs
 
-- The stock-clock build uses compact loops and keeps frequently executed audio code in RAM.
-  `m2k_dsp.S` implements the channel filter stages and the three-tap chorus sum. The portable
-  references are in `firmware/src/m2k_filter.c` and `firmware/src/m2k_mm.c`. DSP changes must
-  agree on the output and on the filter history passed to the next block.
+- The stock-clock build places the filters, many oscillators, track mixer, delay and
+  reverb loop in RAM. The EQ and delay compare their controls there. Changing a
+  coefficient or a delay time calls the less frequent calculations in cached flash.
+  `m2k_dsp.S` includes the voice, effect and mixer assembly. The portable references live in
+  `firmware/src`. Check the output and the history passed to the next block on both cores.
+  The SID decimator and ring generators run from 16-byte aligned cached flash. In paired
+  tests the RAM versions sometimes returned incorrect samples or state. The linker checks
+  and the multiply checks serve different purposes. Passing either check alone is insufficient.
 - The application unrolls the stereo 48 kHz USB audio filter in both coefficient directions.
   Keep all 12 terms in order. The update loader only uses MIDI. The host test
   `host/fm1_uac_test.c` checks the real ring producer against a scalar convolution.
 - The second core processes the previous block's bus output alongside a set of tracks from the
-  current block. The split keeps each effect with its sources and balances measured render times.
+  current block. The split balances measured render times and preserves effect dependencies.
+  For a chain of effects, an independent prefix can start the next 16 frames while the
+  suffix finishes the current 16. The renderer copies the required neighbour signals before
+  advancing the prefix and joins the worker before returning. Control events, pending gates
+  and delay ownership changes limit when this overlap is safe.
   `DUAL=0` builds the single-core variant.
 - The core runs in the main loop alone, as it runs in the browser's worklet. The loop renders the sound ahead into a
   ring (six blocks of 128 frames, 17 ms) and the audio interrupt only copies it out, so no interrupt lands inside an
@@ -56,7 +64,11 @@ long multiplies near loads are checked on the linked program, including the asse
   sends the jack's out over USB.
 - The store: a stream (`m2k_fw_store_put` / `_get`) into the last 128 KiB of the data area, `0xC0000`..`0xE0000`,
   a 4 KiB sector at a time, its header (magic, length, CRC-32) last, so a save cut short reads as none. SAVE marks it;
-  it is written when the sequencer stands (a sector's erase stops the sound ~50 ms). That region is part of the
+  it is written when the sequencer stands. The main loop can refill the audio queue at each 4 KiB
+  boundary during the CRC pass and between sector comparisons, erases and 256-byte programs.
+  Each refill runs after the flash driver has restored memory access and interrupts. Panel and MIDI
+  input wait until the save finishes so the image stays consistent. The flash chip can still interrupt
+  sound for the duration of a sector erase (about 50 ms). That region is part of the
   area Felucca keeps its projects and samples in: a save of MONO2K's overwrites whatever another firmware kept there.
 - The link (`m2k_link.c`, with the store): the site's Patch Editor reads the store and writes one back over USB-MIDI
   SysEx, `F0 7D 'M' '2' 'K' cmd pack7(body) F7`, a request at a time, each answered with a status first: HELLO (the
@@ -67,6 +79,45 @@ long multiplies near loads are checked on the linked program, including the asse
   and the FM-1's read back in the browser (`tools/check.sh`).
 - The update entry, the USB rescue (hold OCT− at power-on) and the boot guard (two failed boots: the rescue) are the
   platform's: an installer reaches the FM-1 whatever the app does.
+
+## Checking every machine assignment on the host
+
+The regular checks cover the scheduler with EXT both off and on. For a longer
+audio comparison, run the following from the repository root.
+
+~~~sh
+mkdir -p build/check
+for kit in SIX_DRY SIX_INIT SIX_WET
+do
+    clang -O3 -DM2K_MUL_OUT -DSIX_AUDIO="$kit" -Ifirmware/src -Ifirmware/gen \
+        host/m2k_six_test.c -o "build/check/audio-$kit" || exit 1
+    "build/check/audio-$kit" 0 361 || exit 1
+done
+~~~
+
+The arguments select a half-open range of track pairs. One pair stays fixed
+while the remaining four tracks cycle through all 130,321 assignments. Each
+assignment runs for 16 frames. DRY changes track 1 fastest. INIT and WET
+change track 6 fastest. INIT takes each machine's kit and holds the notes.
+DRY and WET retain the common controls of their six-track FM+PAR test and
+replace the eight SYN settings. The test compares serial and scheduled PCM,
+including the last block through the bus, then state and buffer checksums at
+the end of each run. A sounding track can be silent, such as an effect on
+track 1 with no source. Test sustained load and deadlines on the FM-1.
+
+The playback regression changes machines, tempo, delay sends, polyphony and
+other controls during playback. It checks audio and MIDI against 0.2.0.
+The regular check runs 64 scenes. Run all 2,048 scenes with the following.
+
+~~~sh
+mkdir -p build/check
+clang -O2 -DM2K_MUL_OUT -Ifirmware/src -Ifirmware/gen host/m2k_playback_test.c -o build/check/m2k_playback_test
+build/check/m2k_playback_test --long
+~~~
+
+To reproduce the reference, use the same test source with the two include
+paths pointing at the 0.2.0 tree and add `-DPLAYBACK_REF`. Each call then
+renders 16 frames. The current build takes calls of 16 to 128 frames.
 
 ## What the build leaves out
 

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* MONO2K on the FM-1: the store in the flash and the Patch Editor's link to it. Included by m2k_fm1.c after the
  * platform; host/m2k_link_test.c runs it on a flash in memory. From the platform it takes fl_erase4k, fl_write,
- * st_read, flash_ok, fm1_wdt_feed, fm1_ms, ota_pack7 / ota_unpack7 and ota_wire_send; BANK_AT / BANK_LEN and
+ * st_read, flash_ok, store_audio, fm1_wdt_feed, fm1_ms, ota_pack7 / ota_unpack7 and ota_wire_send; BANK_AT / BANK_LEN and
  * APP_NAME / APP_VER are the glue's. */
 
 /* ---- the store, in the flash: [magic][length][crc32][0] then the stream m2k_store_pack writes, front to back,
@@ -11,7 +11,13 @@
  * already is left (sector 0 is not while a header stands in it: that goes first, as before) */
 #define STORE_MAGIC 0x464B324Du                 /* "M2KF" */
 #define STORE_HDR 16u
+/* The sector persists across SysEx packets. sec_at starts invalid and each
+ * new sector is filled before use, so the buffer needs no boot initialization. */
+#ifdef M2K_PI32_DSP
+static uint8_t sec[4096] __attribute__((section(".store_sector"), aligned(4)));
+#else
 static uint8_t sec[4096];
+#endif
 static int32_t sec_at = -1;                     /* the sector the buffer holds, -1 none */
 static uint32_t st_crc, saves_failed;
 static uint8_t save_due, st_dry;                /* st_dry: the stream counted into st_crc, nothing written */
@@ -36,12 +42,20 @@ static int sec_flush(void)
     int rc;
     if (sec_at < 0) return 0;
     at = BANK_AT + (uint32_t)sec_at * 4096u;
-    for (k = 0; k < 4096u; k += sizeof cmp)     /* the same bytes there already: no erase */
+    for (k = 0; k < 4096u; k += sizeof cmp) {   /* the same bytes there already: no erase */
+        store_audio();
         if (st_read(at + k, cmp, sizeof cmp) || memcmp(cmp, sec + k, sizeof cmp)) break;
+    }
     if (k == 4096u) { sec_at = -1; return 0; }
     fm1_wdt_feed();
     rc = fl_erase4k(at, &took);
-    if (!rc) rc = fl_write(at, sec, 4096u);
+    /* fl_write drops the interrupt mask after each 256-byte page.
+     * Give the sound the same opportunity before starting the next. */
+    for (k = 0; !rc && k < 4096u; k += 256u) {
+        store_audio();
+        rc = fl_write(at + k, sec + k, 256u);
+    }
+    store_audio();
     sec_at = -1;
     return rc;
 }
@@ -50,17 +64,20 @@ int m2k_fw_store_put(uint32_t off, const uint8_t *p, uint32_t n)
 {
     off += STORE_HDR;
     if (off + n > BANK_LEN) return -1;
-    st_crc = crc_more(st_crc, p, n);
-    if (st_dry) return 0;
     while (n) {
         uint32_t s = off >> 12, o = off & 4095u, k = 4096u - o;
         if (k > n) k = n;
-        if ((int32_t)s != sec_at) {
-            if (sec_flush()) return -1;
-            sec_at = (int32_t)s;
-            memset(sec, 0xFF, sizeof sec);
+        /* Bound the dry pass too. A single packed image can be 46 KiB. */
+        if (!o) store_audio();
+        st_crc = crc_more(st_crc, p, k);
+        if (!st_dry) {
+            if ((int32_t)s != sec_at) {
+                if (sec_flush()) return -1;
+                sec_at = (int32_t)s;
+                memset(sec, 0xFF, sizeof sec);
+            }
+            memcpy(sec + o, p, k);
         }
-        memcpy(sec + o, p, k);
         off += k;
         p += k;
         n -= k;

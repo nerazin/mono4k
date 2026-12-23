@@ -660,7 +660,7 @@ static void arp_block(int t)
     }
 }
 
-static void seq_block(void)
+MM_BLOCK seq_block(void)
 {
     sq.tick++;
     poly_sync();
@@ -714,6 +714,51 @@ static void seq_block(void)
 }
 
 static int seq_running(void) { return sq.playing; }
+
+/* Stop before any step, clock pulse, arp, ratchet, mute or tempo change.
+ * The first two tracks are in the prefix at every chain split. LFOs
+ * confined to their SYN pages can still run once per control block,
+ * in track order, before either core begins that prefix. No modulation
+ * of routing, other LFOs, gate lengths or sends can enter this path. */
+static __attribute__((noinline)) int seq_quiet(int n, int *lfos)
+{
+    if (n < 1 || mx.ext || pv.on || mute_pending() || fanpn) return 0;
+    for (int i = 0; i < modpn; i++)
+        if (modp[i].t >= 2 || modp[i].p >= 8) return 0;
+    int mask = 0;
+    if (n > 7) n = 7;
+    if (sq.playing) {
+        if (bpm10 != seq_bpm() * 10u) return 0;
+        int32_t left = sq.ctr;
+        if (set_on(S_SYNO) && mx.out_ctr < left) left = mx.out_ctr;
+        if (left <= (M2K_SUB << 8)) return 0;
+        if (left <= n * (M2K_SUB << 8)) n = (left - 1) / (M2K_SUB << 8);
+    }
+    for (int t = 0; t < M2K_TRACKS; t++) {
+        const uint8_t *k = trk[t].eff + P_LFO + L_DEST;
+        if (sq.rt_left[t] || (sq.nheld[t] && PAT(cur_pat)->kit[t][P_AMOD] * 6 >= 128) ||
+            (sq.playing && sq.tspd[t] != 4)) return 0;
+        if (k[0] || k[8] || k[16]) {
+            if (t >= 2) return 0;
+            for (int l = 0; l < 3; l++)
+                if (k[l * 8] && (k[l * 8] > 8 || lfo_trk(&trk[t], P_LFO + l * 8 + L_TRCK) >= 2)) return 0;
+            mask |= 1 << t;
+        }
+    }
+    if (modpn && !mask) return 0;
+    *lfos = mask;
+    return n;
+}
+
+static void seq_advance(void)
+{
+    sq.tick++;
+    mx.now += M2K_SUB;
+    if (sq.playing) {
+        sq.ctr -= M2K_SUB << 8;
+        if (set_on(S_SYNO)) mx.out_ctr -= M2K_SUB << 8;
+    }
+}
 
 /* a start: from the first step, nothing kept of the last play (its loops, fill, PRE, a step recorded ahead, a jump,
  * a ratchet), the tracks off 1x with it */
@@ -1433,7 +1478,7 @@ static void ui_init(void);
 
 void m2k_init(uint32_t seed)
 {
-    mm_sid_waves();
+    render_path = 0;
     rng = seed | 1u;
     m_set(trk, 0, sizeof trk);
     m_set(&bus, 0, sizeof bus);
@@ -1447,7 +1492,7 @@ void m2k_init(uint32_t seed)
     m_set(&pv, 0, sizeof pv);                    /* POLY: every track its own lead */
     for (int t = 0; t < M2K_TRACKS; t++) { pv.lead[t] = (uint8_t)t; pv.nv[t] = 1; pv.key[t] = 0xFF; }
     pv.ct = 0xFF;
-    modn = modpn = 0;
+    modn = modpn = fann = fanpn = 0;
     m_set(mx.on, 0xFF, sizeof mx.on);
     mx.last = 0u - M2K_SR;                       /* no pulse in yet: the first only starts the timing */
     ext_bpm = 0;
@@ -1470,9 +1515,14 @@ void m2k_init(uint32_t seed)
     bcur = 0;
     dub_snap = 0;
     m_set(par_meas, 0, sizeof par_meas);
+    par_tie_last = 0xff;
+    par_live = par_mask = par_age = 0;
     for (int i = 0; i < M2K_TRACKS; i++) { sq.rec_skip[i] = -1; sq.prng[i] = ((0x2545F491u ^ seed) + (uint32_t)i * 0x9E3779B9u) | 1u; }
     m_set(store_.set, 0, sizeof store_.set);
     projects_factory();
+#ifdef M2K_FW
+    img_wave_init();
+#endif
     cur_pat = 0;
     sq.queued = 0;
     lockmap_build();

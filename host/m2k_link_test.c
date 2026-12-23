@@ -33,17 +33,42 @@ static int flash_faults, flash_fail_at = -1, flash_writes, flash_erases;
 static uint8_t flash_ok = 1;
 static volatile uint32_t fm1_ms;
 static void fm1_wdt_feed(void) {}
+
+/* Model a worst-case pending DMA half at every erase and page program.
+ * The normal six-block queue must drain and refill without skipping the
+ * release tail or modifying the project being serialized. */
+static int timing, queued, missed, renders;
+static uint32_t tail_hash;
+static void dma_half(void)
+{
+    if (!timing) return;
+    if (queued < 2) missed++;
+    else queued -= 2;
+}
+static void tail_block(void)
+{
+    int16_t pcm[256];
+    m2k_render(pcm, 128);
+    for (int i = 0; i < 256; i++) tail_hash = (tail_hash ^ (uint16_t)pcm[i]) * 16777619u;
+    renders++;
+}
+static void store_audio(void)
+{
+    if (timing) for (int i = 0; i < 3 && queued < 6; i++, queued++) tail_block();
+}
 static int fl_erase4k(uint32_t off, uint32_t *took)
 {
     *took = 0;
     if (off & 0xFFFu || off + 4096u > sizeof flash) return -1;
     memset(flash + off, 0xFF, 4096);
     flash_erases++;
+    dma_half();
     return 0;
 }
 static int fl_write(uint32_t off, const uint8_t *p, uint32_t n)
 {
     if (off + n > sizeof flash || flash_writes++ == flash_fail_at) return -1;
+    for (uint32_t j = 0; j < n; j += 256) dma_half();
     for (uint32_t i = 0; i < n; i++) {
         if (flash[off + i] != 0xFF) flash_faults++;
         flash[off + i] &= p[i];
@@ -192,6 +217,7 @@ static void fill(int i, int seed)                 /* every step of every track a
 
 static uint32_t bank_hash(void)                   /* every pattern packed, and the sound library (m2k_host --bank-hash) */
 {
+    uint8_t blob[BLOB_MAX];
     uint32_t h = 2166136261u;
     for (int i = 0; i < M2K_PATTERNS; i++) { int n = pat_pack(PAT(i), blob); for (int k = 0; k < n; k++) h = (h ^ blob[k]) * 16777619u; }
     for (int i = 0; i < M2K_SOUNDS; i++) {                 /* (the sounds as the store keeps them: SND_REC, then 'A') */
@@ -275,6 +301,7 @@ static void fill_most(int i, int seed)
 
 static uint32_t pat_hash(int i)
 {
+    uint8_t blob[BLOB_MAX];
     int n = pat_pack(PAT(i), blob);
     uint32_t h = 2166136261u;
     for (int k = 0; k < n; k++) h = (h ^ blob[k]) * 16777619u;
@@ -326,7 +353,7 @@ static void writeback_tests(void)
         int n = pat_pack_img(&pat_tmp);
         if (work_img.used + (uint32_t)n > IMG_DATA - 300u) break;
         pat_drop();
-        img_put(&work_img, fi, blob, n);
+        check(img_put_pat(&work_img, fi, &pat_tmp), "pack a near-full working image");
     }
     if (fi < M2K_PATTERNS) {               /* the next one in part, so 200 bytes are left whatever a pattern packs to */
         pattern_init_blank(&pat_tmp);
@@ -335,7 +362,8 @@ static void writeback_tests(void)
         for (int j = 0; j < k && j < M2K_TRACKS * M2K_STEPS; j++) pat_tmp.step[j / M2K_STEPS][j % M2K_STEPS].flags = ST_TRIG;
         int n = pat_pack_img(&pat_tmp);
         pat_drop();
-        if (k > 0 && work_img.used + (uint32_t)n <= IMG_DATA) img_put(&work_img, fi, blob, n);
+        if (k > 0 && work_img.used + (uint32_t)n <= IMG_DATA)
+            check(img_put_pat(&work_img, fi, &pat_tmp), "pack the final partial pattern");
     }
     pat_drop();
     cur_pat = 0;
@@ -440,6 +468,44 @@ static void save_tests(void)
     check(same && few >= 1 && few <= 2 && back && !flash_faults, "a save the flash holds already writes nothing; a knob turned rewrites its sector and the header's");
 }
 
+static void stop_save_test(void)
+{
+    static uint8_t expected[BANK_LEN];
+    uint32_t ref = 0;
+    int blocks = 0;
+    for (int run = 0; run < 2; run++) {
+        memset(flash, 0xFF, sizeof flash);
+        m2k_init(42);
+        m2k_frame(10);
+        m2k_frame(3010);
+        m2k_pattern(3);
+        m2k_dirty();
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);
+        for (int b = 0; b < 400; b++) tail_block();
+        PAT(cur_pat)->kit[1][P_PAN] ^= 1;
+        m2k_button(B_SAVE, 1); m2k_button(B_SAVE, 0);
+        save_due = (uint8_t)m2k_dirty();
+        check(save_due && m2k_playing(), "SAVE queued during playback");
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);
+        queued = 6;
+        missed = renders = 0;
+        tail_hash = 2166136261u;
+        timing = !run;
+        if (save_due && !m2k_playing() && !lk_open) { store_save(); save_due = 0; }
+        timing = 0;
+        if (!run) {
+            blocks = renders;
+            ref = tail_hash;
+            memcpy(expected, flash + BANK_AT, BANK_LEN);
+            check(!save_due && !missed && blocks >= 34 && queued >= 4, "Stop with a pending SAVE keeps DMA supplied between flash pages");
+        } else {
+            for (int i = 0; i < blocks; i++) tail_block();
+            check(tail_hash == ref && !memcmp(expected, flash + BANK_AT, BANK_LEN) && store_load(),
+                  "interleaved save matches uninterrupted audio and the complete flash image");
+        }
+    }
+}
+
 /* GLO > MIDI's channel turned on the panel: saved once it has stood 3 s, there after a power cycle */
 static void setting_tests(void)
 {
@@ -520,8 +586,30 @@ static void fuzz_tests(void)
     check(loaded > 10, "damaged stores in the flash: refused, or played and drawn with their patterns opening");
 }
 
+/* Exercise both sides of the RAM mirror boundary and the full image.
+ * This synthetic image is discarded before the real project tests. */
+static void wave_room(void)
+{
+    static uint8_t bytes[IMG_DATA];
+    for (unsigned i = 0; i < IMG_DATA; i++) bytes[i] = (uint8_t)(i * 57 + 121);
+    const unsigned limit = IMG_DATA - sizeof MM_SINE;
+    img_clear(proj, "ROOM");
+    check(img_put(proj, 0, bytes, limit), "project touches but does not enter sine copy");
+    img_wave_init();
+    check(mm_wave != MM_SINE && !memcmp(mm_wave, MM_SINE, sizeof MM_SINE) &&
+          !memcmp(proj->data, bytes, limit), "both aligned tables and all project bytes intact");
+    check(img_put(proj, 1, bytes + limit, 1) && mm_wave == MM_SINE, "first new byte evicts sine copy");
+    check(img_put(proj, 1, bytes + limit, IMG_DATA - limit), "full project still fits");
+    img_wave_init();
+    check(mm_wave == MM_SINE && !memcmp(proj->data, bytes, IMG_DATA), "full image takes priority");
+    check(img_put(proj, 1, bytes, 0) && mm_wave == MM_SINE, "shrinking does not reactivate stale data");
+    img_wave_init();
+    check(mm_wave != MM_SINE && !memcmp(mm_wave, MM_SINE, sizeof MM_SINE), "refill at initialization");
+}
+
 int main(int argc, char **argv)
 {
+    wave_room();
     memset(flash, 0xFF, sizeof flash);
     m2k_init(1);
     check(!store_load(), "an erased flash holds no store: the factory's bank stays");
@@ -602,6 +690,7 @@ int main(int argc, char **argv)
     refused_tests();
     playing_tests();
     save_tests();
+    stop_save_test();
     setting_tests();
     demo_tests();
     fuzz_tests();

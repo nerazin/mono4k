@@ -83,10 +83,11 @@ if clang --target=armv7m-none-eabi -mfloat-abi=soft -ffreestanding -O2 -w -DM2K_
         case "$name" in .pool) pool=$sz ;; .bss) bss=$sz ;; .low_buf) low=$sz ;; .high_buf) high=$sz ;; esac
     done
     # LCD canvas, alignment and CPU1 stacks; platform BSS and .data; boot records. The JieLi link checks RAM code separately.
-    pool=$(( (pool + 8640 + 31) / 32 * 32 + 8192 )); bss=$((bss + 27136 + 112))
+    # The NOR sector buffer has its own 4 KiB region, outside the main BSS.
+    pool=$(( (pool + 8640 + 31) / 32 * 32 + 8192 )); bss=$((bss + 23056 + 128))
     high=$((high + 76))
-    echo "  FM-1 estimate: pool $pool/331520, RAM $bss/98304, low $low/32256, high $high/15696 B; code and tables $((fl - 659938)) B vs MONO2K 1.13"
-    [ "$pool" -le 331520 ] && [ "$bss" -le 98304 ] && [ "$low" -le 32256 ] && [ "$high" -le 15696 ] ||
+    echo "  FM-1 estimate: pool $pool/319232, RAM $bss/91136, low $low/32256, high $high/15696 B; code and tables $((fl - 659938)) B vs MONO2K 1.13"
+    [ "$pool" -le 319232 ] && [ "$bss" -le 91136 ] && [ "$low" -le 32256 ] && [ "$high" -le 15696 ] ||
         { echo "  the pool or the static RAM is over"; FAIL=1; }
     [ $((fl - 659938)) -le 25960 ] ||
         { echo "  THE IMAGE WILL NOT FIT THE FM-1'S SLOT: about $((fl - 659938 - 25960)) B over (25960 B were free)"; FAIL=1; }
@@ -195,6 +196,32 @@ else
     printf "%s\n" "$out"; FAIL=1
 fi
 clang $SAN -fno-sanitize-recover=all $I -o "$B/filter_san" host/m2k_filter_test.c && "$B/filter_san" || FAIL=1
+
+echo "== high-polyphony arithmetic and SID quality"
+clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_perf_test" host/m2k_perf_test.c -lm &&
+    "$B/m2k_perf_test" || FAIL=1
+clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_perf_san" host/m2k_perf_test.c -lm &&
+    "$B/m2k_perf_san" || FAIL=1
+
+echo "== delay, MOD and WOW history against 0.2.0"
+clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_history_test" host/m2k_history_test.c &&
+    "$B/m2k_history_test" || FAIL=1
+clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_history_san" host/m2k_history_test.c &&
+    "$B/m2k_history_san" || FAIL=1
+
+echo "== live edits, changing render sizes and MIDI against 0.2.0"
+clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_playback_test" host/m2k_playback_test.c &&
+    "$B/m2k_playback_test" || FAIL=1
+clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_playback_san" host/m2k_playback_test.c &&
+    "$B/m2k_playback_san" || FAIL=1
+
+echo "== six tracks, PCM, state and MIDI across worker completion orders"
+clang -O2 $W -Werror $I -DM2K_MUL_OUT -DSIX_THREADS -DSIX_EXHAUSTIVE -pthread -o "$B/m2k_six_test" host/m2k_six_test.c &&
+    "$B/m2k_six_test" || FAIL=1
+clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_six_san" host/m2k_six_test.c &&
+    "$B/m2k_six_san" || FAIL=1
+clang -O2 $W -Werror $I -DM2K_TRACKS=8 -DM2K_SPU -o "$B/m2k_six8" host/m2k_six_test.c &&
+    "$B/m2k_six8" || FAIL=1
 
 echo "== the CPU guard"
 rm -f "$B/m2k_guard_bench" "$B/m2k_guard_bench_san"

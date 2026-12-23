@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The tables of firmware/src/m2k_mm.c (the Monomachine's own machines), from their formulas:
  *   cc -O2 -o build/gen_mm tools/gen_mm.c -lm && build/gen_mm > firmware/gen/m2k_mm_tables.h
- * Each is the table the Monomachine's OS 1.32B holds, word for word, rebuilt from a formula and a short list of the
+ * The original machine curves are rebuilt from a formula and a short list of the
  * entries where its own rounding went the other way (as the mono-*-clap cores build them at start-up: here once, on
  * the host, since the firmware has no floats). No word of the OS is copied. */
 #include <math.h>
@@ -47,31 +47,6 @@ static void put8(const char *name, const char *what, const int *t, int n, int bi
 }
 static int knob(double v) { return v < 0 ? 0 : v > 127 ? 127 : (int)floor(v + 0.5); }
 
-/* Eight consecutive values in 13 bytes. A signed 24-bit base and first difference, a 16-bit
- * second difference, then five signed bytes. Check every difference before narrowing. */
-static void curve(const char *name, const int32_t *y, int n)
-{
-    printf("static const uint8_t %s[%d * 13] = {\n", name, n / 8);
-    for (int i = 0; i < n; i += 8) {
-        int32_t a[8];
-        for (int j = 0; j < 8; j++) a[j] = y[i + j];
-        for (int d = 0; d < 3; d++) for (int j = 7; j > d; j--) a[j] -= a[j - 1];
-        printf("   ");
-        for (int j = 0; j < 8; j++) {
-            const int bytes = j < 2 ? 3 : j == 2 ? 2 : 1;
-            const int limit = 1 << (8 * bytes - 1);
-            if (a[j] < -limit || a[j] >= limit) {
-                fprintf(stderr, "%s[%d] difference %d out of range\n", name, i + j, a[j]);
-                exit(1);
-            }
-            printf(" ");
-            for (int k = 0; k < bytes; k++) printf("%u,", ((uint32_t)a[j] >> (8 * k)) & 255);
-        }
-        printf("\n");
-    }
-    printf("};\n\n");
-}
-
 static int32_t fraction(double x)
 {
     const double v = rint(8388608.0 * x);
@@ -98,12 +73,13 @@ static void filter_tables(void)
     for (int i = -639; i <= 1600; i++) radius[i + 639] = fraction(exp(-omega(i) / 1.1));
     if (radius[1] < 0x7fffa4) exit(1);
     for (int i = 0; i < 1200; i++) width[i] = fraction(tan(0.25538075778 * omega(i + 527)));
-    printf("/* Track filter curves in groups of eight. See mm_curve. */\n");
-    curve("MM_FCOS", c, 1728);
-    curve("MM_FSIN", s, 1608);
-    curve("MM_FPOLE", pole, 1728);
-    curve("MM_FRAD", radius, 2240);
-    curve("MM_EQW", width, 1200);
+    /* The current link map has room for word addressing. No variable-length
+     * difference decode while the envelope sweeps the cutoff or the formants. */
+    put("MM_FCOS", "Filter / VO-6 cosine", c, 1728);
+    put("MM_FSIN", "Filter sine", s, 1608);
+    put("MM_FPOLE", "Smoothing and DC pole", pole, 1728);
+    put("MM_FRAD", "Pole radius", radius, 2240);
+    put("MM_EQW", "Equalizer width", width, 1200);
 
     int32_t drive[256], comp[58], cut[64], dry[128], ap[128];
     for (int i = 0; i < 256; i++)
@@ -128,9 +104,70 @@ static void filter_tables(void)
 }
 
 
+/* SID: lift the two biquads and the pole through eleven updates. Each
+ * column is one basis vector (old pair or one oscillator sample).
+ * The final two columns are the same response to a constant and a
+ * unit ramp, for a run with no wrap or pulse edge. Q28, not OS data. */
+static void sid_lift(void)
+{
+    const int a[] = {-2 * 0x3ef3c2, -2 * 0x3cd5c5, 0};
+    const int b[] = {2 * 0x7d0cc8, 2 * 0x7bff5c, 2 * 0x3dd1a1};
+    int32_t k[5 * 15];
+    for (int r = 0; r < 5; r++) {
+        int32_t *p = k + r * 15;
+        p[13] = p[14] = 0;
+        for (int j = 0; j < 13; j++) {
+            double u = j == 0, v = j == 1;
+            for (int t = 0; t < 11; t++) {
+                double y = (a[r / 2] * u + b[r / 2] * v + (j == t + 2 ? 0x6186 : 0)) / 8388608.0;
+                u = v; v = y;
+            }
+            p[j] = (int32_t)llround((r == 0 || r == 2 ? u : v) * 268435456.0);
+            if (j >= 2) { p[13] += p[j]; p[14] += p[j] * (j - 2); }
+        }
+    }
+    put("MM_SID_LIFT", "SID: eleven steps, five states x 15 weights, Q28", k, 5 * 15);
+}
+
+/* Bits of the folded triangle pull each other low. Approximate the threshold
+ * on each output wire by a weighted sum of the 11 varying bits and pairs one
+ * or two wires apart. The halves have slightly different thresholds. Fit
+ * coefficients only, no sample exceptions. This is not a copy of MIXED. */
+static void sid_waves(void)
+{
+    int8_t wave[4096];
+    static const int16_t w[8][32] = {
+        /* bias, fall, 11 bit weights, 10 adjacent pairs, 9 pairs at distance two */
+        {-143,0,20,24,16,0,17,16,16,17,22,21,21},
+        {-919,-2,89,97,111,113,0,146,156,134,143,118,129},
+        {-1186,14,42,91,169,193,82,0,86,115,132,150,185,48,-13,-20,23,101,78,78,69,37,33},
+        {-1190,12,103,107,108,171,166,86,0,111,205,195,176,-35,36,-15,-35,53,86,110,27,-1,27},
+        {-1196,12,90,86,115,132,185,99,105,0,112,104,199,-5,22,10,18,-21,13,112,115,35,52,8,27,0,-6,-14,106,9,92,12},
+        {-1200,5,70,80,94,108,140,150,131,142,0,143,135,28,22,12,20,42,0,-24,142,143,34,25,9,8,27,-17,10,131,-1,135},
+        {-1200,4,77,100,100,134,166,170,196,140,137,0,178,22,15,21,-1,17,30,9,6,137,178,15,3,9,17,-1,-8,32,140,54},
+        {-1200,7,100,97,128,136,169,192,238,252,157,189,0,32,13,35,8,12,13,27,31,72,189,-3,4,9,16,11,10,0,37,157}
+    };
+    for (unsigned i = 0; i < 2048; i++) {
+        unsigned mask = i | ((i & (i >> 1)) << 11) | ((i & (i >> 2)) << 21);
+        int a = 0, b = 0;
+        for (int j = 0; j < 8; j++) if (i & (8u << j)) {
+            int v = w[j][0];
+            for (unsigned m = mask; m; m &= m - 1) v += w[j][2 + __builtin_ctz(m)];
+            if (v >= 0) a |= 1 << j;
+            if (v + w[j][1] >= 0) b |= 1 << j;
+        }
+        wave[i] = (int8_t)a;
+        wave[4095 - i] = (int8_t)b;
+    }
+    puts("/* SID-6581: fitted weighted-bit model, signed bytes */");
+    printf("static const int8_t MM_SID_WAVE[4096] = {");
+    for (int i = 0; i < 4096; i++) printf("%s%d,", i % 32 ? " " : "\n    ", wave[i]);
+    printf("\n};\n\n");
+}
+
 int main(void)
 {
-    static int32_t sine[0x2000], ex[0x800], tone[128], decay[129], leak[256], dc[1600], detune[4 * 129], interval[2 * 128];
+    static int32_t sine[0x2001], ex[0x800], tone[128], decay[129], leak[256], dc[1600], detune[4 * 129], interval[2 * 128];
     static int32_t vgain[4 * 1568], vlog[256], fast[128], slow[128], attack[128];
     /* sin(k pi / 4096): the boot code's 48-bit recurrence */
     const int32_t c1 = 0x7ffffd, c0 = 0x885869;                 /* round(cos(pi/4096) x 2^47) */
@@ -266,6 +303,8 @@ int main(void)
     inv[34]++; inv[91]--; inv[93]++; inv[96]++; inv[104]++; inv[116]++;
     put("MM_DL_AA", "Delay anti-alias pole by line rate", aa, 129);
     put("MM_DL_INV", "Delay reciprocal by DTIM", inv, 128);
+    sid_lift();
+    sid_waves();
     /* The former triangle rate in Hz to the new oscillator, and the old wet filter's pole to
      * the nearest feedback pole. The top of either old knob can exceed the new one's range. */
     int ch_spd[128], ch_cut[128], ch_wet[128];
@@ -286,8 +325,9 @@ int main(void)
     put8("MM_CHC_WET", "FX-CHORUS: relative wet level at the former WID, Q8", ch_wet, 128, 8);
     put8("MM_CHC_SPD", "FX-CHORUS: former SPD to the new rate", ch_spd, 128, 8);
     put8("MM_CHC_LP", "FX-CHORUS: former LP to the new cutoff", ch_cut, 128, 8);
-    put("MM_SINE", "sin(k pi / 4096), 24-bit", sine, 0x2000);
-    put3("MM_EXP", "2^(22 + k / 2048)", ex, 0x800);
+    sine[0x2000] = sine[0];           /* contiguous interpolation through the phase wrap */
+    put("MM_SINE", "sin(k pi / 4096), 24-bit with guard word", sine, 0x2001);
+    put("MM_EXP", "2^(22 + k / 2048)", ex, 0x800);
     put("MM_TONE", "FM+'s TONE: a one-pole's coefficient", tone, 128);
     put("MM_DECAY", "minus a decay's factor a block", decay, 129);
     put("MM_ATTACK", "the amp envelope's rise a block by ATK", attack, 128);

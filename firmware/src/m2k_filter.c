@@ -23,14 +23,18 @@ typedef struct {
     int32_t f, g, t, c;
     int32_t eq[4];
     int16_t eqf, eqg;
-    uint8_t stereo;
+    uint8_t stereo, machine;
+    int16_t dist8;
+    int32_t clip, comp;
 } mm_filter_t;
 
 typedef struct {
     mm_pair_t lp[16], hp[16];
     int32_t f[16], g[16], t[16], c[16];
-    int32_t clip;
+    int32_t clip, fixed;
 } mm_coeff_t;
+
+enum { FIX_LP = 1, FIX_HP = 2, FIX_SMOOTH = 4, FIX_DC = 8 };
 
 /* The filter's axis has 128 steps per octave. Q8 knobs, 24-bit envelope and 2048 pitch
  * units per octave. BASE first rounds to even. Keep the fractional position through both
@@ -61,10 +65,10 @@ static inline int32_t mm_recip(uint32_t d, int n)
     return (int32_t)(((0x80000000u / d) << n) + ((0x80000000u % d) << n) / d);
 }
 
-MM_BLOCK mm_eq(mm_filter_t *s, int32_t eqf8, int32_t eqg8)
+/* Only a change of quantised controls needs the reciprocal and table
+ * lookups. Keep the small test in the channel setup on the FM-1. */
+MM_BLOCK mm_eq_change(mm_filter_t *s, int f, int g)
 {
-    const int f = (eqf8 * 1199) >> 15, g = eqg8 >> 8;
-    if (s->eqf == f && s->eqg == g && s->eq[2]) return;
     s->eqf = (int16_t)f;
     s->eqg = (int16_t)g;
     const int32_t w = mm_curve(MM_EQW, f), cut = g < 63 ? mm_t3(MM_EQCUT, g) : MM_ONE;
@@ -75,6 +79,12 @@ MM_BLOCK mm_eq(mm_filter_t *s, int32_t eqf8, int32_t eqg8)
     s->eq[1] = k;
     s->eq[2] = mm_t3(MM_EQDRY, g);
     s->eq[3] = mm_t3(MM_EQAP, g);
+}
+
+static inline void mm_eq(mm_filter_t *s, int32_t eqf8, int32_t eqg8)
+{
+    const int f = (eqf8 * 1199) >> 15, g = eqg8 >> 8;
+    if (s->eqf != f || s->eqg != g || !s->eq[2]) mm_eq_change(s, f, g);
 }
 
 /* Retain the low word in the pole pair's normalization, especially at bass cutoffs.
@@ -110,7 +120,7 @@ static void mm_ramp8(mm_pair_t *p, mm_pair_t x, mm_pair_t y)
     }
 }
 
-static void mm_resonator(mm_res_t *s, int target, int32_t q8, int track, int32_t drive, mm_pair_t *r)
+static int mm_resonator(mm_res_t *s, int target, int32_t q8, int track, int32_t drive, mm_pair_t *r)
 {
     /* The fractional radius still moves the midpoint on a held note. Only reuse both
      * sets of coefficients after the previous step AND radius have settled. */
@@ -135,9 +145,13 @@ static void mm_resonator(mm_res_t *s, int target, int32_t q8, int track, int32_t
         s->drive = drive;
         s->step = (int16_t)step;
         s->shifted = (int16_t)shifted;
+    } else if (s->mid.a == start.a && s->mid.b == start.b && s->mid.gain == start.gain) {
+        r[0] = start;
+        return 1;
     }
     mm_ramp8(r, start, s->mid);
     mm_ramp8(r + 8, s->mid, s->end);
+    return 0;
 }
 
 static void mm_ramp16(int32_t *r, int32_t *last, int32_t to)
@@ -151,71 +165,82 @@ static void mm_ramp16(int32_t *r, int32_t *last, int32_t to)
 MM_BLOCK mm_coeff(mm_filter_t *s, mm_coeff_t *k, int machine, int hp, int lp, int32_t hq8,
                      int32_t lq8, int32_t dist8)
 {
-    int32_t room, reciprocal;
-#define ROOM(v) do { room = (v); reciprocal = (int32_t)((1LL << 42) / (v)); } while (0)
-    switch (machine) {
-    case M_SAW: ROOM(0x0a05bc); break;
-    case M_PUL: case M_VOX: ROOM(0x19999a); break;
-    case M_ENS: ROOM(0x280000); break;
-    case M_WAV: ROOM(0x100000); break;
-    default: ROOM(0x200000); break;
+    /* Only the resonator pair depends on Q. Even while its midpoint
+     * moves, f/g and t/c can be stationary. A valid clip is positive. */
+    const int same = s->clip && machine == s->machine && dist8 == s->dist8;
+    k->fixed = 0;
+    if (same && hp == s->hp.target) {
+        k->t[0] = s->t; k->c[0] = s->c;
+        k->fixed |= FIX_DC;
     }
+    if (same && lp == s->lp.target) {
+        k->f[0] = s->f; k->g[0] = s->g;
+        k->fixed |= FIX_SMOOTH;
+    }
+    int32_t drive = s->lp.drive;
+    /* A pitch or envelope sweep changes f, but neither the machine's
+     * headroom nor the drive compensation. Keep the rounded multiplier
+     * so each new f still gets its own, unaltered Q23 product. */
+    if (!same) {
+        int32_t room, reciprocal;
+#define ROOM(v) do { room = (v); reciprocal = (int32_t)((1LL << 42) / (v)); } while (0)
+        switch (machine) {
+        case M_SAW: ROOM(0x0a05bc); break;
+        case M_PUL: case M_VOX: ROOM(0x19999a); break;
+        case M_ENS: ROOM(0x280000); break;
+        case M_WAV: ROOM(0x100000); break;
+        default: ROOM(0x200000); break;
+        }
 #undef ROOM
-    const int32_t drive = mm_t3(MM_FDRIVE, dist8 < 16384 ? dist8 >> 6 : 255);
-    const int32_t over = dist8 > 16384 ? (dist8 - 16384) * 512 : 0;
-    const int32_t post = 0x021333 + (int32_t)mul_sh(0x7deccd, (int32_t)mul_sh(over, over, 23), 23);
-    const int32_t comp = (int32_t)mul_sh(mm_t3(MM_FCOMP, over >> 15 > 57 ? 57 : over >> 15), room, 23);
-    k->clip = (int32_t)mul_sh(reciprocal, post, 23);
-
-    mm_resonator(&s->lp, lp, lq8, -22938, drive, k->lp);
-    mm_resonator(&s->hp, hp, hq8, -9830, -1, k->hp);
-    const int32_t f = mm_curve(MM_FPOLE, lp > 1699 ? 1699 : lp);
-    const int32_t t = mm_curve(MM_FPOLE, s->hp.step + 128);
-    mm_ramp16(k->f, &s->f, f);
-    mm_ramp16(k->g, &s->g, (int32_t)mul_sh(comp, f, 23));
-    mm_ramp16(k->t, &s->t, t);
-    mm_ramp16(k->c, &s->c, (2 * MM_ONE - t) >> 1);
+        drive = mm_t3(MM_FDRIVE, dist8 < 16384 ? dist8 >> 6 : 255);
+        const int32_t over = dist8 > 16384 ? (dist8 - 16384) * 512 : 0;
+        const int32_t post = 0x021333 + (int32_t)mul_sh(0x7deccd, (int32_t)mul_sh(over, over, 23), 23);
+        s->comp = (int32_t)mul_sh(mm_t3(MM_FCOMP, over >> 15 > 57 ? 57 : over >> 15), room, 23);
+        s->clip = (int32_t)mul_sh(reciprocal, post, 23);
+        s->machine = (uint8_t)machine;
+        s->dist8 = (int16_t)dist8;
+    }
+    if (!(k->fixed & FIX_SMOOTH)) {
+        const int32_t f = mm_curve(MM_FPOLE, lp > 1699 ? 1699 : lp);
+        mm_ramp16(k->f, &s->f, f);
+        mm_ramp16(k->g, &s->g, (int32_t)mul_sh(s->comp, f, 23));
+    }
+    k->clip = s->clip;
+    if (mm_resonator(&s->lp, lp, lq8, -22938, drive, k->lp)) k->fixed |= FIX_LP;
+    if (mm_resonator(&s->hp, hp, hq8, -9830, -1, k->hp)) k->fixed |= FIX_HP;
+    if (!(k->fixed & FIX_DC)) {
+        const int32_t t = mm_curve(MM_FPOLE, s->hp.step + 128);
+        mm_ramp16(k->t, &s->t, t);
+        mm_ramp16(k->c, &s->c, (2 * MM_ONE - t) >> 1);
+    }
 }
 
 #ifdef M2K_PI32_DSP
-/* The FM-1's out-of-line multiply helpers use the same coefficient pairs,
- * state and rounding as mm_channel below. The portable core remains the reference. */
-extern void m4k_eq(mm_fchan_t *s, const int32_t *eq, const int32_t *in, int32_t *out);
-extern void m4k_up(const int32_t *e, int32_t *u);
-extern void m4k_lp(mm_acc *s, const mm_pair_t *p, const int32_t *u, int32_t *out);
-extern void m4k_hp(mm_acc *s, const mm_pair_t *p, int32_t *z, int32_t clip);
-extern void m4k_smooth(mm_acc *s, const int32_t *f, const int32_t *z, int32_t *out);
-extern void m4k_down(const int32_t *u, int32_t *out);
-extern void m4k_dc(mm_acc *s, const int32_t *t, int32_t *prev, int32_t *io);
-
-_Static_assert(sizeof(mm_pair_t) == 12 && __builtin_offsetof(mm_fchan_t, ap) == 8 &&
-               __builtin_offsetof(mm_coeff_t, g) == __builtin_offsetof(mm_coeff_t, f) + 64 &&
-               __builtin_offsetof(mm_coeff_t, c) == __builtin_offsetof(mm_coeff_t, t) + 64,
-               "FM-1 filter layout");
-
-MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32_t *io)
-{
-    int32_t e[19], z[34], u[37];
-    m_cpy(e, s->up, sizeof s->up);
-    m4k_eq(s, eq, io, e + 3);
-    m_cpy(s->up, e + 16, sizeof s->up);
-    m4k_up(e, u);
-    z[0] = s->hp_in[0]; z[1] = s->hp_in[1];
-    m4k_lp(s->lp, k->lp, u, z + 2);
-    s->hp_in[0] = z[32]; s->hp_in[1] = z[33];
-    m4k_hp(s->hp, k->hp, z, k->clip);
-    m_cpy(u, s->down, sizeof s->down);
-    m4k_smooth(s->smooth, k->f, z, u + 5);
-    m_cpy(s->down, u + 32, sizeof s->down);
-    m4k_down(u, io);
-    for (int j = 0; j < 2; j++) {
-        m4k_dc(&s->dc[j], k->t, &s->prev[j], io);
-        s->lp[j] = mm_sat48(s->lp[j]);
-        s->hp[j] = mm_sat48(s->hp[j]);
-        s->smooth[j] = mm_sat48(s->smooth[j]);
-        s->dc[j] = mm_sat48(s->dc[j]);
-    }
-}
+/* One register save for all seven stages. The two cores each use their
+ * own stack for the oversampled planes. All offsets are bytes. */
+extern void mm_channel(mm_fchan_t *, const mm_coeff_t *, const int32_t *, int32_t *);
+#define CHECK_OFFSET(type, member, offset) _Static_assert(__builtin_offsetof(type, member) == (offset), #type "." #member)
+CHECK_OFFSET(mm_fchan_t, x, 0);
+CHECK_OFFSET(mm_fchan_t, ap, 8);
+CHECK_OFFSET(mm_fchan_t, up, 16);
+CHECK_OFFSET(mm_fchan_t, hp_in, 28);
+CHECK_OFFSET(mm_fchan_t, down, 36);
+CHECK_OFFSET(mm_fchan_t, prev, 56);
+CHECK_OFFSET(mm_fchan_t, lp, 64);
+CHECK_OFFSET(mm_fchan_t, hp, 80);
+CHECK_OFFSET(mm_fchan_t, smooth, 96);
+CHECK_OFFSET(mm_fchan_t, dc, 112);
+CHECK_OFFSET(mm_coeff_t, lp, 0);
+CHECK_OFFSET(mm_coeff_t, hp, 192);
+CHECK_OFFSET(mm_coeff_t, f, 384);
+CHECK_OFFSET(mm_coeff_t, g, 448);
+CHECK_OFFSET(mm_coeff_t, t, 512);
+CHECK_OFFSET(mm_coeff_t, c, 576);
+CHECK_OFFSET(mm_coeff_t, clip, 640);
+CHECK_OFFSET(mm_coeff_t, fixed, 644);
+#undef CHECK_OFFSET
+_Static_assert(sizeof(mm_pair_t) == 12 && FIX_LP == 1 && FIX_HP == 2 &&
+               FIX_SMOOTH == 4 && FIX_DC == 8, "FM-1 filter layout");
 #else
 /* Hot path. The filter accumulators fit 56 bits. Keep the 24 low bits across updates
  * and limit the feedback reads separately. LP's driven state can wrap before the store. */
@@ -255,7 +280,7 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
     z[0] = s->hp_in[0]; z[1] = s->hp_in[1];
     mm_acc a = s->lp[0], b = s->lp[1];
     for (int n = 0; n < 32; n++) {
-        const mm_pair_t p = k->lp[n >> 1];
+        const mm_pair_t p = k->lp[k->fixed & FIX_LP ? 0 : n >> 1];
         const int32_t x = mm_word(a), y = mm_word(b);
         z[n + 2] = x;
         b = mm_s56((b & ~(mm_acc)15) + mm_mpy(u[n], 16 * p.gain) + mm_mac2(p.a, y, -p.b, x));
@@ -268,7 +293,7 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
      * to 56 bits before limiting. The high word after that shift is a signed int32. */
     a = s->hp[0]; b = s->hp[1];
     for (int n = 0; n < 32; n++) {
-        const mm_pair_t p = k->hp[n >> 1];
+        const mm_pair_t p = k->hp[k->fixed & FIX_HP ? 0 : n >> 1];
         const int32_t x = mm_word(a), y = mm_word(b);
         const int32_t hp = mm_limit((int32_t)((a >> 17) + z[n] * 16));
         b += mm_mac2(p.a, y, -p.b, x) - mm_mpy(p.gain, z[n + 2]);
@@ -282,10 +307,11 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
     m_cpy(u, s->down, sizeof s->down);
     a = s->smooth[0]; b = s->smooth[1];
     for (int n = 0; n < 32; n++) {
-        const int32_t x = mm_word(a), y = mm_word(b), f = k->f[n >> 1];
+        const int i = k->fixed & FIX_SMOOTH ? 0 : n >> 1;
+        const int32_t x = mm_word(a), y = mm_word(b), f = k->f[i];
         u[n + 5] = y;
         b += mm_mpy(f, x - y);
-        a += mm_mac2(k->g[n >> 1], z[n], -f, x);
+        a += mm_mac2(k->g[i], z[n], -f, x);
     }
     s->smooth[0] = mm_sat48(a); s->smooth[1] = mm_sat48(b);
     m_cpy(s->down, u + 32, sizeof s->down);
@@ -299,7 +325,8 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
         a = s->dc[j];
         int32_t prev = s->prev[j], state = mm_word(a);
         for (int i = 0; i < 16; i++) {
-            a += mm_mac2(io[i] - prev, k->c[i], -state, k->t[i]);
+            int n = k->fixed & FIX_DC ? 0 : i;
+            a += mm_mac2(io[i] - prev, k->c[n], -state, k->t[n]);
             prev = io[i];
             io[i] = state = mm_word(a);
         }

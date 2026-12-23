@@ -137,7 +137,11 @@ static uint32_t prof_t;
 #define PROF_M(m) ((void)0)
 #endif
 
-#include "m2k_mm.c"                    /* the Monomachine's own machines, bit for bit */
+/* Chosen once at the control boundary, before either CPU touches a
+ * voice. Never inferred from the wall clock or the worker split. */
+enum { FAST_SID = 1 };
+static unsigned render_path;
+#include "m2k_mm.c"                    /* native Monomachine machines */
 #include "m2k_sid.c"
 #include "m2k_delay.c"
 #include "m2k_filter.c"
