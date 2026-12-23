@@ -113,6 +113,9 @@ static uint32_t wow(void)
     m2k_init(42);
     bus.tw = 0xffffe17eu;
     brec_t b = {.mvol = 110};
+#ifdef M2K_CLIP_MODES
+    b.clip = CLIP_SOFT;  /* v0.2.0's master */
+#endif
     uint32_t h = 0;
     for (int n = 0; n < 32768; n++) {
         perf.on[PF_WOW] = n % 6000 < 3500;

@@ -197,6 +197,16 @@ else
 fi
 clang $SAN -fno-sanitize-recover=all $I -o "$B/filter_san" host/m2k_filter_test.c && "$B/filter_san" || FAIL=1
 
+echo "== CLIP (legacy SOFT, signed HARD, ordered MM and the FM-1 setting)"
+clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_amp_srr_test" host/m2k_amp_srr_test.c &&
+    "$B/m2k_amp_srr_test" || FAIL=1
+clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_amp_srr_san" host/m2k_amp_srr_test.c &&
+    "$B/m2k_amp_srr_san" || FAIL=1
+clang -O2 $W -Werror $I -DM2K_MUL_OUT -DCLIP_EXHAUSTIVE -o "$B/m2k_clip_test" host/m2k_clip_test.c -lm &&
+    "$B/m2k_clip_test" || FAIL=1
+clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_clip_san" host/m2k_clip_test.c -lm &&
+    "$B/m2k_clip_san" || FAIL=1
+
 echo "== high-polyphony arithmetic and SID quality"
 clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_perf_test" host/m2k_perf_test.c -lm &&
     "$B/m2k_perf_test" || FAIL=1
@@ -218,6 +228,10 @@ clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_playback_san" host/m2k_playba
 echo "== six tracks, PCM, state and MIDI across worker completion orders"
 clang -O2 $W -Werror $I -DM2K_MUL_OUT -DSIX_THREADS -DSIX_EXHAUSTIVE -pthread -o "$B/m2k_six_test" host/m2k_six_test.c &&
     "$B/m2k_six_test" || FAIL=1
+for opt in SIX_SWITCH SIX_CLIP=CLIP_SOFT SIX_CLIP=CLIP_HARD; do
+    clang -O2 $W -Werror $I -DM2K_MUL_OUT -DSIX_THREADS -D"$opt" -pthread -o "$B/m2k_six_mode" host/m2k_six_test.c &&
+        "$B/m2k_six_mode" || FAIL=1
+done
 clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_six_san" host/m2k_six_test.c &&
     "$B/m2k_six_san" || FAIL=1
 clang -O2 $W -Werror $I -DM2K_TRACKS=8 -DM2K_SPU -o "$B/m2k_six8" host/m2k_six_test.c &&

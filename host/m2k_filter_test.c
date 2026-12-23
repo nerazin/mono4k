@@ -97,7 +97,7 @@ static uint32_t check(int id)
         env_filter(t);
         const int32_t env = (int32_t)(t->fenv >> 7);
         mm_positions(v[0], v[1], v[6], v[7], env, pitch, &hp, &lp);
-        mm_filter(&t->filter, m, hp, lp, v[2], v[3], v[8], v[9], v[10], io[0], id ? NULL : io[1]);
+        mm_filter(&t->filter, m, hp, lp, v[2], v[3], v[8], v[9], v[10], io[0], id ? NULL : io[1], NULL);
         const int32_t *eq = t->filter.eq;
         add(env);
 #endif
@@ -126,6 +126,9 @@ static uint32_t live(void)
     for (int i = 0; i < 8; i++) w[W_BASE + i] = page[i] << 16;
 #else
     m2k_init(42);
+    /* Read the pre-AMP scratch after rendering. MM reuses it for the
+     * post-LEVEL bus, whereas SOFT leaves the filter output here. */
+    m2k_setting(S_CLIP, enc(CLIP_SOFT, 3));
     m2k_pattern_t *p = PAT(cur_pat);
     pat_init(p, "FILT");
     kit_default(p, 0, M_GNOI);

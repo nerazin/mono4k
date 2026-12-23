@@ -7,6 +7,30 @@ window.M2K_KINDS = window.M2K_KINDS || {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-24", title: "Choose the mixer",
+    items: [
+      ["sound", "GLO knob 7 selects CLIP. MM is the new default and clips each track addition in order. Select HARD for a wide sum with hard clipping or SOFT to recover the previous sound."],
+    ],
+  },
+  {
+    date: "2026-12-23", title: "More track gain",
+    items: [
+      ["sound", "VOL and LEVL now reach 159. VOL gives +8 dB and LEVL gives +3 dB. Values through 127 keep their old gain."],
+    ],
+  },
+  {
+    date: "2026-12-23", title: "Pitch first on all three LFOs",
+    items: [
+      ["workflow", "Turn DEST one step up from OFF for track pitch. Existing assignments keep their targets."],
+    ],
+  },
+  {
+    date: "2026-12-23", title: "More bus drive",
+    items: [
+      ["sound", "DRIV on the GLO pad now adds heavy distortion above 96. Turn it to 127 for fuzz."],
+    ],
+  },
+  {
     date: "2026-12-22", title: "SID-6581 and stereo delay",
     items: [
       ["machines", "SID-6581 now follows the Monomachine’s pulse sweep, noise, sync and ring modulation. MIX uses a model of the combined waveform."],

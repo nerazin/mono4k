@@ -25,6 +25,9 @@ static void setup(int scene)
 {
     edit_seed = (unsigned)scene * 19u + 826u;
     m2k_init(scene + 1);
+#ifdef M2K_CLIP_MODES
+    m2k_setting(S_CLIP, enc(CLIP_SOFT, M2K_CLIP_MODES));
+#endif
     m2k_setting(S_SYNO, 127);
     m2k_setting(S_NOTO, 127);
     m2k_pattern_t *p = PAT(cur_pat);

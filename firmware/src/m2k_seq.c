@@ -1458,7 +1458,12 @@ static uint8_t dirty;
 
 void m2k_setting(int i, int v)
 {
-    if (i < 0 || i >= S_COUNT || store_.set[i] == (uint8_t)CLAMP(v, 0, 127)) return;
+    if (i < 0 || i >= S_COUNT || i == S_CLIP_TAG) return;
+    if (i == S_CLIP) {
+        v = enc((unsigned)v <= 127 ? (v * M2K_CLIP_MODES) >> 7 : CLIP_MM, M2K_CLIP_MODES);
+        if (store_.set[i] == v && store_.set[S_CLIP_TAG] == CLIP_TAG) return;
+        store_.set[S_CLIP_TAG] = CLIP_TAG;
+    } else if (store_.set[i] == (uint8_t)CLAMP(v, 0, 127)) return;
     store_.set[i] = (uint8_t)CLAMP(v, 0, 127);
     set_at = mx.now;                              /* saved 3 s after the last change (m2k_proj.c) */
     set_wait = 1;
@@ -1479,6 +1484,7 @@ static void ui_init(void);
 void m2k_init(uint32_t seed)
 {
     render_path = 0;
+    mixer_init();
     rng = seed | 1u;
     m_set(trk, 0, sizeof trk);
     m_set(&bus, 0, sizeof bus);

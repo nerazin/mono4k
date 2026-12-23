@@ -65,7 +65,7 @@ EXPORT void w_param(int t, int code, int v)
 {
     if (code < 0 || code >= P_COUNT) return;
     t %= M2K_TRACKS;
-    pat[cur_pat].kit[t][code] = (uint8_t)CLAMP(v, 0, 255);
+    pat[cur_pat].kit[t][code] = (uint8_t)CLAMP(v, 0, gain_param(code) ? M2K_GAIN_MAX : 127);
     trk[t].eff[code] = pat[cur_pat].kit[t][code];
     dirty = 1;
 }
@@ -93,6 +93,8 @@ EXPORT const char *w_fmt(int t, int code, int v)
 }
 EXPORT int w_kmin(int t, int code) { return kind_min(pinfo(t % M2K_TRACKS, code)->kind); }
 EXPORT int w_kmax(int t, int code) { return kind_max(pinfo(t % M2K_TRACKS, code)->kind); }
+EXPORT int w_position(int t, int code, int v) { return knob_position(pinfo(t % M2K_TRACKS, code)->kind, v); }
+EXPORT int w_value(int t, int code, int pos) { return knob_at_position(pinfo(t % M2K_TRACKS, code)->kind, pos); }
 EXPORT int w_kchoices(int t, int code) { return code == P_AMOD ? 6 : kind_choices(pinfo(t % M2K_TRACKS, code)->kind); }   /* (MODE: the arp's) */
 EXPORT int w_enc(int i, int n) { return enc(i, n); }
 EXPORT int w_choice(int t, int code, int v) { return code == P_AMOD ? (v * 6) >> 7 : choice_of(pinfo(t % M2K_TRACKS, code)->kind, v); }

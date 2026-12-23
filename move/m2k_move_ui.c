@@ -236,7 +236,8 @@ static void mv_knob(int k, int d)
     mv_focus(k);
     if (mc.del) {                      /* Delete held (the FM-1's OCT-): a held step's lock away, else the value home */
         mc.used = 1;
-        if (code >= 0xC0) return;      /* (a setting has no start of its own) */
+        if (code == SETTING(S_CLIP)) m2k_setting(S_CLIP, enc(CLIP_MM, M2K_CLIP_MODES));
+        if (code >= 0xC0) return;
         if (ui.nheld && code < 0x80 && t == ui.trk) {
             undo_mark(N_STEP, 20);
             for (int i = 0; i < ui.nheld; i++) {
@@ -268,7 +269,7 @@ static void mv_knob(int k, int d)
     if (n) {                           /* a list: d options (ui.js turns a short one's slower: MV_KK_CHOICE) */
         int c = CLAMP(choice_of(pi->kind, v) + d, 0, n - 1);
         nv = pi->kind == K_TRK ? trck_enc(c) : enc(c, n);
-    } else nv = CLAMP(v + d, kind_min(pi->kind), pi->kind == K_PVOI ? poly_room(t) : kind_max(pi->kind));
+    } else nv = knob_step(pi->kind, v, d, kind_min(pi->kind), pi->kind == K_PVOI ? poly_room(t) : kind_max(pi->kind));
     if (code == P_AMOD) amod_set(t, choice_of(K_AMOD, nv), d);   /* MODE: POLY or the arp's (never a lock) */
     else if (pi->kind == K_PVOI) { p->glob[code & 0x7F] = (uint8_t)nv; poly_sync(); }   /* VOIC: as many as there are */
     else if (code >= 0xC0) m2k_setting(code & 0x3F, nv);   /* (kept with the store: saved once it stands) */
@@ -1050,6 +1051,7 @@ static void mv_view_build(mv_view_t *v)
         kn->raw = (uint16_t)mv_value(code, kt);
         if (mv_locked(code, kt)) kn->flags |= MV_K_LOCK;
         if (bipolar(pi->kind)) kn->flags |= MV_K_BIP;
+        if (pi->kind == K_GAIN) kn->flags |= MV_K_GAIN;
         if (kind_choices(pi->kind)) kn->flags |= MV_K_CHOICE;
         if (code == GL(G_TMPO) && mv_sync() == MV_SYNC_MOVE) kn->flags |= MV_K_MOVE;
     }

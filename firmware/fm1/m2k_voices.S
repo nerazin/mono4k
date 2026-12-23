@@ -273,8 +273,15 @@
     \z = [r0+20]
     \z *= \x
     \z >>>= 15
+    /* Only the 16-bit FX-RING tap can run out of room above LEVL 127.
+     * Keep the full signal for the independent reverb and mix. */
+    \y = 32767
+    \z = smin(\z,\y)
+    \y = -\y
+    \z = smax(\z,\y)
     h[\p++] = \z
     [r0+36] = \p
+    \y = [r0+48]
 8:
     if (\y == 0) goto 7f
     \z = [r0+52]
@@ -964,3 +971,60 @@
     [r0+12] = r7
     sp += 8
     END m4k_bq
+
+/* Q23 MM gain ramps. Both kernels consume each wide product before
+ * the next load. Keep the low 24 input bits until the AMP multiply. */
+    .section .text.m4k_mmlevel,"ax",@progbits
+    BEGIN m4k_amp24
+    r4 = -0x800000
+    r5 = ~r4
+    r6 = 16
+1:
+    r7 = [r0+0]
+    r10 = [r1++]
+    r7 = r7 & 0xffffff
+    r11 = r2 >>> 4
+    r9_r8 = r7 * r11 (s)
+    r9_r8 >>>= 24
+    r9_r8 += r10 * r11 (s)
+    r8 = r9_r8 >>> 19
+    r2 += r3
+    r8 = smax(r8,r4)
+    r8 = smin(r8,r5)
+    [r0++] = r8
+    if (--r6 != 0) goto 1b
+    END m4k_amp24
+
+/* LEVEL. Accumulate the two words before the wide multiply, then
+ * truncate and saturate once. step is per 16 samples. */
+    BEGIN m4k_level24
+    r4 = -0x800000
+    r5 = ~r4
+    r6 = 16
+    r7 = [r3+0]
+    r14 = [r3+4]
+    r15 = [r3+8]
+1:
+    r10 = [r2+0]
+    r11 = [r2+64]
+    if (r15 != 0) {
+        r12 = [r0+0]
+        r13 = [r1+0]
+        r10 += r12
+        r11 += r13
+    }
+    r12 = r7 >>> 4
+    r7 += r14
+    r9_r8 = r10 * r12 (s)
+    r10 = r9_r8 >>> 23
+    r9_r8 = r11 * r12 (s)
+    r11 = r9_r8 >>> 23
+    r10 = smax(r10,r4)
+    r11 = smax(r11,r4)
+    r10 = smin(r10,r5)
+    r11 = smin(r11,r5)
+    [r0++] = r10
+    [r1++] = r11
+    r2 += 4
+    if (--r6 != 0) goto 1b
+    END m4k_level24

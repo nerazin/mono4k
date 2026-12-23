@@ -4,7 +4,7 @@
  *
  * Embed (the Move home is web/move/index.html, beside this file):
  *   <div id="move-gear"></div>
- *   <script src="gear.js?v=31"></script>
+ *   <script src="gear.js?v=35"></script>
  *   <script>MoveGear.init(document.getElementById("move-gear"));</script>
  * MoveGear.init(el, opts) builds the drawing into el and returns { start, mute }. opts (all optional):
  *   bar: false       no line under the drawing (the control under the pointer, the keys, the sound toggle)
@@ -20,7 +20,7 @@
  * piano's white keys), W..O the row over it, Z / X Down / Up, Space Play, Shift Shift. */
 window.MoveGear = (() => {
   "use strict";
-  const V = { css: 5, worklet: 2, wasm: 26 };      /* bump with each changed file (the site's ?v= rule) */
+  const V = { css: 5, worklet: 2, wasm: 30 };      /* bump with each changed file (the site's ?v= rule) */
   const BASE = (() => {
     const s = document.currentScript && document.currentScript.src;
     return s ? s.replace(/[^/]*$/, "") : "";
@@ -488,7 +488,7 @@ window.MoveGear = (() => {
       const ps = shown.st, kk = st[16 + k], fl = st[24 + k], raw = st[32 + 2 * k] | st[33 + 2 * k] << 8;
       if (ps && ps[16 + k] === kk && ps[24 + k] === fl && (ps[32 + 2 * k] | ps[33 + 2 * k] << 8) === raw && ps[4] === st[4]) return;
       const c = ctl["knob:" + k], { cx, cy, r } = c.geo, free = fl & 1;
-      const q = Math.max(0, Math.min(1, raw / (kk === 2 ? 255 : 127)));
+      const q = Math.max(0, Math.min(1, raw / (kk === 2 ? 255 : fl & 32 ? 159 : 127)));
       const a = -135 + 270 * q, bip = fl & 4;
       c.val.setAttribute("d", free ? "" : bip ? arcPath(cx, cy, r + 6, Math.min(0, a), Math.max(0, a)) : arcPath(cx, cy, r + 6, -135, a));
       c.val.style.stroke = fl & 2 ? "#f4f4f0" : FAM[st[4]] || FAM[3];

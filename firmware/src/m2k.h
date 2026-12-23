@@ -55,7 +55,9 @@ enum { B_FX, B_SEL, B_ENV, B_LFO, B_EDIT, B_GLO, B_HOME, B_SAVE, B_ARP, B_SEQ, B
 enum { E_SELECT, E_ALGO, E_PRESET, E_K1, E_K2, E_K3, E_K4, E_MASTER, E_COUNT };
 #define M2K_KEYS 27               /* F3..G5: 16 lower ("white") and 11 upper ("black") keys */
 
-/* track parameters, 0..127 each (bipolar ones centre on 64) */
+/* Track parameters normally span 0..127. Only AMP VOL and HOME LEVL
+ * have the extra 32 gain positions. MIDI CC values stay seven-bit. */
+#define M2K_GAIN_MAX 159
 enum {
     P_SYN = 0,                    /* 0..7: the machine's A..H */
     P_ATK = 8, P_HOLD, P_DEC, P_REL, P_DIST, P_VOL, P_PAN, P_PORT,
@@ -172,7 +174,11 @@ _Static_assert(M2K_TRACKS <= 8, "a byte a mask of the tracks");
  * S_REST (GLO > PLAY, the
  * FM-1's CPU guard): which track rests when one must, (v * 8) >> 7: AUTO (the default, an old store's 0), T1..T6
  * that one first, NONE never */
-enum { S_SCREEN, S_MCH, S_SYNI, S_SYNO, S_NOTO, S_NTIN, S_THRU, S_MUTQ, S_REST = 9, S_COUNT = 16 };
+enum { S_SCREEN, S_MCH, S_SYNI, S_SYNO, S_NOTO, S_NTIN, S_THRU, S_MUTQ, S_REST = 9, S_CLIP, S_CLIP_TAG, S_COUNT = 16 };
+/* Global mixer, independent of kits. The UI stores the centres of three
+ * choice bins. Only a tagged, canonical pair can opt out of MM. */
+#define M2K_CLIP_MODES 3
+enum { CLIP_MM, CLIP_HARD, CLIP_SOFT, CLIP_TAG = 0x34 };
 /* where a message came in (m2k_midi_from): the FM-1's USB or its TRS jack */
 enum { M2K_USB, M2K_TRS };
 

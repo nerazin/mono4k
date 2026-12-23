@@ -468,6 +468,40 @@ static void save_tests(void)
     check(same && few >= 1 && few <= 2 && back && !flash_faults, "a save the flash holds already writes nothing; a knob turned rewrites its sector and the header's");
 }
 
+static void clip_store_test(void)
+{
+    memset(flash, 0xFF, sizeof flash);
+    m2k_init(42);
+    ui.splash_end = 0;
+    store_save();
+    int ok = 1;
+    const int steps[] = {1, 1, -1, -1};
+    const int want[] = {CLIP_HARD, CLIP_SOFT, CLIP_HARD, CLIP_MM};
+    flash_faults = 0;
+    for (int j = 0; j < 4; j++) {
+        m2k_init(42);
+        ok &= store_load();
+        ui.splash_end = 0;
+        ui.page = PG_GLO; ui.sub = GS_SET;
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);
+        m2k_dirty();
+        m2k_encoder(E_K4, steps[j]);
+        int16_t out[256];
+        for (int b = 0; b < 1033; b++) m2k_render(out, 128);
+        ok &= !m2k_dirty() && m2k_playing() && track_clip == want[j];
+        m2k_render(out, 128);
+        ok &= m2k_dirty() && !m2k_dirty();
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);
+        store_save();
+        m2k_init(101);
+        ok &= store_load();
+        m2k_render(out, 128);
+        ok &= track_clip == want[j] && store_.set[S_CLIP_TAG] == CLIP_TAG;
+        ok &= store_.set[S_CLIP] == enc(want[j], M2K_CLIP_MODES);
+    }
+    check(ok && !flash_faults, "GLO CLIP during play, delayed save after Stop, all three choices after reboot");
+}
+
 static void stop_save_test(void)
 {
     static uint8_t expected[BANK_LEN];
@@ -690,6 +724,7 @@ int main(int argc, char **argv)
     refused_tests();
     playing_tests();
     save_tests();
+    clip_store_test();
     stop_save_test();
     setting_tests();
     demo_tests();

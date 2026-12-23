@@ -32,6 +32,7 @@ typedef struct {
     mm_pair_t lp[16], hp[16];
     int32_t f[16], g[16], t[16], c[16];
     int32_t clip, fixed;
+    int32_t *low, *left;
 } mm_coeff_t;
 
 enum { FIX_LP = 1, FIX_HP = 2, FIX_SMOOTH = 4, FIX_DC = 8 };
@@ -169,6 +170,7 @@ MM_BLOCK mm_coeff(mm_filter_t *s, mm_coeff_t *k, int machine, int hp, int lp, in
      * moves, f/g and t/c can be stationary. A valid clip is positive. */
     const int same = s->clip && machine == s->machine && dist8 == s->dist8;
     k->fixed = 0;
+    k->low = 0;
     if (same && hp == s->hp.target) {
         k->t[0] = s->t; k->c[0] = s->c;
         k->fixed |= FIX_DC;
@@ -238,6 +240,8 @@ CHECK_OFFSET(mm_coeff_t, t, 512);
 CHECK_OFFSET(mm_coeff_t, c, 576);
 CHECK_OFFSET(mm_coeff_t, clip, 640);
 CHECK_OFFSET(mm_coeff_t, fixed, 644);
+CHECK_OFFSET(mm_coeff_t, low, 648);
+CHECK_OFFSET(mm_coeff_t, left, 652);
 #undef CHECK_OFFSET
 _Static_assert(sizeof(mm_pair_t) == 12 && FIX_LP == 1 && FIX_HP == 2 &&
                FIX_SMOOTH == 4 && FIX_DC == 8, "FM-1 filter layout");
@@ -299,6 +303,7 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
         b += mm_mac2(p.a, y, -p.b, x) - mm_mpy(p.gain, z[n + 2]);
         a = mm_sat48(a) + mm_mac2(p.a, x, p.b, y);
         const int32_t v = mm_limit((int32_t)mul_sh(k->clip, hp, 15));
+        if (k->low && n < 12) k->low[(io == k->left ? 4 : 20) + n] = v;
         z[n] = mm_limit(-2 * v);
     }
     s->hp[0] = mm_sat48(a); s->hp[1] = mm_sat48(b);
@@ -341,15 +346,24 @@ MM_BLOCK mm_channel(mm_fchan_t *s, const mm_coeff_t *k, const int32_t *eq, int32
 static int par_right_begin(mm_filter_t *s, const mm_coeff_t *k, int32_t *right);
 
 MM_BLOCK mm_filter(mm_filter_t *s, int machine, int hp, int lp, int32_t hq8, int32_t lq8,
-                   int32_t dist8, int32_t eqf8, int32_t eqg8, int32_t *left, int32_t *right)
+                   int32_t dist8, int32_t eqf8, int32_t eqg8, int32_t *left, int32_t *right, int32_t *low)
 {
     mm_coeff_t k;
     mm_eq(s, eqf8, eqg8);
     mm_coeff(s, &k, machine, hp, lp, hq8, lq8, dist8);
+    if (low) {
+        /* Reuse the not-yet-written stereo delay send. These are the
+         * low halves of AMP's 48-bit input. The first three are shared
+         * scratch on the original DSP, unavailable across parallel tracks. */
+        low[0] = low[1] = low[2] = low[16] = low[17] = low[18] = 0;
+        low[3] = s->comp; low[19] = k.clip;
+        k.low = low; k.left = left;
+    }
     if (right && !s->stereo) m_cpy(&s->ch[1], &s->ch[0], sizeof s->ch[0]);
     s->stereo = right != 0;
     const int split = right && m2k_par_ready && par_right_begin(s, &k, right);
     mm_channel(&s->ch[0], &k, s->eq, left);
     if (split) m2k_par_end();
     else if (right) mm_channel(&s->ch[1], &k, s->eq, right);
+    else if (low) m_cpy(low + 16, low, 16 * sizeof *low);
 }

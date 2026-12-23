@@ -207,6 +207,8 @@ static int16_t tside[M2K_TRACKS][M2K_SUB];    /* the side at tout, for FX-CHORUS
 static int16_t tvol[M2K_TRACKS][M2K_SUB];     /* and after its VOL, its clip and its LEV, as the Monomachine's FX hear it (FX-RING) */
 /* Both 24-bit channels through the nonlinear filter. The scope still takes blk's mono mix. */
 static int32_t mml[M2K_TRACKS][M2K_SUB], mmr[M2K_TRACKS][M2K_SUB];
+/* Stable for the entire render, including a pipelined FX chain. */
+static uint8_t track_clip;
 static int32_t tpan[M2K_TRACKS];              /* each track's PAN as its last block took it (Q8): FX-RING hears the track
                                                * before panned, as the Monomachine's does (the track's own block sets it:
                                                * the same on one core and two) */
@@ -215,6 +217,7 @@ static int32_t tpan[M2K_TRACKS];              /* each track's PAN as its last bl
  * RING can also hear back two tracks via EXT. */
 static struct {
     int16_t pre[2][M2K_SUB], post[M2K_SUB], side[M2K_SUB];
+    int32_t stereo[2][M2K_SUB];        /* MM's post-LEVEL NEIBOR */
     int32_t pan;
     int active;                       /* first track in the suffix, or 0 */
 } bridge;
@@ -237,11 +240,14 @@ static inline int filter_tune(int m)
 /* 128 steps per octave at step 1024 = 932.33 Hz, on the 20 Hz .. 20 kHz axis. */
 static inline int filter_screen(int step) { return CLAMP(((step * 815) >> 10) - 250, 0, 1016); }
 
-/* a parameter with its modulation, 0..127*256 */
+/* Only a knob or lock set above 127 opts into extra gain. An old LFO
+ * sweep that reaches the ceiling must still stop at exactly 127. */
+static inline int gain_param(int id) { return id == P_VOL || id == P_LEVL; }
 static inline int32_t P8(const trk_t *t, int id)
 {
     int32_t v = (int32_t)t->eff[id] * 256 + t->mod[id];
-    return CLAMP(v, 0, 127 * 256);
+    const int top = gain_param(id) && t->eff[id] > 127 ? M2K_GAIN_MAX : 127;
+    return CLAMP(v, 0, top * 256);
 }
 static inline int32_t P7(const trk_t *t, int id) { return P8(t, id) >> 8; }
 /* bipolar, -64..63 (Q8) */
@@ -490,27 +496,36 @@ MM_BLOCK mach_fx(int ti, int m, int32_t pitch)
     int32_t ctl[8], in[2][M2K_SUB], y[2][M2K_SUB];
     for (int k = 0; k < 8; k++) ctl[k] = P8(t, P_SYN + k) << 8;
     const int32_t sp = fx_pan(ti);
-    const int alike = m != M_FXC && sp == 64 * 256;
-    const int pp = mm_sat(mm_shl(mm_mpy(0x408e05, sp << 8), 1)) >> 12;
-    int32_t gr = mm_wave[pp & 0x1fff], gl = mm_wave[(pp + 0x801) & 0x1fff];
-    if (alike) gl = gr = (gl + gr) >> 1;
+    const int alike = track_clip != CLIP_MM && m != M_FXC && sp == 64 * 256;
     const int cross = ti && ti == bridge.active;
-    const int16_t *src = cross ? (m == M_FXR ? bridge.post : bridge.pre[1]) :
-                         ti ? (m == M_FXR ? tvol[ti - 1] : tout[ti - 1]) : 0;
-    const int16_t *sd = cross ? bridge.side : ti ? tside[ti - 1] : 0;
+    if (track_clip == CLIP_MM) {
+        if (!ti) m_set(in, 0, sizeof in);
+        else if (cross) m_cpy(in, bridge.stereo, sizeof in);
+        else {
+            m_cpy(in[0], mml[ti - 1], sizeof in[0]);
+            m_cpy(in[1], mmr[ti - 1], sizeof in[1]);
+        }
+    } else {
+        const int pp = mm_sat(mm_shl(mm_mpy(0x408e05, sp << 8), 1)) >> 12;
+        int32_t gr = mm_wave[pp & 0x1fff], gl = mm_wave[(pp + 0x801) & 0x1fff];
+        if (alike) gl = gr = (gl + gr) >> 1;
+        const int16_t *src = cross ? (m == M_FXR ? bridge.post : bridge.pre[1]) :
+                             ti ? (m == M_FXR ? tvol[ti - 1] : tout[ti - 1]) : 0;
+        const int16_t *sd = cross ? bridge.side : ti ? tside[ti - 1] : 0;
 #ifdef M2K_PI32_DSP
-    extern void m4k_input(const int16_t *, const int16_t *, const int32_t *, int32_t (*)[M2K_SUB]);
-    const int32_t pan[] = {gl, gr, alike};
-    if (src) m4k_input(src, m == M_FXC ? sd : 0, pan, in);
-    else m_set(in, 0, sizeof in);
+        extern void m4k_input(const int16_t *, const int16_t *, const int32_t *, int32_t (*)[M2K_SUB]);
+        const int32_t pan[] = {gl, gr, alike};
+        if (src) m4k_input(src, m == M_FXC ? sd : 0, pan, in);
+        else m_set(in, 0, sizeof in);
 #else
-    for (int i = 0; i < M2K_SUB; i++) {
-        const int32_t v = src ? src[i] : 0;
-        const int32_t side = m == M_FXC ? sd[i] : 0;
-        in[0][i] = mm_sat(mm_mpy((v + side) * RG_IN, gl));
-        if (!alike) in[1][i] = mm_sat(mm_mpy((v - side) * RG_IN, gr));
-    }
+        for (int i = 0; i < M2K_SUB; i++) {
+            const int32_t v = src ? src[i] : 0;
+            const int32_t side = m == M_FXC ? sd[i] : 0;
+            in[0][i] = mm_sat(mm_mpy((v + side) * RG_IN, gl));
+            if (!alike) in[1][i] = mm_sat(mm_mpy((v - side) * RG_IN, gr));
+        }
 #endif
+    }
     if (m == M_FXC && par_ch == ti) {
         t->mm.h = ch_read.state;
         mm_ch_mix(&t->mm.h, mach_line(ti)->ch, ctl, in, ch_read.taps, y);
@@ -1466,6 +1481,7 @@ MM_BLOCK sid_neighbours(void)
 /* Sampled on CPU0 with the bus parameters. Never use the pattern cache
  * on the audio worker; a miss can pack and replace a cache entry. */
 static uint8_t track_accent;
+#include "m2k_mixer.c"
 
 /* one control block of one track: modulation, envelopes, the machine, then the chain, summed into lr */
 static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_t *restrict dsend, int32_t *restrict rsend)
@@ -1490,6 +1506,10 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             m_set(tvol[ti], 0, sizeof tvol[ti]);
         }
         if (t->delay.count) m_set(dsend, 0, 2 * M2K_SUB * sizeof *dsend);
+        if (track_clip == CLIP_MM) {
+            m_set(dsend, 0, 2 * M2K_SUB * sizeof *dsend);
+            mm_silent(ti, dsend);
+        }
         t->amp0 = t->amp1 = 0;
         t->peak = 0;
         /* A sleeping track does not keep processing silence. Clear its ringing state
@@ -1534,14 +1554,14 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     mon.cut_hp[ti] = filter_screen(hp);
     mon.cut_lp[ti] = filter_screen(lp);
     /* Once the sides diverge, let the right resonators ring through a return to mono input. */
-    int side = m == M_FXC ||
+    int side = m == M_FXC || (track_clip == CLIP_MM && (m == M_FXR || m == M_FXD || m == M_GNOI)) ||
                (m == M_GNOI && (t->filter.stereo || (P7(t, P_SYN + 2) >= 64 && P8(t, P_SYN)))) ||
                ((m == M_FXR || m == M_FXD) && (t->filter.stereo || fx_pan(ti) != 64 * 256));
     if (!mm_machine(m))
         for (int i = 0; i < M2K_SUB; i++) mml[ti][i] = blk[ti][i] * 64;
     mm_filter(&t->filter, m, hp, lp, P8(t, P_HPQ), P8(t, P_LPQ), P8(t, P_DIST),
-              P8(t, P_EQF), P8(t, P_EQG), mml[ti], side ? mmr[ti] : 0);
-    if (m == M_ENS) {
+              P8(t, P_EQF), P8(t, P_EQG), mml[ti], side ? mmr[ti] : 0, track_clip == CLIP_MM ? dsend : 0);
+    if (m == M_ENS && track_clip != CLIP_MM) {
         ens_after_filter(ti, t);
         side = t->mm.s.level && P8(t, P_SYN + 6);
     }
@@ -1551,7 +1571,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     mon.aenv[ti] = t->amp1;
     mon.astage[ti] = t->astage;
     /* the rest between their table's steps too (an LFO on VOL, PAN, a send: no zipper); BITS and XOR are steps */
-    int32_t vol = tq_u16(T_VOLK, P8(t, P_VOL));
+    int32_t vol = (int32_t)tq_u32(T_VOLK, P8(t, P_VOL));
     int32_t acc = 256 + (t->vel > 100 ? (track_accent * 2) : 0);
     vol = (vol * acc) >> 8;
     int32_t a_0 = t->amp0 ? t->acc : acc;               /* the accent the last block, on a sounding note */
@@ -1565,6 +1585,8 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     tpan[ti] = pan;
     int32_t gl = tq_u16(T_PAN, pan), gr = tq_u16(T_PAN, 127 * 256 - pan);
     int ds = P8(t, P_DSND) != 64 * 256;
+    /* LEVL at +3 dB is 46286 in Q15. Its products with the send
+     * and clipped samples still fit signed 32 bits. */
     int32_t rs = (tq_u16(T_SEND, P8(t, P_SPU)) * lev + 16384) >> 15;
     int mtype = PN(t, P_MODT, 3);
     int32_t mmix = PK(t, P_MODM, 2), mdep = PK(t, P_MODD, mtype == 2 ? 206 : mtype ? 200 : 441);
@@ -1583,6 +1605,11 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         c += (mmix ? (mtype == 2 ? C_PHAS : C_MOD) : 0) + (srr || bits < 16 ? C_CRUSH : 0)
              + (fold || xr ? C_FOLD : 0) + (side ? (m == M_ENS ? C_ENS_SIDE : C_SIDE) : 0);
         t->ccost = (uint16_t)c;
+    }
+    if (track_clip == CLIP_MM) {
+        mm_mixer_amp(ti, m, side, dsend, rsend, acc, heard);
+        PROF(2);
+        return;
     }
     /* Convert from the inverted filter output to MONO4K's mixer level. Keep headroom
      * for the amp, folds and sends. Form mid and side only after the nonlinear stages. */
@@ -1620,7 +1647,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
     if (side && !heard && !ds && !t->delay.count && !rs && !srr && bits == 16 && !mmix && !fold && !xr && a_0 == acc) {
         /* Direct stereo return. Keep both Q15 truncations, and pan mid and side
          * separately before clipping. At most 288768 after filter_level, AMP <= 1,
-         * VOL with accent < 4 and each pan gain < 2, so the sums fit 32 bits. */
+         * VOL with accent < 6 and each pan gain <= 1, so the sums fit 32 bits. */
         for (int i = 0; i < M2K_SUB; i++) {
             const int32_t mid = filter_level((mml[ti][i] + mmr[ti][i]) >> 1);
             const int32_t dif = filter_level((mml[ti][i] - mmr[ti][i]) >> 1);
@@ -1756,7 +1783,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             if (ds || rs || heard || t->delay.count) {
                 const int32_t mm = CLAMP(s >> 8, -T_CLIP, T_CLIP);
                 if (hto) to[i] = (int16_t)sat16(x[i] >> 8);
-                if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
+                if (heard) tv[i] = (int16_t)sat16((mm * lev) >> 15);
                 dsend[i] = l; dsend[16 + i] = r;
                 rsend[i] += fx_send(mm, rs);
             }
@@ -1805,7 +1832,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
             L[i] += (l * lev) >> 15;
             R[i] += (r * lev) >> 15;
             int32_t mm = CLAMP(s, -T_CLIP, T_CLIP);
-            if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
+            if (heard) tv[i] = (int16_t)sat16((mm * lev) >> 15);
             dsend[i] = l * 256; dsend[16 + i] = r * 256;
             rsend[i] += fx_send(mm, rs);
         }
@@ -1866,7 +1893,7 @@ static void track_block(int ti, int32_t *restrict L, int32_t *restrict R, int32_
         L[i] += (l * lev) >> 15;
         R[i] += (r * lev) >> 15;
         int32_t mm = CLAMP(s, -T_CLIP, T_CLIP);
-        if (heard) tv[i] = (int16_t)((mm * lev) >> 15);
+        if (heard) tv[i] = (int16_t)sat16((mm * lev) >> 15);
         dsend[i] = l * 256; dsend[16 + i] = r * 256;
         rsend[i] += fx_send(mm, rs);
     }

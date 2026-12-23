@@ -29,7 +29,7 @@ typedef struct {
     uint32_t sps;                                  /* the tempo (sps_q8) */
     uint8_t glob[G_COUNT];                         /* the pattern's controls */
     uint8_t step[2], nstep;                        /* the pattern's steps that fell in it (bus_step's) */
-    uint8_t run, mvol, valid, dt, dsent;           /* playing; the master; filled; DUB's track + 1; its line sent to */
+    uint8_t run, mvol, valid, dt, dsent, clip;           /* playing; the master; filled; DUB's track + 1; its line sent to */
 } brec_t;
 static brec_t brec[2] HIGH_BUF;
 static uint8_t bcur;                   /* the record this block fills */
@@ -191,6 +191,27 @@ MM_BLOCK delay_run(int ti, const dl_par_t *p, int sent, uint32_t tick, int dub, 
         lev = lev * (t->dcut - 1) / PARK_N;
         t->dcut--;
     }
+    if (!dub && track_clip == CLIP_MM) {
+        /* Delay shares: retain Q23 wet samples until dry+wet is scaled.
+         * A guard fade belongs only to the return. */
+        int32_t active = 0, peak = 0;
+        for (int i = 0; i < 16; i++) {
+            int32_t l = wet[i], r = wet[i + 16];
+            int32_t pk = (l < 0 ? -l : l) + (r < 0 ? -r : r);
+            if (pk > peak) peak = pk;
+            active |= (l < 0 ? -l : l) | (r < 0 ? -r : r);
+            if (dl && p->lev) {
+                int fade = (lev << 15) / p->lev;
+                l = (int32_t)mul_sh(l, fade, 15); r = (int32_t)mul_sh(r, fade, 15);
+                lev += dl;
+            }
+            mml[ti][i] = l; mmr[ti][i] = r;
+        }
+        mon.dly[ti] = (int32_t)mul_sh(peak, p->lev, 23);
+        if (sent || active >= 128) t->dquiet = 0;
+        else if ((t->dquiet += ((unsigned)mm_hi(d->wpos) - w) & DL_MASK) >= DL_LEN) dl_stop(ti);
+        return;
+    }
 #ifdef M2K_PI32_DSP
     extern void m4k_return(int32_t *, const int32_t *, int32_t *, int32_t *);
     int32_t meters[] = {lev, dl};
@@ -319,6 +340,8 @@ static struct {
     uint8_t ad_perf, ad_warm;          /* CRUSH held (until its mix is back); blocks of its coder running unheard */
     /* drive: PERFORM's, glided, its level held to the dry's */
     int32_t dv, dv_e0, dv_e1, dv_g, dv_gp;   /* the gain now, Q8; the two levels; the hold, Q15, and where it ramped to */
+    int32_t dv_mix;                       /* GLO DRIV above 96, share of the saturated signal in Q10 */
+    int32_t dv_l, dv_r;                   /* previous stereo input to the drive */
     /* bank C (1.12). SKIP (gl_skip): a skip on, its repeats to go, a restart's crossfade (samples left), its share
      * (Q10), the grid seen, a free sixteenth's count, the read before a restart (Q12) and its speed (Q24) */
     uint8_t sk_on, sk_reps, sk_xf;
@@ -1269,6 +1292,76 @@ static __attribute__((noinline)) void bus_colour(int16_t *out)
     bus.c_run = (uint8_t)run;
 }
 
+/* The factory bank uses 88. Leave 0..96 and the PERFORM key's gain law
+ * intact. Above 96 crossfade to a tanh with 2..32 times the input gain.
+ * Half level on that path keeps the square-like peaks below full scale
+ * even at master 127. The blend's small-signal gain is 1 + 15 * mix^2. */
+static int32_t drive_mix(int v)
+{
+    return v <= 96 ? 0 : ((v - 96) * 1024 + 15) / 31;
+}
+
+/* Keep the upper range out of the RAM loop when it isn't in use. */
+static __attribute__((noinline)) int32_t drive_sat(int32_t x, int32_t prev, int32_t dry, int32_t mvol, int32_t mix)
+{
+    /* Bound both Q9 products (131071 * 16384 < 2^31). Widen the knee on
+     * steep edges to reduce foldback. The minimum width of 3/4 of one
+     * sample's rise leaves DC and slow bass on the original tanh. */
+    int32_t k = 1024 + 15 * mix;
+    int32_t z = (CLAMP(x, -131071, 131071) * k) >> 9;
+    int32_t p = (CLAMP(prev, -131071, 131071) * k) >> 9;
+    int32_t rise = z > p ? z - p : p - z;
+    int32_t width = (3 * rise + 256) >> 9;  /* Q8, unity at a rise of 4/3 full scale */
+    if (width > 256) z = (z * 256) / width;
+    int32_t wet = (sat_soft(z) * mvol) >> 16;
+    return dry + (((wet - dry) * mix) >> 10);
+}
+
+/* Signed PCM has one extra negative code. Preserve it, including on
+ * a unity-gain input. Never narrow before saturation. */
+static inline int32_t hard_pcm(int32_t v) { return CLAMP(v, -32768, 32767); }
+
+static inline void drive_pair(int32_t *l, int32_t *r, int32_t gain, int32_t mvol, int32_t mix, int hard)
+{
+    if (hard && !mix && gain == 256 && mvol == 32768) {
+        *l = hard_pcm(*l); *r = hard_pcm(*r);
+        return;
+    }
+    /* A boosted mix with resonant bus filters can exceed 32 bits
+     * before the Q8 shift. Apply the same wide gain to both frames. */
+    /* More than 60 dB above full scale. Even synthetic INT_MIN/MAX
+     * inputs must keep their polarity at full gain and master volume. */
+    if (hard) {
+        *l = CLAMP(*l, -(1 << 26), 1 << 26);
+        *r = CLAMP(*r, -(1 << 26), 1 << 26);
+    }
+    const uint64_t in = mul2_q15(gain << 7, *l, *r);
+    int32_t a = (int32_t)in, b = (int32_t)(in >> 32);
+    uint64_t lr = mul2_q15(mvol, a, b);
+    *l = hard ? hard_pcm((int32_t)lr) : lim_soft((int32_t)lr);
+    *r = hard ? hard_pcm((int32_t)(lr >> 32)) : lim_soft((int32_t)(lr >> 32));
+    if (mix) {
+        int32_t pl = bus.dv_l, pr = bus.dv_r;
+        if (hard) {
+            pl = CLAMP(pl, -(1 << 26), 1 << 26);
+            pr = CLAMP(pr, -(1 << 26), 1 << 26);
+        }
+        const uint64_t prev = mul2_q15(gain << 7, pl, pr);
+        *l = drive_sat(a, (int32_t)prev, *l, mvol, mix);
+        *r = drive_sat(b, (int32_t)(prev >> 32), *r, mvol, mix);
+    }
+}
+
+/* Only PERFORM needs the comparison. Keep this copy of the limiter
+ * outside the RAM loop, alongside the extra saturation. */
+static __attribute__((noinline)) uint32_t drive_energy(int32_t l, int32_t r, int32_t gain, int32_t mvol, int32_t mix, int hard)
+{
+    drive_pair(&l, &r, gain, mvol, mix, hard);
+    l >>= 4;
+    r >>= 4;
+    return (uint32_t)(l * l + r * r) >> 5;
+}
+
 static void bus_block(brec_t *b, int16_t *out)
 {
     int32_t *L = b->L, *R = b->R;
@@ -1365,7 +1458,11 @@ static void bus_block(brec_t *b, int16_t *out)
      * level matching. During a fast knob turn the target can be much higher
      * than the ramp. Using that ratio after the limiter can wrap a sample. */
     int32_t drv0 = T_DRIV[g[G_DRIV]], drv_t = perf.on[PF_DRIV] ? T_DRIV[127] : drv0;
-    if (!bus.dv) bus.dv = drv0, bus.dv_g = bus.dv_gp = 32767;   /* (from init: the control's, nothing held) */
+    int32_t mix_t = drive_mix(g[G_DRIV]);
+    if (!bus.dv) bus.dv = drv0, bus.dv_mix = mix_t, bus.dv_g = bus.dv_gp = 32767;
+    /* One Q10 step per sample, including sudden pattern changes. */
+    int32_t mix0 = bus.dv_mix, dm = CLAMP(mix_t - mix0, -16, 16);
+    bus.dv_mix += dm;
     int32_t dvp = bus.dv;                                  /* (the gain and the hold ramp across the block: stepped */
     { int32_t d = drv_t - bus.dv; bus.dv += d > 24 ? 24 : d < -24 ? -24 : d; }   /*  a block at a time: a +24 dB click) */
     int32_t drv = bus.dv;
@@ -1411,11 +1508,12 @@ static void bus_block(brec_t *b, int16_t *out)
                 bus.g_on = 0;
                 if (bus.g_next) { int k = bus.g_next - 1; bus.g_next = 0; gl_perform(k); }
             }
-            /* the wet between its half-rate samples; l + env (wet W - l) (|l| < 2^18, the products < 2^31) */
+            /* Shift the wet term before subtracting the integer dry
+             * sample. Same truncation, no 4096x intermediate on a hot mix. */
             int32_t wl = g_phase ? bus.gout_l : (bus.gprev_l + bus.gout_l) >> 1, wr = g_phase ? bus.gout_r : (bus.gprev_r + bus.gout_r) >> 1;
             int32_t env = bus.g_env;                                         /* (whole: exactly the wet) */
-            l += ((((wl * bus.g_wet) >> 3) - l * 4096) >> 12) * env >> 10;
-            r += ((((wr * bus.g_wet) >> 3) - r * 4096) >> 12) * env >> 10;
+            l += (((wl * bus.g_wet) >> 15) - l) * env >> 10;
+            r += (((wr * bus.g_wet) >> 15) - r) * env >> 10;
         }
         /* tape (WOW): wow and flutter on a short line, head loss, a little compression */
         if (tape_on) {
@@ -1465,15 +1563,13 @@ static void bus_block(brec_t *b, int16_t *out)
             l += ((bus.ad_hold[0] - l) * ad_mix) >> 7;
             r += ((bus.ad_hold[1] - r) * ad_mix) >> 7;
         }
-        if (pdrv) {                                       /* DRIVE: the control's output beside it, for the level */
-            uint64_t lr0 = mul2_q15(mvol, (l * drv0) >> 8, (r * drv0) >> 8);
-            int32_t l0 = lim_soft((int32_t)lr0) >> 4, r0 = lim_soft((int32_t)(lr0 >> 32)) >> 4;
-            e0 += (uint32_t)(l0 * l0 + r0 * r0) >> 5;
-        }
+        int32_t mix = mix0 + ((dm * (i + 1)) >> 4);
+        if (pdrv) e0 += drive_energy(l, r, drv0, mvol, mix, b->clip != CLIP_SOFT);
         int32_t dri = dvp != drv ? dvp + (((drv - dvp) * (i + 1)) >> 4) : drv;
-        uint64_t lr = mul2_q15(mvol, (l * dri) >> 8, (r * dri) >> 8);
-        l = lim_soft((int32_t)lr);
-        r = lim_soft((int32_t)(lr >> 32));
+        int32_t in_l = l, in_r = r;
+        drive_pair(&l, &r, dri, mvol, mix, b->clip != CLIP_SOFT);
+        bus.dv_l = in_l;
+        bus.dv_r = in_r;
         if (pdrv) {
             int32_t dgi = dgp + (((dvg - dgp) * (i + 1)) >> 4);
             e1 += (uint32_t)((l >> 4) * (l >> 4) + (r >> 4) * (r >> 4)) >> 5;
@@ -1573,6 +1669,7 @@ static void brec_take(brec_t *b)
     track_accent = b->glob[G_ACNT];
     b->run = (uint8_t)seq_running();
     b->mvol = master_vol;
+    b->clip = track_clip;
 }
 
 /* the sequencer's step, for the bus of its block (the grid PERFORM's repeats lock to) */
@@ -1609,6 +1706,8 @@ static void run_track(int t, int32_t *L, int32_t *R, int32_t *rs, int32_t *ds)
      * also snapshot the scratch before a bank has been assigned. */
     if (t + 1 == dub_snap && !trk[t].delay.count) m_set(ds, 0, 2 * M2K_SUB * sizeof *ds);
     track_block(t, L, R, ds, rs);
+    int wet = track_clip == CLIP_MM && t + 1 != dub_snap && trk[t].delay.count &&
+              (!trk[t].dsleep || trk[t].dsent) && trk[t].dcut != 1;
     if (t + 1 == dub_snap) {
         brec_t *b = &brec[bcur];
         m_cpy(b->dds, ds, sizeof b->dds);
@@ -1617,11 +1716,57 @@ static void run_track(int t, int32_t *L, int32_t *R, int32_t *rs, int32_t *ds)
         trk[t].dsent = 0;
         b->dt = (uint8_t)(t + 1);
     } else delay_block(t, ds, L, R);
+    if (track_clip == CLIP_MM) mix_level(t, ds, wet);
     trk_t *k = &trk[t];                /* how loud it is heard (its peak by its LEVL), for the CPU guard; falling at least
-                                        * a step a block, to 0 (the peak under T_CLIP, the level 2^15: a word) */
+                                        * a step a block, to 0 (T_CLIP times 46286 fits a word) */
     int32_t h = (int32_t)(((uint32_t)k->peak * tq_u16(T_VOL, P8(k, P_LEVL))) >> 15), f = k->lvl - (k->lvl >> 8) - (k->lvl > 0);
     k->lvl = h > f ? h : f;
     if (m2k_clock) { par_note(t, m2k_clock() - c0); par_mcc[t] = trk[t].ccost; }
+}
+
+/* The block being played owns its mode. A live switch interpolates
+ * from the last delivered pair for 64 samples, including rapid reversals.
+ * No comparison rendering, loudness matching or extra steady-state gain. */
+static struct {
+    int32_t last[2], from[2];
+    unsigned valid, mode, left;
+} clip_edge;
+
+static void mixer_init(void)
+{
+    /* Direct calls to the legacy effect kernels have no render snapshot.
+     * Each render reads the setting, defaulting to MM, before dispatch. */
+    track_clip = CLIP_SOFT;
+    m_set(&mm_link, 0, sizeof mm_link);
+    m_set(mm_mix, 0, sizeof mm_mix);
+    m_set(&clip_edge, 0, sizeof clip_edge);
+}
+
+static void mixer_select(void)
+{
+    int next = store_.set[S_CLIP_TAG] == CLIP_TAG ? (store_.set[S_CLIP] * M2K_CLIP_MODES >> 7) : CLIP_MM;
+    if (next != track_clip && next == CLIP_MM) {
+        m_set(&mm_link, 0, sizeof mm_link);
+        m_set(mm_mix, 0, sizeof mm_mix);
+    }
+    track_clip = (uint8_t)next;
+}
+
+MM_BLOCK mix_switch(int16_t *out, int mode)
+{
+    if (clip_edge.valid && (int)clip_edge.mode != mode) {
+        clip_edge.left = 64;
+        clip_edge.from[0] = clip_edge.last[0];
+        clip_edge.from[1] = clip_edge.last[1];
+    }
+    clip_edge.mode = (unsigned)mode;
+    clip_edge.valid = 1;
+    for (int i = 0; i < 16 && clip_edge.left; i++, clip_edge.left--)
+        for (int c = 0; c < 2; c++) {
+            int x = out[2 * i + c];
+            out[2 * i + c] = (int16_t)(x + (((clip_edge.from[c] - x) * (int)clip_edge.left) >> 6));
+        }
+    clip_edge.last[0] = out[30]; clip_edge.last[1] = out[31];
 }
 
 /* the bus of the record's block into out: its steps for the grid, DUB's line, then the bus (the first block after
@@ -1636,6 +1781,7 @@ static void bus_run(brec_t *b, int16_t *out)
     /* Drop a retired DUB record. Its track now owns the line again on either CPU. */
     if (b->dt && b->dt == dub_snap) delay_run(b->dt - 1, &b->dp, b->dsent, dl_tick(b->sps), 1, b->dds, b->L, b->R);
     bus_block(b, out);
+    mix_switch(out, b->clip);
     if (m2k_clock) par_note(M2K_TRACKS, m2k_clock() - c0);
 }
 
@@ -1947,12 +2093,17 @@ MM_BLOCK chain_render(int16_t *out, int count, int32_t *ds, int lfos)
     par_join();
     for (;;) {
         const int more = --count > 0;
+        if (track_clip == CLIP_MM) mix_ordered(rc->L, rc->R, 0, cut);
         bridge.active = more ? cut : 0;
         if (more) {
             m_cpy(bridge.pre, tout + cut - 2, sizeof bridge.pre);
             m_cpy(bridge.post, tvol[cut - 1], sizeof bridge.post);
             m_cpy(bridge.side, tside[cut - 1], sizeof bridge.side);
             bridge.pan = tpan[cut - 1];
+            if (track_clip == CLIP_MM) {
+                m_cpy(bridge.stereo[0], mml[cut - 1], sizeof bridge.stereo[0]);
+                m_cpy(bridge.stereo[1], mmr[cut - 1], sizeof bridge.stereo[1]);
+            }
             if (cut >= 3) sid_neighbour(3);   /* T3 before the worker advances it */
             if (lfos) prefix_lfos(lfos);
         }
@@ -1968,6 +2119,7 @@ MM_BLOCK chain_render(int16_t *out, int count, int32_t *ds, int lfos)
             run_track(t, rc->L, rc->R, rc->rs, ds);
         }
         par_join();
+        if (track_clip == CLIP_MM) mix_ordered(rc->L, rc->R, cut, 6);
         mx_gates_out();
         rc->valid = 1;
         bcur ^= 1;
@@ -1990,6 +2142,7 @@ MM_BLOCK chain_render(int16_t *out, int count, int32_t *ds, int lfos)
 void m2k_render(int16_t *lr, int frames)
 {
     static int32_t ds[2 * M2K_SUB];
+    mixer_select();
     int quiet = 0, lfos = 0;
     for (int f = 0; f + M2K_SUB <= frames; f += M2K_SUB) {
         PROF_START();
@@ -2057,6 +2210,7 @@ void m2k_render(int16_t *lr, int frames)
         if (two && par_mask) {
             for (int i = 0; i < M2K_SUB; i++) { rc->L[i] += par_L[i]; rc->R[i] += par_R[i]; rc->rs[i] += par_rs[i]; }
         }
+        if (track_clip == CLIP_MM) mix_ordered(rc->L, rc->R, 0, M2K_TRACKS);
         mx_gates_out();                /* the gates ended on either core: their notes out, in track order */
         rc->valid = 1;
         bcur ^= 1;

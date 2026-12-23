@@ -53,8 +53,30 @@ mm_channel:
     r3 = [r1+640]
     r0 += 80
     r1 += 192
-    r2 = sp + 148
+    r2 = sp + 16
     FILTER_STAGE hp,2
+    /* The upsampled scratch is dead after LP. HP left the inputs
+     * to the clipper there, before the saturating double. */
+    r1 = [sp+4]
+    r2 = [r1+648]
+    if (r2 == 0) goto 7f
+    r3 = [r1+652]
+    r4 = [sp+8]
+    r2 += 16
+    if (r3 == r4) goto 5f
+    r2 += 64
+5:
+    r3 = sp + 16
+    r4 = 12
+    r5 = -0x800000
+    r6 = ~r5
+6:
+    r7 = [r3++]
+    r7 = smax(r7,r5)
+    r7 = smin(r7,r6)
+    [r2++] = r7
+    if (--r4 != 0) goto 6b
+7:
     r0 = [sp+0]
     r1 = [sp+4]
     r4 = [r0+52]
@@ -141,7 +163,9 @@ mm_channel:
     POLES \op
     .endif
     .rept 2
-    .if \op != 0
+    .if \op == 1
+    r0 = [r2+132]
+    .elseif \op == 2
     r0 = [r2+0]
     .else
     r0 = [r2++]
@@ -179,14 +203,16 @@ mm_channel:
     r0 = smin(r0,r9)
     r9_r8 = r0 * r3 (s)
     r8 = r9_r8 >>> 15
+    [r2+0] = r8
     r8 = -r8
     r8 = r8 + r8 (ssat)
     r9 = -0x800000
     r8 = smax(r8,r9)
     r9 = ~r9
     r8 = smin(r8,r9)
-    r0 = [r2+8]
-    [r2++] = r8
+    r0 = [r2+140]
+    [r2+132] = r8
+    r2 += 4
     r8 = ~r9
     if (r5 == r10) goto 2f
     r4 = r5 >>> 31
@@ -622,6 +648,15 @@ m4k_sid:
 m4k_interp:
     [--sp] = {rets,r15-r4}
     r14 = 16
+    goto 1f
+    /* SRR's downward pass has 1..16 positions. Its Q24 step
+     * is a multiple of 65536, leaving the low byte for the count. */
+    .globl m4k_interp_n
+    .type m4k_interp_n, @function
+m4k_interp_n:
+    [--sp] = {rets,r15-r4}
+    r14 = r3 & 255
+    r3 = r3 & -256
 1:
     r5 = r2 >> 24
     r5 <<= 2
@@ -646,6 +681,7 @@ m4k_interp:
     if (--r14 != 0) goto 1b
     {pc,r15-r4} = [sp++]
     .size m4k_interp, .-m4k_interp
+    .size m4k_interp_n, .-m4k_interp_n
 
     /* Align the accumulators so the high half is the Q23 state.
      * Each of the 16 steps adds at most three full-scale units.

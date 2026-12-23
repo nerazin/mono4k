@@ -72,7 +72,7 @@ EXPORT int w_nleds(void) { return (int)sizeof w_view.led; }
  *   6 the knob shown large + 1 (0 none)  7 PERFORM's keys on  8 the octave + 3  9 what is over the page (MV_OV_*)
  *   10 steps held  11 the tempo's source (MV_SYNC_*)  12-13 the tempo, tenths (LE)  14 the tempo is shown large
  *   15 PERFORM's moves' page  16-23 how each knob turns (MV_KK_*)  24-31 each knob's flags (MV_K_*)  32-47 each knob's
- *   value (LE, 0..127; the tempo 0..255) */
+ *   value (LE, normally 0..127, VOL and LEVL 0..159, tempo 0..255) */
 EXPORT const uint8_t *w_state(void)
 {
     const mv_view_t *v = &w_view;

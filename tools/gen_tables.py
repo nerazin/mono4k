@@ -215,8 +215,15 @@ out.append(arr("T_SAT", "int16_t", [round(32767 * math.tanh((i - 128) / 32.0)) f
 
 # constant-power pan, Q15
 out.append(arr("T_PAN", "uint16_t", [round(32767 * math.cos(v / 127.0 * math.pi / 2)) for v in range(128)]))
-# volume curve (squared), Q15
-out.append(arr("T_VOL", "uint16_t", [round(32767 * (v / 127.0) ** 2) for v in range(128)]))
+# Keep the original squared Q15 words, then step evenly in dB from
+# the last word to the absolute gain at 159 (unity is 32768).
+def extend_gain(legacy, db):
+    start = legacy[-1]
+    ratio = 32768 * 10 ** (db / 20) / start
+    return legacy + [round(start * ratio ** (i / 32)) for i in range(1, 33)]
+
+
+out.append(arr("T_VOL", "uint16_t", extend_gain([round(32767 * (v / 127.0) ** 2) for v in range(128)], 3)))
 
 # ---- the track chain, after the Monomachine's (measured on OS 1.32B in gearmulator, tools/ref/chain.py and README)
 def interp(pts, x, log=False):
@@ -406,7 +413,14 @@ out.append(arr("T_V5_FPOS", "int16_t", [round(96 * math.log2(old_fcut(v) / 8.175
 out.append(arr("T_V5_VOL", "uint8_t", [round(v * math.sqrt(0.62 / 1.758) * 10 ** (-3 / 40)) for v in range(128)], 16))
 # volume with the Monomachine's scale: a full-scale sine at VOL 64, LEV 100, centre, peaks at -14.8 dBFS (after the
 # filter's 0.6 dB on the note at BASE 0). Q15
-out.append(arr("T_VOLK", "uint16_t", [round(32767 * 1.758 * (v / 127.0) ** 2) for v in range(128)]))
+out.append(arr("T_VOLK", "uint32_t", extend_gain([round(32767 * 1.758 * (v / 127.0) ** 2) for v in range(128)], 8)))
+# In MM the normal range is squared in Q23. Extend from that exact
+# endpoint in equal dB steps, independent of the legacy filter trim.
+for name, db in (("T_MM_VOL", 8), ("T_MM_LEVL", 3)):
+    a = (127 / 128) ** 2
+    out.append(arr(name, "uint32_t", [round((1 << 23) * a * (10 ** (db / 20) / a) ** (n / 32))
+                                      for n in range(33)]))
+out.append(arr("T_MM_RATE", "uint32_t", [round(0x400000 * 256 / (256 + 30 * n)) for n in range(128)]))
 # Exact unity at 100. In Q15, 32767 followed by a truncating shift drops one count
 # from every quiet positive sample, adding odd harmonics to the filter's stopband.
 out.append(arr("T_MVOL", "uint16_t", [32768 if v == 100 else min(65535, round(32767 * (v / 100.0) ** 2)) for v in range(128)]))

@@ -133,7 +133,8 @@ static void compare_state(void)
 {
     uint32_t v[] = {HASH(sq), HASH(mx), HASH(pv), HASH(rng), HASH(trk), HASH(bus), HASH(perf),
                     HASH(brec), HASH(bcur), HASH(tout), HASH(tside), HASH(tvol), HASH(tpan),
-                    HASH(dl_active), HASH(rmach), HASH(grd), HASH(mon)};
+                    HASH(dl_active), HASH(rmach), HASH(grd), HASH(mon),
+                    HASH(mm_mix), HASH(mm_link), HASH(clip_edge), HASH(track_clip)};
     static uint32_t gold[N][sizeof v / sizeof *v];
     if (!mode) memcpy(gold[block], v, sizeof v);
     else for (size_t k = 0; k < sizeof v / sizeof *v; k++) if (v[k] != gold[block][k]) {
@@ -170,6 +171,9 @@ static void start(void)
     memset(blk, 0, sizeof blk);
     for (int t = 1; t < M2K_TRACKS; t++) memset(mach_line(t), 0xa5, sizeof(mach_line_t));
     m2k_init(42);
+#ifdef SIX_CLIP
+    m2k_setting(S_CLIP, enc(SIX_CLIP, M2K_CLIP_MODES));
+#endif
     m2k_par_begin = mode >= EARLY ? dispatch : 0;
     m2k_par_end = join_job;
     m2k_par_publish = publish;
@@ -187,6 +191,8 @@ static void start(void)
         six_pattern(p, M_FXC, SIX_WET);
         for (int t = 0; t < 6; t++) p->machine[t] = machines[t];
         p->kit[4][P_SYN + 1] = 103;
+        /* Drive both the stereo and mono neighbour taps past unity. */
+        for (int t = 0; t < 6; t++) p->kit[t][P_VOL] = p->kit[t][P_LEVL] = M2K_GAIN_MAX;
         for (int t = 0; t < 2; t++) {
             uint8_t *l = p->kit[t] + P_LFO;
             l[L_DEST] = 8; l[L_TRCK] = 32; l[L_DPTH] = 102;
@@ -199,6 +205,10 @@ static void start(void)
             p->machine[t] = (uint8_t)(draw() % M_COUNT);
             if (t && draw() % 3 == 0) p->machine[t] = (uint8_t)(M_FXC + draw() % 3);
             for (int k = 0; k < P_COUNT; k++) p->kit[t][k] = (uint8_t)knob();
+            if (scene & 1) {
+                p->kit[t][P_VOL] = (uint8_t)(128 + (draw() & 31));
+                p->kit[t][P_LEVL] = (uint8_t)(128 + (draw() & 31));
+            }
             p->kit[t][P_GATE] = p->kit[t][P_SUS] = 127;
         }
     } else if (scene == DENSE || scene == OVERLOAD) dense_pattern(p);
@@ -317,6 +327,9 @@ static void run(void)
     unsigned ticks = 0;
     for (block = 0; block < N; block++) {
         controls();
+#ifdef SIX_SWITCH
+        m2k_setting(S_CLIP, enc((block / 3 + scene) % 3, 3));
+#endif
         int frames = scene == CHANGES ? (block % 8 + 1) * M2K_SUB : FR;
         int16_t got[FR * 2 + 2];
         memset(got, 0x37, sizeof got);
@@ -389,7 +402,8 @@ static void all_routes(void)
  * sweep). Vary T6 fastest, or T1 for DRY (then T6/T5 index the pairs). Each
  * combination gets one 16-frame block in a continuous sequence of kit
  * edits. Compare the serial result with deferred worker completion,
- * including the last result still in the bus pipeline. */
+ * including the last result still in the bus pipeline. Define SIX_MAX_GAIN
+ * to run all six tracks at maximum VOL and LEVL in each kit. */
 static int all_audio(int lo, int hi)
 {
     _Static_assert(M2K_TRACKS == 6 && M_COUNT == 19, "19 machines, six tracks");
@@ -405,6 +419,9 @@ static int all_audio(int lo, int hi)
         kit_init(p, 0, i);
         memcpy(kit[i], p->kit[0], P_COUNT);
         kit[i][P_GATE] = kit[i][P_SUS] = 127;
+#ifdef SIX_MAX_GAIN
+        kit[i][P_VOL] = kit[i][P_LEVL] = M2K_GAIN_MAX;
+#endif
     }
     for (int pair = lo; pair < hi; pair++) {
         int voices = 0;
@@ -415,6 +432,12 @@ static int all_audio(int lo, int hi)
             mode = pass ? PARTIAL : REF;
             start();
             m2k_pattern_t *p = PAT(cur_pat);
+#ifdef SIX_MAX_GAIN
+            for (int t = 0; t < 6; t++) {
+                p->kit[t][P_VOL] = p->kit[t][P_LEVL] = M2K_GAIN_MAX;
+                trk[t].eff[P_VOL] = trk[t].eff[P_LEVL] = M2K_GAIN_MAX;
+            }
+#endif
             for (block = 0; block <= RUN; block++) {
                 if (block < RUN) {
                     int index = pair * RUN + block;

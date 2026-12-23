@@ -51,7 +51,7 @@
       ["AMP", "ENV", knobs(PG.AMP, [0, 1, 2])],
       ["FILTER", "SEL", knobs(PG.FILT, [0, 1, 2])],
       ...[0, 1, 2, 3].map((sub) => [cstr(x, x.w_page_label(PG.FX, sub)), "FX", knobs(PG.FX, [sub])]),
-      ...[0, 1, 2].map((l) => [`LFO ${l + 1}`, "LFO", knobs(PG.LFO, [2 * l, 2 * l + 1])]),
+      ...[0, 1, 2].map((l) => [`LFO ${l + 1}`, "LFO", knobs(PG.LFO, [l, l + 3])]),
       ["ARP", "ARP", knobs(PG.ARP, [0])],
     ];
   }
@@ -81,7 +81,8 @@
         const [s4, ln] = names(code);
         if (!ln || s4 === "-") return "";
         const ch = pre.w_kchoices(trk, code), v = val(code);
-        const [mn, mx, sv] = ch ? [0, ch - 1, pre.w_choice(trk, code, v)] : [pre.w_kmin(trk, code), pre.w_kmax(trk, code), v];
+        const [mn, mx, sv] = ch ? [0, ch - 1, pre.w_choice(trk, code, v)]
+                                : [pre.w_kmin(trk, code), pre.w_kmax(trk, code), pre.w_position(trk, code, v)];
         return `<div class="ectl"><label for="c${code}"><b>${esc(s4)}</b><span>${esc(ln)}</span></label><output id="o${code}">${esc(label(code, v))}</output>` +
                `<input type="range" id="c${code}" data-code="${code}" data-ch="${ch}" min="${mn}" max="${mx}" step="1" value="${sv}"></div>`;
       }).join("");
@@ -106,7 +107,7 @@
     const el = ev.target;
     if (!el.dataset || el.dataset.code === undefined) return;
     const code = +el.dataset.code, ch = +el.dataset.ch;
-    const v = ch ? pre.w_enc(+el.value, ch) : +el.value;
+    const v = ch ? pre.w_enc(+el.value, ch) : pre.w_value(trk, code, +el.value);
     kit[trk * n + code] = v;
     send({ t: "param", trk, code, v });
     $("o" + code).textContent = label(code, v);
@@ -433,7 +434,7 @@
 
   // -------------------------------------------------------------------------------------------- the core
   async function boot() {
-    const r = await fetch("m2k.wasm?v=138");
+    const r = await fetch("m2k.wasm?v=142");
     wasmBytes = await r.arrayBuffer();
     pre = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), {}).exports;
     if (pre._initialize) pre._initialize();

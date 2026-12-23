@@ -22,8 +22,9 @@ enum { MV_SYNC_INT, MV_SYNC_MOVE };
 #define MV_K_BIP    4u                 /* bipolar: 64 the middle */
 #define MV_K_CHOICE 8u                 /* a list of choices, not a range */
 #define MV_K_MOVE   16u                /* the tempo, Move's and MONO2K's: turning it asks Move for it too */
+#define MV_K_GAIN   32u                /* AMP VOL and LEVL, 0..159 */
 typedef struct {
-    uint16_t raw;                      /* 0..127 (the tempo 0..255) */
+    uint16_t raw;                      /* 0..127, VOL and LEVL 0..159, tempo 0..255 */
     uint8_t flags;                     /* MV_K_* */
 } mv_knob_t;
 

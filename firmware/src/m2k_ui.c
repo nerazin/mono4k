@@ -25,6 +25,7 @@ enum {
     K_PROB,                                                                /* its chance (HOME 2: 16 steps, 100 % first) */
     K_SUS, K_FSUS, K_FREL,                                                 /* the ADSR's: the levels, the filter's release */
     K_PVOI,                                                                /* POLY's voices (ARP's KNOB 2 on POLY) */
+    K_GAIN, K_CLIP,                                                                /* VOL/LEVL and the global mixer */
 #ifdef M2K_SPU
     K_RVTY,                                                                /* the Move's reverb type (G_RVTY) */
 #endif
@@ -33,13 +34,13 @@ typedef struct { const char *s4, *name; uint8_t kind; } pi_t;
 
 static const pi_t PI_COMMON[P_LFO - 8] = {
     {"ATCK", "ATTACK", K_ATIM}, {"HOLD", "HOLD", K_AHLD}, {"DEC", "DECAY", K_ADEC}, {"REL", "RELEASE", K_AREL},
-    {"DIST", "DISTORTION", K_BI}, {"VOL", "VOLUME", K_NUM}, {"PAN", "PAN", K_PAN}, {"PORT", "PORTAMENTO", K_NUM},
+    {"DIST", "DISTORTION", K_BI}, {"VOL", "VOLUME", K_GAIN}, {"PAN", "PAN", K_PAN}, {"PORT", "PORTAMENTO", K_NUM},
     {"BASE", "FILTER BASE", K_FOCT}, {"WDTH", "FILTER WIDTH", K_FWID}, {"HPQ", "HP RESONANCE", K_NUM}, {"LPQ", "LP RESONANCE", K_NUM},
     {"ATCK", "FILTER ATTACK", K_FATK}, {"DEC", "FILTER DECAY", K_FDEC}, {"B-OF", "BASE BY ENV", K_BI}, {"W-OF", "WIDTH BY ENV", K_BI},
     {"EQF", "EQ FREQUENCY", K_EQHZ}, {"EQG", "EQ GAIN", K_BI}, {"SRR", "RATE REDUCTION", K_SRR}, {"DTIM", "DELAY TIME", K_DTIM},
     {"DSND", "DELAY SEND", K_BI}, {"DFB", "DELAY FEEDBACK", K_NUM}, {"DBAS", "DELAY BASE", K_DBHZ}, {"DWID", "DELAY WIDTH", K_NUM},
     {"BITS", "BIT DEPTH", K_BITS}, {"FOLD", "WAVEFOLD", K_NUM}, {"XOR", "XOR MANGLE", K_NUM}, {"VERB", "REVERB SEND", K_NUM},
-    {"PTCH", "TRACK PITCH", K_SEMI}, {"LEVL", "TRACK LEVEL", K_NUM}, {"MODE", "ARP MODE", K_AMOD}, {"SPD", "ARP SPEED", K_ASPD},
+    {"PTCH", "TRACK PITCH", K_SEMI}, {"LEVL", "TRACK LEVEL", K_GAIN}, {"MODE", "ARP MODE", K_AMOD}, {"SPD", "ARP SPEED", K_ASPD},
     {"RNG", "ARP RANGE", K_ARNG}, {"GATE", "GATE LENGTH", K_GATE},
 };
 /* each LFO's own (its speed is shown with its MULT: which LFO, from where in here) */
@@ -97,6 +98,7 @@ static const pi_t PI_SET[19] = {
     {"THRU", "MIDI THRU", K_THRU},
     {"MUTE", "MUTES", K_MUTQ},         /* GLO > PLAY */
     {"PAGE", "HELP PAGE", K_NUM},      /* GLO > HELP */
+    {"CLIP", "MIXER CLIP", K_CLIP},
     {"REST", "REST FIRST", K_REST},    /* GLO > PLAY: the FM-1's CPU guard, the track that rests when one must */
 };
 
@@ -208,7 +210,7 @@ static const pi_t *pinfo(int t, int id)
 {
     if (id == 0xFF) return &PI_NONE;
     if (id >= 0xC0) { int s = id & 0x3F; return &PI_SET[s == 16 ? 1 : s == 17 ? 2 : s >= 18 && s <= 23 ? 7 + s - 18 : s >= S_MCH && s <= S_NOTO ? 3 + s - S_MCH
-                                            : s == S_NTIN ? 13 : s == S_THRU ? 14 : s == S_MUTQ ? 15 : s == 24 ? 16 : s == S_REST ? 17 : 0]; }
+                                            : s == S_NTIN ? 13 : s == S_THRU ? 14 : s == S_MUTQ ? 15 : s == 24 ? 16 : s == S_CLIP ? 17 : s == S_REST ? 18 : 0]; }
     if (id >= 0x80) return &PI_GLOB[id & 0x7F];
     if (id < 8) return &MI[PAT(cur_pat)->machine[t]].syn[id];
     if (id < P_LFO) return &PI_COMMON[id - 8];
@@ -240,7 +242,7 @@ static int kind_choices(int k)
     case K_SSEL: return M2K_SOUNDS;
     case K_SCAT: return CAT_COUNT;
     case K_SPD: return 7;
-    case K_MODT: return 3;
+    case K_CLIP: case K_MODT: return 3;
     case K_PROJ: return M2K_PROJECTS;
     case K_VOIC: case K_LWAV: return 7;
     case K_TRK: return M2K_TRACKS;
@@ -260,8 +262,36 @@ static int kind_choices(int k)
 }
 
 static int kind_max(int k) { return k == K_BPM ? 255 : k == K_LEN || k == K_TLEN ? 64 : k == K_DEST ? P_COUNT : k == K_PROB ? 15 :
-                                    k == K_PVOI ? M2K_TRACKS : 127; }
+                                    k == K_PVOI ? M2K_TRACKS : k == K_GAIN ? M2K_GAIN_MAX : 127; }
 static int kind_min(int k) { return k == K_LEN ? 1 : k == K_PVOI ? 2 : 0; }
+
+/* DEST scrolls OFF, PTCH, then the remaining parameters in order. Patterns,
+ * locks and MIDI keep OFF = 0 and each parameter's original ID + 1. */
+static int knob_position(int kind, int v)
+{
+    if (kind != K_DEST || v == 0 || v > P_PTCH + 1) return v;
+    return v == P_PTCH + 1 ? 1 : v + 1;
+}
+
+static int knob_at_position(int kind, int pos)
+{
+    if (kind != K_DEST || pos == 0 || pos > P_PTCH + 1) return pos;
+    return pos == 1 ? P_PTCH + 1 : pos - 1;
+}
+
+static int knob_step(int kind, int v, int delta, int lo, int hi)
+{
+    const int pos = knob_position(kind, v) + delta;
+    return knob_at_position(kind, CLAMP(pos, lo, hi));
+}
+
+/* The knob's position on the screen, 0..256. */
+static int knob_q(int kind, int v)
+{
+    if (kind == K_PROB) return PROB_PCT[v & 15] * 256 / 100;
+    const int mx = kind_max(kind), mn = kind_min(kind);
+    return CLAMP(((knob_position(kind, v) - mn) * 256) / (mx - mn ? mx - mn : 1), 0, 256);
+}
 
 /* ------------------------------------------------------------------------------------------------ strings */
 
@@ -415,6 +445,7 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
     case K_DMUL: s_dec1(out, (256 + T_DRM_PAMT[v]) * 10 / 256); *unit = "X PITCH"; break;   /* at the start: 1 + A */
     case K_DNHZ: s_hz(out, unit, (22050 * (v | 1)) / 127); break;
     case K_DCNT: if (!c) s_cpy(out, "OFF"); else { s_int(out, c); *unit = "HITS"; } break;
+    case K_CLIP: { static const char *const N[3] = {"MM", "HARD", "SOFT"}; s_cpy(out, N[c < 3 ? c : 0]); break; }
     case K_MODT: { static const char *const N[3] = {"CHOR", "FLNG", "PHAS"}; s_cpy(out, N[c < 3 ? c : 2]); break; }
     case K_MHZ: s_dec1(out, T_MOD_HZ10[v]); *unit = "HZ"; break;
     case K_HZ: s_hz(out, unit, T_HZ[v]); break;
@@ -605,10 +636,12 @@ static int knob_param(int page, int sub, int k)
     case PG_ARP:                    /* (on POLY: KNOB 2 its voices, RNG none) */
         if (sub == 0 && pv.nv[view_trk()] > 1 && (k == 1 || k == 2)) return k == 1 ? GL(G_POLY1 + view_trk()) : NONE;
         return sub == 0 ? P_AMOD + k : sub == 1 ? GL(G_GRX + k) : k < 3 ? GL(G_GRBD + k) : GL(G_LANE1 + view_trk());
-    case PG_GLO: return sub == GS_HELP ? (k == 0 ? SETTING(24) : NONE) : sub == GS_PLAY ? (k == 0 ? SETTING(S_MUTQ) : k == 1 ? SETTING(S_REST) : NONE)
+    case PG_GLO: return sub == GS_HELP ? (k == 0 ? SETTING(24) : NONE)
+                        : sub == GS_PLAY ? (k == 0 ? SETTING(S_MUTQ) : k == 1 ? SETTING(S_REST)
+                                           : M2K_PROJECTS > 1 && k == 3 ? SETTING(S_CLIP) : NONE)
                         : sub == GS_IN ? (k == 0 ? SETTING(S_NTIN) : k == 1 ? SETTING(S_THRU) : NONE)
                         : sub == GS_TIME ? GL(G_TMPO + k) : sub == GS_BUS ? BUS_K[k] : sub == GS_MIDI ? SETTING(S_MCH + k)
-                        : k == 0 ? SETTING(S_SCREEN) : M2K_PROJECTS < 2 ? (k == 1 ? SETTING(22) : k == 2 ? SETTING(23) : NONE)
+                        : k == 0 ? SETTING(S_SCREEN) : M2K_PROJECTS < 2 ? (k == 1 ? SETTING(22) : k == 2 ? SETTING(23) : SETTING(S_CLIP))
                         : k == 1 ? SETTING(16) : k == 2 ? SETTING(17) : k == 3 ? SETTING(22) : NONE;   /* SET: PROJ, LOAD with projects */
     default: return NONE;
     }
@@ -1419,6 +1452,13 @@ static void edit(int k, int d)
     int code = knob_at(k);
     if (code == NONE) return;
     if (ui.link && link_take(code)) return;
+    if (ui.octd && code == SETTING(S_CLIP)) {
+        ui.octd_used = 1;
+        m2k_setting(S_CLIP, enc(CLIP_MM, 3));
+        toast("CLIP", "MM");
+        ui.focus = (uint8_t)k; ui.focus_t = ui.now | 1u;
+        return;
+    }
     if (ui.octd && code < 0xC0) {                     /* OCT- held: the lock away (a step held), else the value home */
         ui.octd_used = 1;
         m2k_pattern_t *q = PAT(cur_pat);
@@ -1456,9 +1496,11 @@ static void edit(int k, int d)
     int v = knob_value(code);
     int n = kind_choices(pi->kind), nv;
     const int lo = kind_min(pi->kind), hi = pi->kind == K_PVOI ? poly_room(ui.trk) : kind_max(pi->kind);
-    const int ds = knob_speed(k, d, n ? n - 1 : hi - lo);
+    int ds = knob_speed(k, d, n ? n - 1 : hi - lo);
+    /* A single click back from the OFF stop must reach PTCH even after a fast turn. */
+    if (pi->kind == K_DEST && !v && d == 1) ds = 1;
     if (n) { int c = CLAMP(choice_of(pi->kind, v) + ds, 0, n - 1); nv = pi->kind == K_TRK ? trck_enc(c) : enc(c, n); }
-    else nv = CLAMP(v + ds, lo, hi);
+    else nv = knob_step(pi->kind, v, ds, lo, hi);
     if (code == P_AMOD) {                                         /* MODE: POLY or the arp's (never a lock) */
         amod_set(ui.trk, choice_of(K_AMOD, nv), d);
         nv = amod_value(ui.trk);
@@ -3245,9 +3287,10 @@ static int s_is(const char *a, const char *b) { while (*a && *a == *b) { a++; b+
 /* the picture a parameter is drawn as (the label's for the few the kind leaves open: levels, a filter's resonance) */
 static int icon_of(const pi_t *pi)
 {
-    static const char *const LEVEL[] = {"VOL", "LEVL", "VERB", "ACNT", "MIX", "MIX2", "SUB", "SUB1", "SUB2", "SUBX",
+    static const char *const LEVEL[] = {"VERB", "ACNT", "MIX", "MIX2", "SUB", "SUB1", "SUB2", "SUBX",
                                         "CVOL", "1VOL", "2VOL", "UNIL", "CHRL", "M1", "M2", "INP", "GAIN"};
     switch (pi->kind) {
+    case K_GAIN: return IC_SLIDER;
     case K_NUM:
         if (s_is(pi->s4, "HPQ") || s_is(pi->s4, "LPQ")) return IC_FILT;
         for (unsigned i = 0; i < sizeof LEVEL / sizeof LEVEL[0]; i++) if (s_is(pi->s4, LEVEL[i])) return IC_SLIDER;
@@ -3262,7 +3305,7 @@ static int icon_of(const pi_t *pi)
     case K_FOCT: case K_FWID: return IC_FILT;
     case K_LWAV: case K_DWV4: case K_DWV5: case K_SIDW: return IC_WAVE;
     case K_ALGO: case K_VOIC: case K_VOF1: case K_VOF2: case K_CONS: case K_TRK: case K_DEST: case K_LTRG: case K_AMOD:
-    case K_SCRN: case K_ONOFF: case K_SYIN: case K_NTIN: case K_THRU: case K_MUTQ: case K_REST: case K_SCAT: case K_MODT:
+    case K_SCRN: case K_ONOFF: case K_SYIN: case K_NTIN: case K_THRU: case K_MUTQ: case K_REST: case K_CLIP: case K_SCAT: case K_MODT:
     case K_WBNK: case K_SIDM: case K_MSRC: case K_GRES: case K_LANE: case K_PROJ: case K_SSEL: case K_LOAD: case K_SLOAD:
     case K_SSAVE: case K_WIPE: case K_DEMO:
 #ifdef M2K_SPU
@@ -3417,8 +3460,7 @@ static void knobs(void)
         char o[16];
         const char *u;
         fmt(pi, ui.trk, v, o, &u);
-        int mx = kind_max(pi->kind), mn = kind_min(pi->kind);
-        int target = pi->kind == K_PROB ? PROB_PCT[v & 15] * 256 / 100 : CLAMP(((v - mn) * 256) / (mx - mn ? mx - mn : 1), 0, 256);
+        int target = knob_q(pi->kind, v);
         int32_t ef = ui.fdt >= 99 ? 256 : (int32_t)ui.fdt * 256 / 99;   /* a third of the way each 33 ms, whatever */
         ui.ease[k] += ((target * 256 - ui.ease[k]) * ef) >> 8;            /* the frame rate (Q8: it eases to it) */
         icon(ic, pi, cx, K_IY, v, ui.ease[k] >> 8, o);
@@ -4091,7 +4133,8 @@ static void amp_chain(int busy, const uint8_t *k, int fk)
     for (int c = 0; c < 4; c++) {
         const int x0 = 60 * c + KX, w = KW, light = fk >= 0 && fk != c;
         if (c == 0) {
-            int32_t dh = (int32_t)T_DIST_H[k[P_DIST]], dc = T_DIST_C[k[P_DIST]], vol = T_VOL[k[P_VOL]];
+            int32_t dh = (int32_t)T_DIST_H[k[P_DIST]], dc = T_DIST_C[k[P_DIST]];
+            const int32_t vol = (int32_t)(T_VOLK[k[P_VOL]] * 32767u / T_VOLK[M2K_GAIN_MAX]);
             for (int i = 0; i < w; i++) {
                 int32_t in = (i - w / 2) * 65535 / w;
                 int64_t q = mul_sh(in, dh, 24);
@@ -4102,7 +4145,7 @@ static void amp_chain(int busy, const uint8_t *k, int fk)
             }
             dots_h(x0, mid, w);
         } else if (c == 1) {
-            int h = (int)(((int32_t)(yb - top) * T_VOL[k[P_VOL]]) >> 15);
+            int h = (int)((yb - top) * T_VOLK[k[P_VOL]] / T_VOLK[M2K_GAIN_MAX]);
             for (int i = 0; i < w; i++) bar_col(x0 + i, x0, yb - CLAMP(h, 0, yb - top), yb, light);
             dots_h(x0, yb + 1, w);
         } else if (c == 2) {
@@ -4578,7 +4621,9 @@ static void glo_picture(int busy)
         int v = p->glob[G_VERB], ad = p->glob[G_ADPC];
         const int top = 72, ty = 176, dh = ty - top;
         uint32_t t60 = T_RV_MS[v], th = (t60 * 256u) / (256u + T_RV_DA[p->glob[G_DAMP]]);
-        int dg = (ilog2_q8(T_DRIV[p->glob[G_DRIV]]) - 8 * 256) * dh / 2560;    /* 6 dB a doubling, dh / 60 a dB */
+        int mix = drive_mix(p->glob[G_DRIV]);  /* small-signal gain of the fading tail */
+        int gain = (T_DRIV[p->glob[G_DRIV]] * (1024 + ((15 * mix * mix) >> 10))) >> 10;
+        int dg = (ilog2_q8(gain) - 8 * 256) * dh / 2560;    /* 6 dB a doubling, dh / 60 a dB */
         int sq_h = ad ? 1 + (ad * 2 > 127 ? 127 : ad * 2) * 6 / 127 : 1;        /* (the crunch's mix: steps to 7 px) */
         int sq_w = ad ? T_ADPC_DIV[ad] >> 7 : 1, hold = 0;                     /* (its rate: 2 px, 6 at 127) */
         if (!v) tx_bc(&F_S, 120, 124, "OFF", 1);

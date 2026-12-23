@@ -7,6 +7,33 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-24", title: "MONO4K 0.3.4 for the FM-1",
+    items: [
+      ["sound", "MM is the new default on first use and after upgrading. Existing patterns can sound different. MM clips at the amp, after the track and its echoes, and after each track enters the mix."],
+      ["workflow", "Turn GLO → SET knob 4 during playback. Choose HARD for the wide mixer with hard clipping, or SOFT to restore the 0.3.3 sound. Hold OCT− and turn to reset CLIP to MM. The browser has CLIP on GLO → PLAY."],
+      ["patterns", "CLIP is one setting for the whole instrument. Stop playback and let it save before powering off. Patterns, locks, both 159 ranges and the full DRIV range stay available."],
+    ],
+  },
+  {
+    date: "2026-12-23", title: "MONO4K 0.3.3 for the FM-1",
+    items: [
+      ["sound", "VOL and LEVL now reach 159. VOL gives +8 dB before track clipping and LEVL gives +3 dB after it. Values through 127 sound the same, including LFO sweeps."],
+    ],
+  },
+  {
+    date: "2026-12-23", title: "MONO4K 0.3.2 for the FM-1",
+    items: [
+      ["workflow", "Turn DEST one click up from OFF to select PTCH on any LFO. The patch editor uses the same order. Saved patterns, locks and MIDI keep their targets."],
+      ["fixes", "Each LFO in the patch editor now shows its own eight controls together."],
+    ],
+  },
+  {
+    date: "2026-12-23", title: "MONO4K 0.3.1 for the FM-1",
+    items: [
+      ["sound", "GLO > BUS > DRIV now adds heavy distortion above 96. Try 112 for grit and 127 for fuzz. Saved settings above 96 sound stronger too."],
+    ],
+  },
+  {
     date: "2026-12-23", title: "MONO4K 0.3.0 for the FM-1",
     items: [
       ["sound", "The FM-1 shares more work between its two cores. Six-track patterns have more CPU headroom. Heavy effects chains can still overload the instrument."],

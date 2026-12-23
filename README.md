@@ -6,7 +6,87 @@ arithmetic: ported by hand from OS 1.32B's DSP code to fixed-point C and proven 
 emulator (the [mono-*-clap](https://github.com/nerazin) cores). The table below lists which machines
 match, which still use MONO2K's models and where the surrounding signal path differs.
 
-[**Download MONO4K 0.3.0 for the FM-1**](https://github.com/nerazin/mono4k/releases/tag/v0.3.0)
+[**Download the latest FM-1 release**](https://github.com/nerazin/mono4k/releases/latest)
+
+## 0.3.4 · Choose the mixer
+
+**The default sound has changed.** On the FM-1, turn **GLO → SET → knob 4 (CLIP)**
+while playing. New installations and upgrades from 0.3.3 or earlier start in **MM**.
+Old patterns play through it immediately. **Choose SOFT to recover the 0.3.3 mix.**
+For a clear comparison, start with GLO DRIV at 0. Keep the listening level low.
+
+| Knob order | What changes |
+|---|---|
+| 1 · MM | Monomachine-style gain and stereo processing. The amp, the track including its echoes and each addition to the bus have separate 24-bit hard ceilings. |
+| 2 · HARD | Same track processing and wide sum as SOFT. A hard ceiling replaces the master knee. At DRIV 0 and master 100 the final clip passes all in-range samples unchanged. |
+| 3 · SOFT | The 0.3.3 track clip, wide sum and soft master. The knee starts at 75% of full scale (−2.50 dBFS). |
+
+Hold **OCT−** and turn CLIP to reset to MM. CLIP belongs to the instrument.
+Let the setting settle for three seconds and stop playback so the instrument can
+write it before power-off. A tagged choice in the existing settings survives pattern
+changes and updates that keep the store. A full store restore also restores its
+settings. There is no pattern conversion. The browser puts CLIP on **GLO → PLAY**
+knob 4 to keep the project controls available. On Move it is GLO knob 7.
+
+### What MM does
+
+1. Machine → EQ → resonant filters and DIST with the original machine headroom
+   and gain compensation. The other modes keep that compensation too.
+2. FOLD and XOR, if used, work on the mid signal. AMP applies the envelope,
+   VOL and PAN with 16-sample ramps, then hard-saturates each channel.
+   MOD follows AMP. SRR uses the two original interpolation passes. BITS
+   precedes the SWAV-ENS chorus, which now sees the panned stereo signal.
+3. The delay takes this signal. LEVL scales dry and echoes together before
+   the final track clip. The main FX input takes that finished stereo neighbour.
+   A source at VOL 0 can therefore silence the next FX track. RING EXT keeps
+   the extra mono source from two tracks back. The separate reverb send uses
+   the stereo mean and follows LEVL.
+4. The main bus adds T1 through T6 in order, saturating to signed 24 bits
+   after every addition. T1–3 reach the sum 32 samples later, including T3
+   as T4's neighbour, as in the two original DSP groups. Workers can render
+   concurrently. Only an ordered prefix can be carried forward. Move adds
+   T7 and T8 last.
+5. The bus hands its high 16 bits to MONO4K's existing effects. Reverb returns,
+   ADPC, PERFORM and the master controls remain available. The final PCM
+   ceiling in MM and HARD is −32768 to +32767. DRIV keeps its gain curve and
+   smooth knob ramps in every mode. Above 96 it blends in the stronger
+   saturation, reaching full fuzz at 127. There is no loudness matching
+   between modes. The separate PERFORM drive gesture keeps its gain hold.
+
+Switching changes one engine, with a 64-sample transition from the last output.
+Existing echoes can outlive a change. For identical starting conditions when
+comparing SOFT with 0.3.3, select SOFT before playback and start with empty tails.
+
+MM models the main stereo bus with the original multi envelope at full level.
+It does not emulate all the original routing options. The first three low
+words per channel entering AMP come from shared scratch on the original DSP.
+Here they are zero. The other low words survive the multiply. A single delay
+can use the full 24-bit line. Two can share compact lines, and more sends can
+reduce the bandwidth of the repeats. Sleep, extra machines and effects, control
+timing and the final PCM output can also differ. MM takes more CPU, especially
+with six modulated delays or a long chain of stereo FX. Watch **GLO → PLAY**.
+
+### Earlier changes
+
+**MONO4K 0.3.3** extends **AMP 2 → VOL** and **HOME → LEVL** to 159.
+At 159, VOL gives **+8 dB** and LEVL gives **+3 dB**. LEVL follows the amp clip.
+In MM it precedes the final track clip.
+The master mix can still saturate. Start with the master down.
+
+In HARD and SOFT positions 0–127 keep their 0.3.3 gains. MM uses the original
+squared knob law through 127. All modes keep the LFO limits. Set a knob or a step
+lock above 127 to let its LFO reach 159. The 32 extra positions are evenly
+spaced in dB. MIDI CC 61 and 7 keep their original range of 0–127.
+Use a project or store transfer for higher values. Older firmware reads those
+values as 127 and can lose the boost on saving.
+
+**MONO4K 0.3.2** puts pitch first on all three LFOs. Turn **DEST** one click
+clockwise from **OFF** to reach **PTCH**. The other destinations keep their
+relative order. Existing patterns, locks and MIDI assignments keep their targets.
+
+**MONO4K 0.3.1** gives the last quarter of **GLO → BUS → DRIV** a much harder sound.
+Try 112 for a gritty mix or 127 for almost square-wave fuzz. A quiet note or reverb
+tail can get much louder. Start with the master down.
 
 On one FM-1 at the stock clock all four factory
 patterns and all 19 six-track dry tests played without underruns. Dense patterns can
@@ -33,12 +113,12 @@ values, pitches and trigs (`host/m2k_mm_test.c`).
 | FM+DYN | Exact | |
 | SWAV-SAW | Exact | The DRFT knob is MONO2K's addition |
 | SWAV-PUL | Exact | |
-| SWAV-ENS | Exact | Its chorus follows the filter at centre pan. The Monomachine applies it after the amp and SRR to the panned signal. |
+| SWAV-ENS | Exact | MM applies its chorus after the amp and SRR to the panned signal. HARD and SOFT use centre pan after the filter. |
 | VOX-6 | Exact, consonants and V-SW too | It rests while its track is silent and starts from cleared memory when assigned |
-| FX-RING | Exact | It hears the track before it out of MONO2K's 16-bit chain; EXT is the track before that one (the FM-1 has no audio input) |
-| FX-DYNMX | Exact | It hears the track before it ahead of that track's VOL, as MONO2K's did; the unit hears it after VOL and LEVEL |
+| FX-RING | Exact | The preceding track feeds it in 24-bit stereo in MM or through a 16-bit tap otherwise. EXT is the track before that one. |
+| FX-DYNMX | Exact | MM hears the preceding track after LEVL. HARD and SOFT hear it before VOL. |
 | SID-6581 | Exact except MIX | TRI, SAW, PULS, NOIS, ring, sync and PWRS match the fixed-point reference. MIX uses a formula model because its OS table was not copied |
-| FX-CHORS | Exact | The neighbour supplies 16-bit mid and side before VOL and LEV. The track rests with its amp. |
+| FX-CHORS | Exact | MM hears the preceding track after LEVL. HARD and SOFT use 16-bit mid and side before VOL. The track rests with its amp. |
 | DIGI-WAV | MONO2K's wavetables | Both oscillators now interpolate between samples when STEP is off |
 | GND-PERC, DRM-KICK, DRM-SNAR, DRM-HATS, DRM-CYMB | MONO2K's own | No Monomachine counterpart |
 
@@ -56,7 +136,7 @@ shorten an old echo tail under overload, and full precision returns as other lin
 
 ## Playing FX-CHORS
 
-Put a source on T1 and FX-CHORS on T2. Trigger both and set T1 VOL to zero to hear the chorus track on its own.
+Put a source on T1 and FX-CHORS on T2. Trigger both. In MM keep T1 audible to feed T2. In HARD and SOFT set T1 VOL to zero to hear only T2.
 Any adjacent pair works. INIT gives a slow, wide sound for chords and FM keys. For a ringing, metallic sound
 try short notes on FM+PAR with the second row below. Start with the volume down when raising FB.
 
@@ -105,7 +185,7 @@ the envelope moves both resonances together. W-OF changes the distance between t
   it is still MONO2K's ADSR, running on the Monomachine's times.
 - **Knobs** reach a machine at once; the Monomachine's main CPU slews them over a few milliseconds.
 - **The pitch glide and PTCH** are MONO2K's, turned into the Monomachine's pitch index each block.
-- **SRR and LFOs** retain MONO2K's processing. The clean mono path carries eight more fractional
+- **LFOs** retain MONO2K's processing. HARD and SOFT also keep its SRR. Their clean mono path carries eight more fractional
   bits through level and pan to preserve quiet notes. Master 100 gives exact unity gain.
   The final stereo mix is still 16-bit.
 
@@ -143,6 +223,10 @@ window from 0.5 to 1.8 seconds and includes harmonics and noise. The dry quiet n
 
 ## Patterns and sounds from earlier versions
 
+0.3.1 keeps the 0.3.0 save format and all saved DRIV values. Settings through 96
+sound the same, including the factory setting of 88. Existing settings from 97 to
+127 will sound more distorted. Track DIST and the PERFORM key's boost are unchanged.
+
 **Older MONO4K builds cannot read patterns saved with the new FX-CHORS.** Older MONO4K and MONO2K
 chorus kits, locks and library sounds convert once on load. The conversion matches delay, excursion,
 rate and feedback strength where the new controls allow it. It adjusts MIX and INP for the new tap gains.
@@ -173,6 +257,23 @@ For a saw into FX-CHORS, keep both tracks light. Start with the other tracks sil
 
 ## What it costs
 
+### MONO4K 0.3.1
+
+Above 96, DRIV blends in a second saturation curve. The extra path drives a tanh
+up to 32 times harder and halves its output before the master level. The blend
+ramps over at most 23.2 ms. Steep edges widen the curve to reduce aliasing.
+Some digital grit remains on high notes.
+
+At DRIV 127 and master 100, a 55 Hz sine peaking at −24.08 dBFS measured 41.8%
+total harmonic distortion, up from 0.006% on 0.3.0. At this setting a loud
+signal peaks at about −6 dBFS. The extra gain makes quiet sounds saturate too.
+
+On one six-track pattern, a muted FM-1 test at 127 averaged 41.5% CPU and
+peaked at 55.8% over three minutes. A separate 30-second test swept the
+knob repeatedly. Neither run recorded underruns or guard actions. Three
+of six additional tests that reinitialized the whole engine during the
+diagnostic recorded one underrun each before Stop.
+
 ### MONO4K 0.3.0
 
 The FM-1 runs the six tracks at 44,100 Hz and the stock clock. A block of 128 frames
@@ -185,7 +286,7 @@ resonance, distortion and delays can still overload this build.
 Turning **GLO → BUS → DRIV** quickly now ramps the gain into the limiter
 without applying the PERFORM key's level compensation. This prevents a loud
 bass signal from wrapping to the opposite polarity as the knob moves.
-Steady drive settings and the PERFORM key keep their previous response.
+0.3.1 keeps this ramp and extends the top of the knob's range.
 
 Pressing **SAVE** during playback still queues the write for Stop. The FM-1
 now refills the audio queue between flash operations. A sector erase can
@@ -318,8 +419,10 @@ panel. They measure USB and host timing, not a physical knob turn or the LCD tra
 
 ## How it was checked
 
-- The drive test checks 640,000 channel samples through fast turns, reversals
-  and PERFORM holds. The store test compares the release tail and the entire
+- The drive test checks all 16,384 DRIV and master volume pairs, the third
+  harmonic of a 55 Hz sine, the folded fifth of a 5039 Hz sine and 640,000
+  channel samples through fast turns, reversals and PERFORM holds.
+  The store test compares the release tail and the entire
   flash image with and without audio rendering between writes. Muted FM-1
   tests simulated erase and program delays without writing to the store.
 - The 17 machine and effect hashes, including SID without MIX and the delay core, match their
@@ -447,7 +550,7 @@ cc -O2 -Wall -Wno-unused-function -Ifirmware/src -Ifirmware/gen -o build/host/m2
 | Projects | the modern Elektron way: 4 projects × 4 banks (A–D) × 16 patterns (on the FM-1, one project of 64), each pattern with its own sounds. SAVE keeps the pattern (its reload point), GLO + SAVE reloads it, SAVE held keeps the project; GLO + REC / PLAY / SEQ copy, paste, clear (the pattern on HOME, the track's sound on its pages); GLO > SET picks and loads a project. On the web: a project picker, export / import as `.m2kp` files. Stored packed (a typical pattern 0.5–1 KB; the DEMO project 32 KB) |
 | Factory | project DEMO, bank A: four parts, CIRCUIT, TIDE, SUSPEND and LANTERN (`docs/bank-a.md`: how they were made, key and idea of each), every sound picked by the owner from sound sheets; A05–A16 and banks B–D blank. A store saved with earlier demos takes the new ones where the old still stand |
 | Sequencer | 6 × 64 steps, note / accent / slide, a note's length (hold a step, tap a later one), parameter locks, the Monomachine's trig types (each step trigs the amp, the filter's envelope and the LFOs independently: step + VOL, ALL ... NONE, a trigless lock), trig conditions (chance, A:B, 1ST, PRE, FILL), ratchets, Grids' lanes (Mutable Instruments' map), each track's own length (polymeter, 1-64 steps) and speed, mutes on the bar, swing, live recording and step entry (REC while stopped), pages held to set the length, patterns queued at the bar; HOME in GRID the track's notes in cells, a beat a row; a step held a moment its card |
-| Bus | GLO > BUS: a feedback-delay-network reverb at 22 kHz (DCAY, RT60 0.3–24 s; DAMP, the top's decay 1/1–1/30), a 4-bit ADPCM crunch (ADPC) and a drive into the soft clip (DRIV), each on a law measured over its whole range; PERFORM's 26 effects over them in three banks (repeats, reverse, stop, stutter, crush, wow, freeze, scatter, octaves, filters, dub, shimmer, spin, skip, console, duck, lo-fi), every change crossfaded |
+| Bus | GLO > BUS: a feedback-delay-network reverb at 22 kHz (DCAY, RT60 0.3–24 s; DAMP, the top's decay 1/1–1/30), a 4-bit ADPCM crunch (ADPC) and drive into the selected clip (DRIV), each on a law measured over its whole range; PERFORM's 26 effects over them in three banks (repeats, reverse, stop, stutter, crush, wow, freeze, scatter, octaves, filters, dub, shimmer, spin, skip, console, duck, lo-fi), every change crossfaded |
 | MIDI | tracks 1–6 on six channels from GLO > MIDI's CHAN (1–6 at first), the others play the track in view: notes and the Monomachine's CC map (SYN 48–55, AMP 56–63, FILT 72–79, FX 80–87, LFO 1/2/3 on 88/104/112, level 7, mute 3). SYNC IN follows a MIDI clock (its tempo, a step every sixth pulse, the swing kept; start, continue, stop) from USB, the TRS jack or both, SYNC OUT sends one (24 a beat, start, stop), NOTES OUT each track's trigs on its channel. GLO > IN: where notes and CCs come from (both, USB, TRS, none), and a thru of the jack's MIDI out over USB. The emulator picks a MIDI device in (as USB) and one out |
 | Screen | 240 × 240 at 1 bit (a 7.2 KB framebuffer): the owner's pixel font (Elektron Pixel Font, adapted) at whole scales (2x and 3x: crisp on the FM-1), each knob's value as a picture (dials, sliders, boxes, waves, curves) after Elektron's parameter pages, the Orbitron wordmark, Model:Cycles-style machine cards, machine marks as one family of isotypes on a 12-unit grid, each moving in its own way in time with the pattern, dissolves, glitches, live envelopes, filters, LFOs and scopes; light or dark (GLO > SET > SCRN; on the web it follows the page's theme) |
 
@@ -619,15 +722,17 @@ Done so far, all measured on OS 1.32B:
   2 kHz in a kick's first 4 ms than MONO2K's, which starts at zero (not modelled: it may be the emulator's; CLIK is
   MONO2K's kick's click), and so its shortest kicks (decay 20) differ by about 1 dB. Its beatbox kicks (DPRO-BBOX,
   samples) sweep from about 175-315 Hz to 65-100 Hz in 25 ms; MONO2K's PDEP 127 with PDEC 60 sweeps 190 to 80 Hz.
-- **The track chain** (`tools/ref/chain.py` writes the specs, `chain_anal.py` reads them), in the Monomachine's order:
-  - VOL and LEV squared; PAN cos / sin; the track clips per channel after the pan, just under full scale at LEV 127.
-    MONO2K matches within 0.02 dB.
+- **The legacy track chain** measured with SOFT (`tools/ref/chain.py` writes the specs, `chain_anal.py` reads them).
+  - VOL and LEVL follow squared curves through 127. PAN uses cosine and sine.
+    The track clips per channel after pan and before LEVL. The extra range
+    in 0.3.3 is specific to MONO4K. The 16-bit input to FX-RING saturates
+    at full scale while the mixer and sends keep the extra headroom.
   - DIST: below 64 headroom, 1.35 dB a step; 65–72 nothing; above, a gain into a hard clip whose ceiling falls from
     +5.8 dB to −3.2 dB of a full-scale GND-SIN between 64 and 80. Within 0.15 dB. The ceiling is the machine's own
     and nothing else moves it (`tools/ref/chain_dist21.spec`: sine, saw, saw with subs or unison, one to four
     SWAVE-ENS voices and noise, each at several input levels and DIST 64–127). Driven hard, a saw, the saw with both
     subs and the saw with unison all land within 0.8 dB of each other. One to four voices land within 0.6 dB, and a
-    sine at full scale or 15 dB down within 0.9 dB. So there is no output compensation and no ceiling that follows
+    sine at full scale or 15 dB down within 0.9 dB. DIST retains its fixed compensation curve. Its ceiling does not follow
     the input. Between machines the ceilings differ: against GND-SIN's, SWAV-SAW's is 10.5 dB lower, DIGI-WAV's 7.0,
     SWAV-PUL's 2.75, FM+STAT's and VO-6's 1.4; SWAV-ENS's 1.7 and FM+PAR's 0.3 higher; GND-NOIS, SID and FM+DYN clip
     at GND-SIN's. A bass driven past about 80 gains harmonics and almost no level. MONO2K now follows within 1 dB on all
@@ -696,9 +801,9 @@ already intense: GLCH 10 replaced the mix a tenth of the time and DRIV 10 drove 
 crackle came in long before its hiss could be heard; TAPE's wow grew 0.33 c a step to ±42 c; ADPC had three sounds
 over 64–127. Now GLCH, DRIV and HISS's crackle put the old 10 at 64 and grow by a ratio a step (0.3 % a sixteenth at
 GLCH 1); TAPE puts the old 20 (±6.4 c) at 64; HISS's hiss has its own law (65 dB under the mix at 1, 40 at 64);
-ADPC keeps 0–64 and its rate falls continuously above. The old extremes stay at 127. Measured on the old engine and
-the new, every old value converts to one that measures alike (the hiss there as loud or louder: its law brings it
-in sooner); `tools/check.sh` holds both.
+ADPC keeps 0–64 and its rate falls continuously above. The format 9 conversion still selects the same values.
+MONO4K 0.3.1 adds saturation above DRIV 96 after that conversion. The older recorded bus curves remain
+in the test suite for comparison and differ from the current engine.
 
 Pattern format 17 rebuilt the bus's effects at the owner's word ("the glitch sounds intense low", "the reverb always
 sounds the same", "the first third of the delay's send does nearly nothing"). The old reverb's damping left little

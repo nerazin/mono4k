@@ -384,6 +384,7 @@
     <li><b>A note's length:</b> a key, as long as you hold it; a trig, the track's GATE (ARP's fourth knob; just under a step at INIT), or as long as you make it: hold the step, press a later one (<a href="#accent">Accent, slide and length</a>).</li>
     <li><b>HOLD</b> (AMP 3) keeps full level before the decay. It counts in beats at the pattern's tempo (32 a beat, 8 a sixteenth); 127 is just under 4 beats, as the Monomachine's. To hold a note for its length, set DEC to 127.</li>
     <li><b>DIST</b> drives the machine into a clip of its own, <b>VOL</b> sets the track's level into the chain, <b>PAN</b> places it, <b>PORT</b> glides between notes.</li>
+    <li><b>VOL</b> reaches +8 dB at 159 before the track clips. Use <b>HOME → LEVL</b> to change the volume after the amp. It reaches +3 dB at 159. In MM the track and its echoes can clip again after LEVL. Both controls follow the Monomachine curve through 127 in MM and keep their old gains in HARD and SOFT. Set the knob or a step lock above 127 to let its LFO use the extra range. MIDI CC 61 and 7 stop at 127. Use the patch editor’s full store transfer to send higher values to the FM-1.</li>
   </ul>
   <p>A note played over one still sounding rises from where that one is.</p>
   <div class="figs">
@@ -451,16 +452,25 @@
   <p>Pan a short note to the left. Turn <b>DSND</b> left of centre to keep repeats there, or right to bounce them across the stereo field. Centre stops the send while the tail plays out. The send follows a square curve, so halfway is about 12 dB below maximum. Existing sounds keep their values and can have quieter echoes. VERB remains linear at about −6 dB halfway.</p>
   <p>One active delay uses full-rate 24-bit stereo. With two active delays, both use full-rate 12-bit stereo. From three active delays on, some tracks also store only every third frame and sound darker. Ringing tails and DUB count. Times over about 371 ms at 44.1 kHz slow the line clock on either side of centre.</p>
   <p>For clean repeats and tails, try BITS at 16, SRR off, FOLD and XOR at 0, and ADPC at 0 on GLO &gt; BUS.</p>
+  <h2 id="clip">Choose how the tracks clip and mix</h2>
+  <p><b>0.3.4 starts in MM, including after an upgrade.</b> Older patterns can sound different right away. For the 0.3.3 sound, select <b>SOFT</b>.</p>
+  <p>On the FM-1 open <b>GLO → SET</b> and turn the fourth knob, <b>CLIP</b>. In the browser use GLO → PLAY knob 4. Start a pattern, set DRIV to 0 and listen to a kick overlapping a loud bass note. Try swapping modes as the kick lands. There is no automatic volume matching.</p>
+  <ol>
+    <li><b>MM</b> clips the stereo amp after VOL and PAN. SRR follows the amp. SWAV-ENS applies its chorus after SRR. LEVL scales dry and delay together before another hard clip. Tracks enter the bus in order from 1 to 6. Each addition clips to 24 bits, so the order matters. Tracks 1–3 arrive 32 samples later, as on the Monomachine. MONO4K’s reverb and bus effects follow the sum.</li>
+    <li><b>HARD</b> keeps the 0.3.3 track processing and wide sum. The master passes peaks right up to digital full scale and clips anything beyond it.</li>
+    <li><b>SOFT</b> uses the 0.3.3 mixer, including the rounded master curve above −2.50 dBFS.</li>
+  </ol>
+  <p>Hold OCT− and turn CLIP to return to MM. The setting is global. Wait three seconds after turning it, then stop playback and allow the save to finish before power-off. Existing echoes can ring through a change. MM can cost more CPU. GLO → PLAY shows the load.</p>
   <h2 id="bus">On the bus: reverb, crunch, drive</h2>
   <ul>
     <li><b>DCAY:</b> 0.3 s (a small room) to 24 s, 0 off. Each track sends to it with DSTR's VERB.</li>
     <li><b>DAMP:</b> 1/1 keeps the top as long as the bottom (bright), 1/30 lets it die thirty times sooner (dark).</li>
     <li><b>ADPC:</b> the 4-bit crunch comes in up to 64, then its rate falls.</li>
-    <li><b>DRIV:</b> into the soft clip, never past full scale.</li>
+    <li><b>DRIV</b> raises the mix into the selected clip up to 96. Above 96 it blends in much stronger distortion. Try 112 for grit and 127 for heavy fuzz. Turn the master down first, especially with long reverb tails.</li>
   </ul>
   <p>The bus's settings belong to the pattern, so each part of a song can be worn differently.</p>
   <h2 id="fx-machines">A track as an effect: FX machines</h2>
-  <p>Put a source on track 3 and an FX machine on track 4. Trigger both. FX-CHORS and FX-DYNMX hear the source before its VOL, so set VOL to 0 on track 3 to hear just the effect. FX-RING hears the source after VOL and LEV.</p>
+  <p>Put a source on track 3 and an FX machine on track 4. Trigger both. In MM all three FX machines take the finished stereo track, including its echoes. Keep the source level up. In HARD and SOFT, FX-CHORS and FX-DYNMX hear the source before VOL, so you can set VOL to 0 on track 3 to hear just the effect. FX-RING hears it after VOL and LEVL.</p>
   <p><b>FX-CHORS</b> sweeps three taps on each side. Start with INIT on a held chord. Raise DEP for a deeper pitch sweep, SPD for a faster one and WID to offset the two sides. MIX brings in the moving voices. When you first assign the machine, the taps take about 46 ms to fill.</p>
   <p>For a metallic ring, try a short FM+PAR note and set DEL 46, DEP 8, SPD 35, MIX 115, FB 122, WID 112, LP 117 and INP 43. FB runs from nearly zero to almost full negative feedback. Start low, especially on headphones. LP darkens the repeats. Lower INP if the sound gets too hot.</p>
   <p>Earlier patterns, locks and library sounds convert when read. Old positive feedback changes polarity. Keep a backup before saving, as earlier MONO4K builds cannot read the new chorus patterns.</p>
@@ -495,6 +505,7 @@
     <figure class="fig"><canvas data-scr="14b_lfo_cycle"></canvas><figcaption>LFO 1: its target, wave, SPD as a cycle's time, DPTH.</figcaption></figure>
   </div>
   <p>Three per track. LFO, LFO again and LFO again give each one's DEST, WAVE, SPD and DPTH; a fourth press their rest, TRCK, TRIG, MULT and PHAS. On LFO's pages SELECT picks LFO 1, 2 or 3.</p>
+  <p>Turn <b>DEST</b> one click clockwise from <b>OFF</b> for <b>PTCH</b> (track pitch). Turn back one click to switch the modulation off.</p>
   <ul>
     <li><b>GLO + LFO:</b> the next knob you turn, on any page of any track, is what the LFO moves (the track's first free LFO, or the one in view). The LED blinks until you turn one; 10 s, or LFO, lets it go. A knob an LFO moves shows a marker swinging under its picture.</li>
     <li><b>TRCK and DEST:</b> which track and parameter it moves. <b>WAVE</b> its shape. <b>TRIG</b> what a trig does to it: FREE runs on, TRIG starts it over, HOLD samples it until the next trig, ONE runs one cycle, HALF half a cycle. <b>PHAS</b> where it starts.</li>
@@ -901,6 +912,7 @@
     <tbody>
       <tr><td>SYN &gt; SND</td><td>SLOT LOAD SAVE CAT</td><td>The sound library (<a href="#library">Shape a sound</a>). SAVE over a sound asks.</td></tr>
       <tr><td>GLO &gt; SET</td><td>WIPE</td><td>Asks, then every pattern INIT; the sound library kept.</td></tr>
+      <tr><td>GLO &gt; SET (FM-1)</td><td>CLIP</td><td>Knob 4 selects <a href="#clip">MM, HARD or SOFT</a>. In the browser it is on GLO &gt; PLAY.</td></tr>
       <tr><td>GLO &gt; SET (FM-1)</td><td>DEMO</td><td>Asks, then bank A's four demos back in A01–A04; A05–A16 and banks B–D kept.</td></tr>
       <tr><td>GLO &gt; SET (browser)</td><td>PROJ LOAD</td><td>Pick a project with PROJ; LOAD asks, then loads it.</td></tr>
     </tbody>
@@ -1003,7 +1015,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=3"></script>
-<script src="changelog.js?v=76"></script>
-<script src="manual.js?v=80"></script>
+<script src="changelog.js?v=81"></script>
+<script src="manual.js?v=84"></script>
 </body>
 </html>

@@ -298,9 +298,9 @@ int m2k_screen_param(int page, int t, int k)
     case MS_GRID: return k < 7 ? GL(G_GRX + k) : GL(G_LANE1 + t);
     case MS_MIX: return k < M2K_TRACKS ? P_LEVL : NONE;
 #ifdef M2K_SPU
-    case MS_GLO: return k < 4 ? BUS_K[k] : k == 4 ? SETTING(S_MUTQ) : k == 5 ? GL(G_RVTY) : NONE;   /* (VERB: the reverb's type) */
+    case MS_GLO: return k < 4 ? BUS_K[k] : k == 4 ? SETTING(S_MUTQ) : k == 5 ? GL(G_RVTY) : k == 6 ? SETTING(S_CLIP) : NONE;   /* (VERB: the reverb's type) */
 #else
-    case MS_GLO: return k < 4 ? BUS_K[k] : k == 4 ? SETTING(S_MUTQ) : NONE;
+    case MS_GLO: return k < 4 ? BUS_K[k] : k == 4 ? SETTING(S_MUTQ) : k == 6 ? SETTING(S_CLIP) : NONE;
 #endif
     case MS_PERF: return k < 4 ? BUS_K[k] : NONE;     /* (the bus's four, as on the FM-1's PERFORM) */
     default: return NONE;
@@ -427,14 +427,6 @@ static int ms_pic_of(const pi_t *pi, int t)
     }
 }
 
-/* where a knob's value sits, 0..256 (PROB by its chance) */
-static int ms_q(const pi_t *pi, int v)
-{
-    const int mx = kind_max(pi->kind), mn = kind_min(pi->kind);
-    if (pi->kind == K_PROB) return PROB_PCT[v & 15] * 256 / 100;
-    return CLAMP(((v - mn) * 256) / (mx - mn ? mx - mn : 1), 0, 256);
-}
-
 /* the tempo knob: the tempo heard (Move's under SYNC, or the one asked of it; MONO2K's own under INT), tenths */
 static int ms_move_tempo(const m2k_scr_t *s, int code) { return code == GL(G_TMPO) && s->bpm10; }
 static void ms_bpm_text(char *o, int b10) { char *e = s_int(o, b10 / 10); if (b10 % 10) { *e++ = '.'; *e++ = (char)('0' + b10 % 10); *e = 0; } }
@@ -451,6 +443,7 @@ void m2k_screen_init(void)
     ms_pic_of(&PI_WBNK, 0);
     for (int i = 0; i < 3; i++) ms_pic_of(&PI_ADSR[i], 0);
     ms_pic_of(pinfo(0, SETTING(S_MUTQ)), 0);
+    ms_pic_of(pinfo(0, SETTING(S_CLIP)), 0);
 }
 
 /* a knob's picture from its value, o its text (as fmt writes it; a destination's name, a channel's number) */
@@ -458,7 +451,7 @@ static void g_pic(ms_knob_t *kn, const pi_t *pi, int t, int val, char *o)
 {
     const int pic = ms_pic_of(pi, t);
     kn->pic = (uint8_t)pic;
-    kn->q = (uint16_t)ms_q(pi, val);
+    kn->q = (uint16_t)knob_q(pi->kind, val);
     kn->n = (uint8_t)kind_choices(pi->kind);
     kn->c = (uint8_t)choice_of(pi->kind, val);
     switch (pic) {
@@ -550,7 +543,7 @@ static void g_touch(ms_view_t *v, const m2k_scr_t *s)
     fmt(pi, t, val, o, &u);
     s_cpyn(tc->val, o, sizeof tc->val);
     s_cpyn(tc->unit, u ? u : "", sizeof tc->unit);
-    tc->q = (uint16_t)ms_q(pi, val);
+    tc->q = (uint16_t)knob_q(pi->kind, val);
     tc->bip = (uint8_t)bipolar(pi->kind);
     tc->ruler = (uint8_t)!action(pi->kind);
     tc->lock = (uint8_t)ms_locked(s, t, code);

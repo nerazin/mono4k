@@ -27,14 +27,14 @@ SECTIONS
     .ram_text : AT(_etext) {
         _rt_start = .; KEEP(*(.ram_text*)) . = ALIGN(4);
         _dsp_start = .;     /* only the code above can run while flash is busy */
-        *(.text.m4k_pairs .text.m4k_ch .text.m_cpy .text.mulu_hi .text.mul2_q15 .text.mul_sh .text.dot_x4
+        *(.text.m4k_pairs .text.m4k_mmlevel .text.m4k_ch .text.m_cpy .text.mulu_hi .text.mul2_q15 .text.mul_sh .text.dot_x4
           .text.mm_mpy .text.mm_mpysu .text.mm_mac2 .text.mm_ch_read .text.mm_ch_mix
           .text.mm_pair .text.mm_resonator .text.mm_channel .text.mm_filter
           .text.mm_positions .text.mm_ramp8 .text.mm_coeff
           .text.m4k_mix .text.m4k_delay .text.m4k_fm .text.m4k_ap .text.m4k_fx .text.m4k_mod
           .text.dl_window .text.dl_load .text.dl_store .text.mm_dl_block .text.dl_assign
           .text.delay_run .text.dl_par .text.mm_div .text.dl_interp .text.rv_run
-          .text.run_track .text.par_produce .text.par_job .text.par_mix .text.par_begin .text.par_split .text.bus_run
+          .text.run_track .text.par_produce .text.par_job .text.par_mix .text.par_begin .text.bus_run
           .text.chain_render .text.brec_take .text.sid_neighbour .text.seq_advance .text.lfo_block .text.mod_apply
           .text.mach_fx .text.mm_fb_osc .text.mm_par .text.mm_fm_block .text.mm_shape .text.m4k_ens .text.env_block .text.mm_sid_block
           .text.m4k_ring .text.m4k_vo .text.m4k_dx .text.m4k_noise .text.bus_block

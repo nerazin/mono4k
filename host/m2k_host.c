@@ -130,7 +130,7 @@ static const ev_t MANUAL[] = {
     {26200, 'e', E_K2, -37, 0}, {26250, 'e', E_K3, 90, 0}, {26300, 'e', E_K4, 43, 0}, {26350, 'e', E_K1, 48, 0},
     {27100, 's', 0, 0, "09b_amp_swell"},
     {27200, 'b', B_LFO, 1, 0}, {27220, 'b', B_LFO, 0, 0},
-    {27300, 'e', E_K1, 17, 0}, {27350, 'e', E_K2, 19, 0},
+    {27300, 'e', E_K1, P_BASE + 2, 0}, {27350, 'e', E_K2, 19, 0},
     {27700, 'e', E_K4, 26, 0}, {27750, 'e', E_K3, 12, 0},
     {28500, 's', 0, 0, "14b_lfo_cycle"},
     /* PADS off (GLO + ARP), the ARP page, MODE on, ARP twice: the arp's HOLD (in the header and on the stage); a chord
@@ -982,6 +982,8 @@ static void wow_pitch(int wow, int tape, double *wow_c, double *flut_c)
 static void bus_ref(int ctl, int v)
 {
     m2k_init(2000);
+    /* Reference curves were measured through the legacy master. */
+    store_.set[S_CLIP_TAG] = CLIP_TAG; store_.set[S_CLIP] = enc(CLIP_SOFT, 3);
     m2k_pattern_t *p = &pat[16];
     p->glob[G_TMPO] = 120 - 30;
     p->glob[G_LEN] = 16;
@@ -1497,6 +1499,7 @@ static int16_t eng_out[2 * M2K_SUB];
 static m2k_pattern_t *eng_pat(uint32_t seed)
 {
     m2k_init(seed);
+    store_.set[S_CLIP_TAG] = CLIP_TAG; store_.set[S_CLIP] = enc(CLIP_SOFT, 3);
     m2k_pattern_t *q = bare(40);
     q->glob[G_DRIV] = 0;
     return q;
@@ -1665,10 +1668,58 @@ static int store_splice(int n, int s, const uint8_t *b, int bn)
 
 /* the self-test's instrument starts past its splash (a press at once is a press); the splash's own case below calls
  * the real one, (m2k_init)(seed) */
-#define m2k_init(s) (m2k_init(s), ui.splash_end = 0)
+/* These audition and level fixtures were recorded with the legacy
+ * mixer. Exercise the new default separately in m2k_clip_test.c. */
+#define m2k_init(s) (m2k_init(s), store_.set[S_CLIP_TAG] = CLIP_TAG, store_.set[S_CLIP] = enc(CLIP_SOFT, 3), ui.splash_end = 0)
 static int selftest(void)
 {
     int fails = 0;
+    {
+        m2k_init(7);
+        m2k_pattern_t *p = PAT(cur_pat);
+        pattern_init_blank(p);
+        work_reset_current();
+        int knobs = 1, locks = 1, midi = 1, stored = 1;
+        ui.trk = 0;
+        for (int j = 0; j < 2; j++) {
+            int id = j ? P_LEVL : P_VOL, enc_id = j ? E_K1 : E_K2;
+            ui.page = j ? PG_HOME : PG_AMP;
+            ui.sub = j ? 0 : 1;
+            const int kind = pinfo(0, id)->kind;
+            knobs &= kind_max(kind) == 159 && knob_q(kind, 159) == 256;
+            for (int v = 0; v <= 127; v++) {
+                m2k_midi(0xB0 | midi_ch(), j ? 7 : 61, v);
+                midi &= knob_value(id) == v && trk[0].eff[id] == v;
+            }
+            for (int v = 128; v <= 159; v++) {
+                m2k_encoder(enc_id, 1);
+                knobs &= knob_value(id) == v && trk[0].eff[id] == v;
+            }
+            m2k_encoder(enc_id, 20);
+            knobs &= knob_value(id) == 159;
+            ui.grid = ui.nheld = 1;
+            ui.held[0] = 0;
+            m2k_encoder(enc_id, -1);
+            locks &= knob_value(id) == 158 && p->kit[0][id] == 159;
+            ui.grid = ui.nheld = ui.held_edit = 0;
+        }
+        CHECK(knobs && locks && midi, "VOL and LEVL reach 159 on the panel and held steps, CC 61 and 7 keep 0..127");
+        sound_save(120, p, 0, 0, 60);
+        int n = m2k_store_pack();
+        p->kit[0][P_VOL] = p->kit[0][P_LEVL] = 0;
+        memset(&snd[120], 0, sizeof snd[120]);
+        stored &= n > 0 && m2k_store_unpack(n);
+        apply_locks(0, 0);
+        for (int j = 0; j < 2; j++) {
+            int id = j ? P_LEVL : P_VOL;
+            stored &= PAT(cur_pat)->kit[0][id] == 159 && snd[120].kit[id] == 159 && trk[0].eff[id] == 158;
+            for (int v = 128; v <= 255; v++) {
+                stored &= saved_param(id, v, 127, 1) == (v <= 159 ? v : 127);
+                stored &= saved_param(id, v, 127, 0) == 127 && saved_param(P_PAN, v, 127, 1) == 127;
+            }
+        }
+        CHECK(stored, "extended gains survive pattern, sound and lock reload, legacy and damaged values stay bounded");
+    }
     {   /* Frame zero of every old animation, decoded from the original six-pose set. */
         uint32_t hash = 2166136261u;
         for (int m = 0; m < ICON_COUNT; m++)
@@ -3719,7 +3770,53 @@ static int selftest(void)
             p->kit[0][P_LFO + 8 + L_DEST] = 0; p->kit[0][P_LFO + 8 + L_DPTH] = 64;
             ux_ms(200);
             m2k_encoder(E_K1, 1);
-            wake = p->kit[0][P_LFO + 8 + L_DEST] == 1 && p->kit[0][P_LFO + 8 + L_DPTH] != 64;
+            wake = p->kit[0][P_LFO + 8 + L_DEST] == P_PTCH + 1 && p->kit[0][P_LFO + 8 + L_DPTH] != 64;
+            /* Walk the actual encoder both ways, including the old position of PTCH.
+             * Stored and live values must still be parameter ID + 1. */
+            int order[P_COUNT + 1] = {0, P_PTCH + 1}, count = 2, ordered = 1;
+            for (int id = 0; id < P_COUNT; id++) if (id != P_PTCH) order[count++] = id + 1;
+            for (int l = 0; l < 3; l++) {
+                ui.sub = (uint8_t)l;
+                const int code = P_LFO + l * 8 + L_DEST;
+                p->kit[0][code] = 0;
+                for (int dir = 1; dir >= -1; dir -= 2) {
+                    for (int i = dir > 0 ? 1 : P_COUNT - 1; i >= 0 && i < count; i += dir) {
+                        m2k_encoder(E_K1, dir);
+                        ordered &= p->kit[0][code] == order[i] && trk[0].eff[code] == order[i];
+                        ordered &= knob_q(K_DEST, order[i]) == i * 256 / P_COUNT;
+                    }
+                    m2k_encoder(E_K1, dir);
+                    ordered &= p->kit[0][code] == (dir > 0 ? P_COUNT : 0);
+                }
+                m2k_encoder(E_K1, P_PTCH + 2);
+                ordered &= p->kit[0][code] == P_LEVL + 1;
+                m2k_encoder(E_K1, -(P_PTCH + 1));
+                ordered &= p->kit[0][code] == P_PTCH + 1;
+                m2k_encoder(E_K1, -1);
+                ux_ms(20);
+                m2k_encoder(E_K1, 1);  /* quick reversal from OFF, inside the acceleration window */
+                ordered &= p->kit[0][code] == P_PTCH + 1;
+            }
+            CHECK(ordered, "all three LFOs scroll OFF, PTCH, then every other DEST once, keeping the stored IDs");
+            static const int dest_cc[] = {89, 105, 113};
+            int routes = 1;
+            for (int l = 0; l < 3; l++) {
+                ui.sub = (uint8_t)l;
+                const int code = P_LFO + l * 8 + L_DEST;
+                for (int v = 0; v <= P_COUNT; v++) {
+                    m2k_midi(0xB0 | midi_ch(), dest_cc[l], v);
+                    routes &= knob_value(code) == v && trk[0].eff[code] == v;
+                }
+                ui.grid = ui.nheld = 1;
+                ui.held[0] = 0;
+                routes &= lock_set(0, 0, code, 0);
+                m2k_encoder(E_K1, 1);
+                routes &= knob_value(code) == P_PTCH + 1 && p->kit[0][code] == P_COUNT;
+                m2k_encoder(E_K1, 1);
+                routes &= knob_value(code) == P_SYN + 1 && p->kit[0][code] == P_COUNT;
+                ui.grid = ui.nheld = ui.held_edit = 0;
+            }
+            CHECK(routes, "LFO destination CCs keep their IDs and held steps select PTCH without changing the kit");
             /* the link: from AMP, the track's first free LFO, KNOB 3 of AMP on T1 */
             for (int l = 0; l < 3; l++) { p->kit[0][P_LFO + 8 * l + L_DEST] = 0; p->kit[0][P_LFO + 8 * l + L_DPTH] = 64; }
             p->kit[0][P_LFO + L_DEST] = 5;                  /* (LFO 1 in use: the second is the first free) */

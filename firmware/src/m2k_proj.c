@@ -276,15 +276,21 @@ static uint8_t tune_v5(int v)
     return (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
 }
 
-/* a pattern's values in their ranges, as the knobs keep them: a damaged or hand-made store reaches past no table
- * (the kit and the locks 0..127, the notes too, ratchets 0..4, each global to its own: the tempo to 255, the length
- * 1..64, a track's 0..64). Before the conversions (they index by the old values) and after them. An LFO's TRCK may
- * reach past 127 to the tracks past the sixth this build has (format 21's), where WIDE */
-static void pat_clamp(m2k_pattern_t *p, int wide)
+/* Kits and locks already store whole bytes. Keep the 127 fallback
+ * for damaged bytes and older formats, including old VOL conversions. */
+static uint8_t saved_param(int id, uint8_t v, int tmax, int gains)
+{
+    if (v <= 127 || (gains && gain_param(id) && v <= M2K_GAIN_MAX)) return v;
+    return is_trck(id) && v <= tmax ? v : 127;
+}
+
+/* Clamp before and after the conversions. A wide pattern may also
+ * address the tracks past six with its LFO TRCK bytes. */
+static void pat_clamp(m2k_pattern_t *p, int wide, int gains)
 {
     const int tmax = wide ? TRCK_PAST + M2K_TRACKS - M2K_TRACKS6 - 1 : 127;
     for (int t = 0; t < M2K_TRACKS; t++) {
-        for (int k = 0; k < P_COUNT; k++) if (p->kit[t][k] > (is_trck(k) ? tmax : 127)) p->kit[t][k] = 127;
+        for (int k = 0; k < P_COUNT; k++) p->kit[t][k] = saved_param(k, p->kit[t][k], tmax, gains);
         for (int s = 0; s < M2K_STEPS; s++) {
             m2k_step_t *st = &p->step[t][s];
             st->note &= 127;
@@ -299,7 +305,10 @@ static void pat_clamp(m2k_pattern_t *p, int wide)
         uint8_t *v = &p->glob[G_POLY1 + t];
         *v = *v < 2 ? 0 : *v > M2K_TRACKS21 ? M2K_TRACKS21 : *v;
     }
-    for (int i = 0; i < M2K_LOCKS; i++) if (p->lock[i].val > (is_trck(p->lock[i].param) ? tmax : 127)) p->lock[i].val = 127;
+    for (int i = 0; i < M2K_LOCKS; i++) {
+        m2k_lock_t *l = &p->lock[i];
+        l->val = saved_param(l->param, l->val, tmax, gains);
+    }
 }
 
 /* format 21 read by a build of fewer tracks (its first six): an LFO aimed past them moves nothing. Its kit's aim there:
@@ -399,7 +408,8 @@ static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
         n += 4;
     }
     if (nt > M2K_TRACKS) trck_past(p);
-    pat_clamp(p, nt > M2K_TRACKS6);
+    const int gains = m4k && ver >= 18;
+    pat_clamp(p, nt > M2K_TRACKS6, gains);
     if (ver == 1) amp_v1(p);
     if (ver < 4)                       /* SWAV-SAW took the Monomachine's page: carry the old one over as near as it goes */
         for (int t = 0; t < M2K_TRACKS6; t++) {
@@ -440,7 +450,7 @@ static int pat_unpack(m2k_pattern_t *p, const uint8_t *o, int len)
     if (ver < 18) grids_v17(p);       /* Grids: its map as a pattern starts it, no track following a lane */
     if (!ch && !m2k_laws) ch_m4k(p);
     if (!m4k && !m2k_laws) { dyn_m4k(p); amp_m4k(p); }   /* MONO4K: FX-DYNMX's page and the amp's envelope are the Monomachine's */
-    pat_clamp(p, nt > M2K_TRACKS6);
+    pat_clamp(p, nt > M2K_TRACKS6, gains);
 #if M2K_TRACKS > M2K_TRACKS6
     for (int t = nt; t < M2K_TRACKS; t++) track_blank(p, t);   /* (a pattern of six: those past it blank) */
 #endif
@@ -1165,7 +1175,7 @@ int m2k_store_unpack(int len)
             snd[i] = tmp;
             snd[i].name[7] = 0;
             if (snd[i].machine >= M_COUNT) snd[i].name[0] = 0;
-            for (int k = 0; k < P_COUNT; k++) if (snd[i].kit[k] > 127) snd[i].kit[k] = 127;
+            for (int k = 0; k < P_COUNT; k++) snd[i].kit[k] = saved_param(k, snd[i].kit[k], 127, ver >= 5);
             if (ver < 4) feel_kit_v15(snd[i].kit);   /* (3: the sounds on format 15's amp and LFO laws) */
             if (ver < 5) fx_kit_v16(snd[i].kit);     /* (4: their sends on format 16's) */
         }
@@ -1190,6 +1200,10 @@ int m2k_store_unpack(int len)
         }
         for (int i = na; i < M2K_SOUNDS; i++) if (snd[i].name[0]) kit_v21(snd[i].kit);   /* (an empty slot's never plays) */
         for (int i = 0; i < M2K_SOUNDS; i++) {
+            if (!nd) {                  /* Only MONO4K libraries have the trailing D record. */
+                if (snd[i].kit[P_VOL] > 127) snd[i].kit[P_VOL] = 127;
+                if (snd[i].kit[P_LEVL] > 127) snd[i].kit[P_LEVL] = 127;
+            }
             if (snd[i].name[0] && !snd_cat[i]) snd_cat[i] = (uint8_t)sound_guess(snd[i].machine, snd[i].kit, 127, 0);
             if (i >= nr) snd_root[i] = (uint8_t)root_guess(snd_cat[i]);
         }
@@ -1215,6 +1229,11 @@ int m2k_store_unpack(int len)
     }
     img_unpack_all(&work_img);
     for (int i = 0; i < S_COUNT; i++) store_.set[i] = set[i] > 127 ? 127 : set[i];
+    /* Old writers left reserved settings blank. Reject erased bytes,
+     * stray values and untagged choice centres without touching the kits. */
+    if (set[S_CLIP_TAG] != CLIP_TAG ||
+        (set[S_CLIP] != 21 && set[S_CLIP] != 64 && set[S_CLIP] != 106))
+        store_.set[S_CLIP] = store_.set[S_CLIP_TAG] = 0;
     set_wait = 0;                                           /* (a setting turned before: replaced) */
     cur_proj = o[5] < M2K_PROJECTS ? o[5] : 0;
     cur_pat = o[6] < M2K_PATTERNS ? o[6] : 0;

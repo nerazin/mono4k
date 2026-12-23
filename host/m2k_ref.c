@@ -8,6 +8,9 @@
 #include <string.h>
 #include "m2k_core.c"
 
+/* Keep the archived audio comparisons on the mixer that recorded them. */
+#define m2k_init(s) (m2k_init(s), store_.set[S_CLIP_TAG] = CLIP_TAG, store_.set[S_CLIP] = enc(CLIP_SOFT, 3))
+
 /* the Monomachine's machine numbers (as its own screen names them) to MONO2K's machines */
 static int machine_of(int mm)
 {

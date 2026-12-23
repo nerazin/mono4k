@@ -3,6 +3,7 @@
  * before the filter, where the mix cannot hide errors. See tools/check.sh. */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "m2k_core.c"
 
@@ -242,19 +243,103 @@ static void filter_test(void)
     printf("  filter: 32768 blocks, %d entirely fixed, %d fully moving\n", hits[15], hits[0]);
 }
 
+/* Slow reference with wide products. No gain beyond the original curve
+ * until 97. Apply the master once to each path, including a muted bus. */
+static int drive_ref(int x, int prev, int gain, int master, int mix)
+{
+    int64_t a = ((int64_t)x * gain) >> 8;
+    int dry = lim_soft((int)((a * T_MVOL[master]) >> 15));
+    int64_t p = ((int64_t)prev * gain) >> 8;
+    int64_t z = (CLAMP(a, -131071, 131071) * (1024 + 15 * mix)) >> 9;
+    int64_t zp = (CLAMP(p, -131071, 131071) * (1024 + 15 * mix)) >> 9;
+    int width = (int)lround(fabs((double)(z - zp)) * 0.75 / 128);
+    int wet = (int)(((int64_t)sat_soft((int)(z * 256 / (width > 256 ? width : 256))) * T_MVOL[master]) >> 16);
+    return (dry * (1024 - mix) + wet * mix) >> 10;
+}
+
+static void drive_curve_test(void)
+{
+    int last = -1;
+    for (int v = 0; v <= 127; v++) {
+        int mix = v <= 96 ? 0 : (int)lround((v - 96) * (1024.0 / 31));
+        REQUIRE(drive_mix(v) == mix);
+        REQUIRE(v <= 96 ? mix == 0 : mix > last);
+        last = mix;
+        m2k_init(42);
+        int prev[2] = {0};
+        for (int m = 0; m <= 127; m++) {
+            brec_t r = {.clip = CLIP_SOFT};
+            int16_t out[2 * M2K_SUB];
+            r.glob[G_DRIV] = (uint8_t)v;
+            r.mvol = (uint8_t)m;
+            r.sps = 1411200;
+            for (int i = 0; i < M2K_SUB; i++) {
+                static const int edge[] = {0, 1, 128, 128, 512, 512, 2048, 2048, 32767, 32768, 262143, 262143};
+                r.L[i] = i < 12 ? edge[i] : (int)(rand_word() & 524287) - 262144;
+                r.R[i] = -r.L[i];
+            }
+            bus_block(&r, out);
+            for (int j = 0; j < M2K_SUB * 2; j++) {
+                int x = j & 1 ? r.R[j / 2] : r.L[j / 2];
+                int y = out[j];
+                REQUIRE(y == drive_ref(x, prev[j & 1], T_DRIV[v], m, mix));
+                prev[j & 1] = x;
+                REQUIRE((int64_t)y * x >= 0);
+                if (!m || !x) REQUIRE(!y);
+                if (v == 127) REQUIRE(abs(y) <= (T_MVOL[m] + 1) / 2);
+            }
+            /* A quiet input already bends hard at 127. Loud inputs
+             * approach half scale instead of getting an extra level boost. */
+            if (v == 127 && m == 100) {
+                REQUIRE(out[6] > 10000 && out[6] < 11000);
+                REQUIRE(out[10] > 16000 && out[10] <= 16384);
+                REQUIRE(out[22] == 16383 && out[23] == -16384);
+                REQUIRE(out[8] < out[10]);     /* steep edge, then steady */
+            }
+        }
+    }
+    printf("  GLO drive: all 16384 drive/master pairs, stereo polarity and saturation\n");
+}
+
+/* One second at an integer frequency. The third of a quiet bass should
+ * be strong. At 5039 Hz the fifth folds back to 18905 Hz, where the
+ * wider knee should keep it below 5% of the fundamental. */
+static double drive_harmonic(int hz, int harmonic)
+{
+    m2k_init(42);
+    double re[2] = {0}, im[2] = {0};
+    double phase = 2 * 3.141592653589793 * hz / M2K_SR;
+    for (int n = 0; n < M2K_SR; n += M2K_SUB) {
+        brec_t r = {.mvol = 100, .sps = 1411200, .clip = CLIP_SOFT};
+        int16_t out[2 * M2K_SUB];
+        r.glob[G_DRIV] = 127;
+        for (int i = 0; i < M2K_SUB; i++) r.L[i] = (int)lround(2048 * sin(phase * (n + i)));
+        bus_block(&r, out);
+        for (int i = 0; i < M2K_SUB && n + i < M2K_SR; i++) {
+            REQUIRE(out[2 * i + 1] == 0);
+            for (int j = 0; j < 2; j++) {
+                double a = phase * (n + i) * (j ? harmonic : 1);
+                re[j] += cos(a) * out[2 * i];
+                im[j] += sin(a) * out[2 * i];
+            }
+        }
+    }
+    return hypot(re[1], im[1]) / hypot(re[0], im[0]);
+}
+
 /* A moving GLO drive knob used to turn on the level hold for the PERFORM
  * key. When the control outran the gain, that hold could amplify the
  * limited samples past full scale. Check both channels before and after
  * reversals, including turns while the key is held and released. */
 static void drive_test(void)
 {
-    int peak = 0, held = 0;
+    int peak = 0, held = 0, control = 0;
     for (int mode = 0; mode < 4; mode++) {
         m2k_init(42);
-        int32_t gain = 0;
-        int prev[2] = {0};
+        int32_t gain = 0, mix = 0;
+        int prev[2] = {0}, input[2] = {0};
         for (int b = 0; b < 5000; b++) {
-            brec_t r = {0};
+            brec_t r = {.clip = CLIP_SOFT};
             int16_t out[2 * M2K_SUB];
             int sweep = b % 512 < 256 ? b % 256 : 255 - b % 256;
             int knob = mode == 0 ? (b % 400 >= 200 ? 127 : 0) :
@@ -269,10 +354,13 @@ static void drive_test(void)
                 r.L[i] = (int)(18000 * sin(2 * 3.14159265358979 * 44 * (b * M2K_SUB + i) / 44100));
                 r.R[i] = -r.L[i];
             }
-            if (!gain) gain = T_DRIV[knob];
+            int target = knob <= 96 ? 0 : ((knob - 96) * 1024 + 15) / 31;
+            if (!gain) gain = T_DRIV[knob], mix = target;
+            int dm = CLAMP(target - mix, -16, 16);
             int step = CLAMP(T_DRIV[key ? 127 : knob] - gain, -24, 24);
             bus_block(&r, out);
             REQUIRE(bus.dv == gain + step);
+            REQUIRE(bus.dv_mix == mix + dm);
             REQUIRE(bus.dv_g > 0 && bus.dv_g <= 32767 && bus.dv_gp > 0 && bus.dv_gp <= 32767);
             if (mode != 3) REQUIRE(bus.dv_g == 32767 && bus.dv_gp == 32767);
             if (key && bus.dv_g < 32767) held++;
@@ -281,19 +369,110 @@ static void drive_test(void)
                 REQUIRE(x * y >= 0);
                 if (mode != 3) {
                     int g = gain + ((step * (i + 1)) >> 4);
-                    int ref = (int)(((int64_t)((x * g) >> 8) * T_MVOL[100]) >> 15);
-                    REQUIRE(y == lim_soft(ref));
+                    int w = mix + ((dm * (i + 1)) >> 4);
+                    REQUIRE(y == drive_ref(x, input[c], g, 100, w));
+                    /* Separate knob steps from the steep zero crossings
+                     * of a heavily saturated bass by holding x constant. */
+                    int old = drive_ref(x, input[c], gain + ((step * i) >> 4), 100, mix + ((dm * i) >> 4));
+                    if (abs(y - old) > control) control = abs(y - old);
                     int jump = y > prev[c] ? y - prev[c] : prev[c] - y;
                     if (jump > peak) peak = jump;
                 }
                 prev[c] = y;
+                input[c] = x;
             }
             gain += step;
+            mix += dm;
         }
         REQUIRE(bus.dv_g == 32767 && bus.dv_gp == 32767);
     }
-    REQUIRE(held > 0 && peak < 1000);
-    printf("  GLO drive: 640000 samples, 44 Hz peak step %d, PERFORM attenuation in %d held blocks\n", peak, held);
+    REQUIRE(held > 0 && control < 256 && peak < 12000);
+    printf("  GLO drive: 640000 samples, 44 Hz peak step %d, control alone %d, PERFORM attenuation in %d held blocks\n",
+           peak, control, held);
+}
+
+static void gain_test(void)
+{
+    /* Check every old fractional position against the 0.3.2 interpolation,
+     * including sweeps that would now fit in the extra 32 positions. */
+    trk_t t = {0};
+    for (int j = 0; j < 2; j++) {
+        int id = j ? P_LEVL : P_VOL;
+        uint16_t old[128];
+        for (int v = 0; v <= 127; v++)
+            old[v] = (uint16_t)lround(32767 * (j ? 1 : 1.758) * v * v / (127 * 127));
+        double start = 20 * log10(old[127] / 32768.0);
+        for (int v = 0; v <= 159; v++) {
+            t.eff[id] = (uint8_t)v;
+            for (int f = -256; f < 256; f++) {
+                t.mod[id] = f;
+                int q = P8(&t, id);
+                REQUIRE(q == CLAMP(256 * v + f, 0, (v > 127 ? 159 : 127) * 256));
+                int word = j ? tq_u16(T_VOL, q) : (int)tq_u32(T_VOLK, q);
+                if (q <= 127 * 256) REQUIRE(word == tq_u16(old, q));
+                else {
+                    double db = start + (q / 256.0 - 127) * ((j ? 3 : 8) - start) / 32.0;
+                    REQUIRE(fabs(20 * log10(word / 32768.0) - db) < 0.0005);
+                }
+            }
+            t.mod[id] = 256 * 200;
+            REQUIRE(P8(&t, id) == (v > 127 ? 159 : 127) * 256);
+            t.mod[id] = -256 * 200;
+            REQUIRE(P8(&t, id) == 0);
+        }
+    }
+
+    /* At maximum LEVL the wide mix and reverb can pass 16-bit full
+     * scale. The signed neighbour tap must saturate without wrapping. */
+    m2k_init(42);
+    m2k_pattern_t *p = PAT(cur_pat);
+    pat_init(p, "GAIN");
+    kit_default(p, 0, M_GSIN);
+    rmach[0] = M_GSIN;
+    rmach[1] = M_FXR;
+    uint8_t *k = p->kit[0];
+    k[P_VOL] = k[P_LEVL] = 159;
+    k[P_DSND] = k[P_SPU] = k[P_HOLD] = k[P_DEC] = k[P_DIST] = 127;
+    k[P_PAN] = 0;
+    work_reset_current();
+    track_accent = 127;
+    voice_on(0, 55, 127, 0);
+    for (int mode = 0; mode < 3; mode++) {
+        int hot = 0;
+        trk[0].eff[P_SRR] = mode ? 32 : 0;
+        trk[0].eff[P_BITS] = mode == 2 ? 10 : 0;
+        for (int b = 0; b < 256; b++) {
+            int32_t l[16] = {0}, r[16] = {0}, ds[32], rs[16] = {0};
+            track_block(0, l, r, ds, rs);
+            for (int i = 0; i < 16; i++) {
+                REQUIRE(abs(ds[i]) <= T_CLIP * 256);
+                REQUIRE(abs(l[i] - (int)((int64_t)ds[i] * 46286 >> 23)) <= 1);
+                if (abs(rs[i]) > 32769 * 256) {
+                    REQUIRE(tvol[0][i] == (rs[i] < 0 ? -32767 : 32767));
+                    hot |= rs[i] < 0 ? 1 : 2;
+                }
+            }
+        }
+        REQUIRE(hot == 3);
+    }
+    printf("  gain at 159: VOL %+.6f dB, LEVL %+.6f dB, dry, SRR and BITS taps checked\n",
+           20 * log10(T_VOLK[159] / 32768.0), 20 * log10(T_VOL[159] / 32768.0));
+    /* Simulate coherent tracks plus returns with resonant PERFORM
+     * filters. Both the current and previous drive products can be wide. */
+    for (int v = 0; v <= 127; v++) {
+        int32_t l = 2000000, r = -l, mix = drive_mix(v);
+        bus.dv_l = r;
+        bus.dv_r = l;
+        drive_pair(&l, &r, T_DRIV[v], T_MVOL[100], mix, 0);
+        REQUIRE(l == drive_ref(2000000, -2000000, T_DRIV[v], 100, mix));
+        REQUIRE(r == drive_ref(-2000000, 2000000, T_DRIV[v], 100, mix));
+    }
+    brec_t rec = {.mvol = 100, .sps = 1411200, .clip = CLIP_SOFT};
+    int16_t out[2 * M2K_SUB];
+    for (int i = 0; i < M2K_SUB; i++) rec.L[i] = 800000, rec.R[i] = -800000;
+    bus_perform(PF_REV, 1);
+    bus_block(&rec, out);
+    REQUIRE(bus.g_on && out[0] > 0 && out[1] < 0);
 }
 
 int main(void)
@@ -304,7 +483,12 @@ int main(void)
     delay_target_test();
     sid_test();
     filter_test();
+    drive_curve_test();
     drive_test();
+    gain_test();
+    double bass = drive_harmonic(55, 3), fold = drive_harmonic(5039, 5);
+    REQUIRE(bass > 0.30 && bass < 0.34 && fold < 0.05);
+    printf("  DRIV 127: 55 Hz third %.2f%%, 5039 Hz folded fifth %.2f%%\n", bass * 100, fold * 100);
     printf("  performance arithmetic: %d failures\n", failures);
     return failures != 0;
 }
