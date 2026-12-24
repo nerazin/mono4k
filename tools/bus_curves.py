@@ -89,6 +89,7 @@ def main():
     out = os.path.join(ROOT, "build", "bus")
     os.makedirs(out, exist_ok=True)
     if "--no-render" not in sys.argv:              # (the last render's, as it is)
+        os.makedirs(os.path.join(ROOT, "build", "host"), exist_ok=True)
         subprocess.run(["cc", "-O2", "-Wno-unused-function", "-Ifirmware/src", "-Ifirmware/gen", "-o", "build/host/m2k_host",
                         "host/m2k_host.c", "-lm"], cwd=ROOT, check=True)
         subprocess.run([os.path.join(ROOT, "build/host/m2k_host"), out, "--bus"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)

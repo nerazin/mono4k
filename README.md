@@ -8,6 +8,36 @@ match, which still use MONO2K's models and where the surrounding signal path dif
 
 [**Download the latest FM-1 release**](https://github.com/nerazin/mono4k/releases/latest)
 
+## Unreleased fixes
+
+**Back up before changing firmware.** The FM-1 now alternates between two 128 KiB
+slots in `0xA0000`–`0xDFFFF`. Other firmware may use this space for projects or
+samples. Back those up with that firmware first. MONO4K reads a 0.3.4 save in
+place. After you save on this build, 0.3.4 can see only the upper slot and may
+show an older project. Export a fresh `.m2ks` in the Patch Editor before
+downgrading and restore it on the older build if needed.
+
+- A save or USB restore writes the other slot and verifies the data before
+  marking it complete. After an interruption the FM-1 boots the newest
+  complete copy. The project size and USB file format stay the same.
+- Browser saves have room for 64 fully populated patterns per project. A
+  packing error leaves the previous browser save intact.
+- MIDI recording works on every mapped track. Note releases follow their
+  input, CC 123 releases notes and CC 120 silences the track. Notes out
+  includes ratchets and arpeggios. Arpeggio pitches stop at MIDI note 127.
+- Swing leaves the last step of an odd-length loop straight. Turning SYIN
+  off resumes the internal clock in place. Song Position restores the loop
+  counts used by trig conditions.
+- When a lock edit cannot fit, the screen shows **LOCKS FULL** and leaves
+  the whole edit unapplied. The browser chorus preview works in MM. The
+  Patch Editor follows CHAN and updates LFO speeds when MULT changes.
+
+Run `sh tools/check.sh` from the repository root for the regression tests.
+The browser tests use Node.js 18 or newer and the checked-in WebAssembly
+modules. After editing the core, rebuild both modules with `sh web/build.sh`
+before running the tests. The wave and bus measurements still report the
+historical differences described below.
+
 ## 0.3.4 · Choose the mixer
 
 **The default sound has changed.** On the FM-1, turn **GLO → SET → knob 4 (CLIP)**

@@ -66,9 +66,12 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     spec = os.path.join(OUT, "waves.spec")
     ls = lines()
-    open(spec, "w").write("\n".join(ls) + "\n")
+    with open(spec, "w") as f:
+        f.write("\n".join(ls) + "\n")
+    os.makedirs(os.path.join(ROOT, "build", "host"), exist_ok=True)
     subprocess.run(["cc", "-O2", "-Ifirmware/src", "-Ifirmware/gen", "-o", "build/host/m2k_ref", "host/m2k_ref.c", "-lm"], cwd=ROOT, check=True)
-    subprocess.run([os.path.join(ROOT, "build/host/m2k_ref"), OUT], stdin=open(spec), stdout=subprocess.DEVNULL, cwd=ROOT, check=True)
+    with open(spec) as f:
+        subprocess.run([os.path.join(ROOT, "build/host/m2k_ref"), OUT], stdin=f, stdout=subprocess.DEVNULL, cwd=ROOT, check=True)
     res = {}
     for l in ls:
         name, note = l.split()[0], int(l.split()[2])

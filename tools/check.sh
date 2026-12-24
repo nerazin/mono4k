@@ -129,6 +129,19 @@ h1=$("$B/m2k_host_san" --bank-hash 2>/dev/null); h2=$(grep "bank hash" "$B/san.l
 rep=$(grep -E "runtime error|ERROR: AddressSanitizer|SELFTEST FAILED|LINK FAILED|FLASH TEST FAILED|UPDATE SCREEN FAILED|^FAIL|^TEXT " "$B/san.log" | sort | uniq -c)
 if [ -n "$rep" ]; then echo "$rep"; FAIL=1; else echo "  self-test, the FM-1 link, the flash on both chips, the update screen, screens and their text, bank A, $(ls tools/ref/*.spec | wc -l | tr -d ' ') specs, the power loop: clean"; fi
 
+echo "== MIDI, transport and lock editing"
+for defs in "" "-DM2K_TRACKS=8 -DM2K_SPU"; do
+    clang $SAN -fno-sanitize-recover=all $W -Werror $I $defs host/m2k_transport_test.c -o "$B/transport" &&
+        "$B/transport" || FAIL=1
+done
+
+echo "== browser storage, machine audition and Patch Editor"
+"$B/m2k_host" --web-dense "$B/link/dense.bin" &&
+    node host/m2k_web_test.cjs "$B/link/dense.bin" || FAIL=1
+
+echo "== measurement tools in a fresh checkout"
+.venv/bin/python tools/test_clean_build.py || FAIL=1
+
 echo "== FM-1 USB audio at 48 kHz"
 # The register header assumes a 32-bit target. Only the audio ring producer runs here.
 clang $SAN -fno-sanitize-recover=all $W -Werror -Wno-int-to-pointer-cast -o "$B/fm1_uac_san" host/fm1_uac_test.c &&
@@ -219,7 +232,7 @@ clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_history_test" host/m2k_history_
 clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_history_san" host/m2k_history_test.c &&
     "$B/m2k_history_san" || FAIL=1
 
-echo "== live edits, changing render sizes and MIDI against 0.2.0"
+echo "== live edits, changing render sizes and MIDI"
 clang -O2 $W -Werror $I -DM2K_MUL_OUT -o "$B/m2k_playback_test" host/m2k_playback_test.c &&
     "$B/m2k_playback_test" || FAIL=1
 clang $SAN -fno-sanitize-recover=all $I -o "$B/m2k_playback_san" host/m2k_playback_test.c &&
