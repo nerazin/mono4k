@@ -197,7 +197,7 @@ M = [
  ("POLY a voice's own trig silent", S, "        if (!cond_pass(v, vs.cond)) continue;", "        continue;"),
  ("POLY chords recorded unsorted", S, "    while (j > 0 && c[j - 1] > note) { c[j] = c[j - 1]; j--; }", "    while (0) { c[j] = c[j - 1]; j--; }"),
  ("POLY a voice's mute key mutes the voice", S, "    t = pv.lead[t];                    /* (a POLY voice follows its lead's: its key mutes the lead) */", "    (void)0;"),
- ("POLY HOLD lets the chord go", S, "    if (sq.arp_hold[t]) return;        /* HOLD: the chord latched */", "    (void)0;"),
+ ("POLY HOLD lets the chord go", S, "    if ((mode || poly) && sq.arp_hold[t]) return;", "    if (!poly && mode && sq.arp_hold[t]) return;"),
  ("POLY MODE OFF leaves the voices in the lead's sound", S, "else m_cpy(trk[t].eff, p->kit[t], P_COUNT); }", "else (void)0; }"),
  ("POLY step entry's chord on the next steps", U, "    if (pv.nv[ui.trk] > 1 && sq.nkeys[ui.trk] > 1 && pv.ct == ui.trk) {", "    if (0) {"),
  ("POLY a voice in view", U, "    if (pv.lead[t] != t) {\n        char a[24], o[24];", "    if (0) {\n        char a[24], o[24];"),

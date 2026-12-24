@@ -1447,6 +1447,32 @@ static int link_take(int code)                  /* the knob turned while armed: 
     return 1;
 }
 
+/* A held selection is a single edit. Check capacity before changing
+ * existing locks or the audible value. Even a rejected turn consumes
+ * the tap, so releasing the step will not delete the trig. */
+static void edit_locks(int code, int value, int held)
+{
+    int t = ui.trk, n = held ? ui.nheld : 1;
+    uint8_t step = (uint8_t)track_pos(t);
+    const uint8_t *steps = held ? ui.held : &step;
+    m2k_pattern_t *p = PAT(cur_pat);
+    if (held) ui.held_edit = 1;
+    if (!held && !(p->step[t][step].flags & ST_TRIG)) p->kit[t][code] = (uint8_t)value;
+    else {
+        if (n > 1) {
+            int need = 0;
+            for (int i = 0; i < n; i++) need += lock_find(t, steps[i], code) < 0;
+            for (int i = 0; need && i < M2K_LOCKS; i++) need -= p->lock[i].trk == 0xFF;
+            if (need) goto full;
+        }
+        for (int i = 0; i < n; i++) if (!lock_set(t, steps[i], code, value)) goto full;
+    }
+    trk[t].eff[code] = (uint8_t)value;
+    return;
+full:
+    toast("LOCKS FULL", "REMOVE A LOCK FIRST");
+}
+
 static void edit(int k, int d)
 {
     int code = knob_at(k);
@@ -1559,15 +1585,8 @@ static void edit(int k, int d)
         m2k_setting(code & 0x3F, nv);             /* (kept with the store: saved once it stands) */
     } else if (code >= 0x80) {
         p->glob[code & 0x7F] = (uint8_t)nv;
-    } else if (ui.grid && ui.nheld) {
-        for (int i = 0; i < ui.nheld; i++) lock_set(ui.trk, ui.held[i], code, nv);
-        trk[ui.trk].eff[code] = (uint8_t)nv;
-        ui.held_edit = 1;
-    } else if (sq.rec && sq.playing) {
-        int s = track_pos(ui.trk);                                 /* the track's own step (off 1x, not the pattern's) */
-        if (p->step[ui.trk][s].flags & ST_TRIG) lock_set(ui.trk, s, code, nv);
-        else p->kit[ui.trk][code] = (uint8_t)nv;
-        trk[ui.trk].eff[code] = (uint8_t)nv;
+    } else if ((ui.grid && ui.nheld) || (sq.rec && sq.playing)) {
+        edit_locks(code, nv, ui.grid && ui.nheld);
     } else {
         p->kit[ui.trk][code] = (uint8_t)nv;
         trk[ui.trk].eff[code] = (uint8_t)nv;
@@ -1620,8 +1639,7 @@ static void set_machine(int m)
  * pads (a note left in sq.held drones, and the sequence skips its track); a HOLD keeps its own, and its arp plays on */
 static void keys_off(void)
 {
-    const int t = sq.ktrk;
-    for (int i = 0; i < 8 && sq.nkeys[t]; i++) live_off_t(t, sq.keys[t][0]);
+    release_inputs(sq.ktrk, KEY_PANEL);
 }
 
 /* the track in view (SELECT, a black key in GRID or PADS, the web's cells): the keys play it. A POLY lead's voice is
@@ -1636,7 +1654,7 @@ static void track_to(int t)
         t = pv.lead[t];
     }
     if (t == ui.trk) return;
-    keys_off();                        /* (a held arp stays with its track, playing on) */
+    release_inputs(sq.ktrk, KEY_PANEL | KEY_FOLLOW);  /* a latched arp stays with its track */
     ui.trk = (uint8_t)t;
     sq.ktrk = ui.trk;
     syn_sub_check();

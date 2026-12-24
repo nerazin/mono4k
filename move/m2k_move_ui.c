@@ -274,15 +274,8 @@ static void mv_knob(int k, int d)
     else if (pi->kind == K_PVOI) { p->glob[code & 0x7F] = (uint8_t)nv; poly_sync(); }   /* VOIC: as many as there are */
     else if (code >= 0xC0) m2k_setting(code & 0x3F, nv);   /* (kept with the store: saved once it stands) */
     else if (code >= 0x80) p->glob[code & 0x7F] = (uint8_t)nv;
-    else if (ui.nheld && t == ui.trk) {   /* steps held: their locks */
-        for (int i = 0; i < ui.nheld; i++) lock_set(ui.trk, ui.held[i], code, nv);
-        trk[ui.trk].eff[code] = (uint8_t)nv;
-        ui.held_edit = 1;
-    } else if (sq.rec && sq.playing && t == ui.trk) {   /* REC playing: the step playing's lock, on a trig */
-        int s = track_pos(ui.trk);
-        if (p->step[ui.trk][s].flags & ST_TRIG) lock_set(ui.trk, s, code, nv);
-        else p->kit[ui.trk][code] = (uint8_t)nv;
-        trk[ui.trk].eff[code] = (uint8_t)nv;
+    else if (t == ui.trk && (ui.nheld || (sq.rec && sq.playing))) {
+        edit_locks(code, nv, ui.nheld);
     } else {
         p->kit[t][code] = (uint8_t)nv;
         trk[t].eff[code] = (uint8_t)nv;

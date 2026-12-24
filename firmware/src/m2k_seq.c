@@ -28,6 +28,8 @@ static struct {
      * track"), each its own keys, notes, HOLD and clock */
     uint8_t keys[M2K_TRACKS][8], nkeys[M2K_TRACKS];   /* the keys down on each (the panel's the track in view's, MIDI's
                                                        * its channel's): with HOLD the notes outlast them */
+    uint8_t key_from[M2K_TRACKS][8];  /* USB and TRS (fixed and following the selection), panel */
+    uint8_t pedal[M2K_TRACKS];        /* which MIDI input is holding CC64 */
     uint8_t held[M2K_TRACKS][8], nheld[M2K_TRACKS];   /* the notes each plays, in order (its arp's) */
     uint8_t arp_hold[M2K_TRACKS];      /* ARP twice, or a sustain pedal (CC 64): the arp keeps its notes */
     uint8_t ktrk;                      /* the track the panel's keys play */
@@ -138,13 +140,18 @@ static void seq_tempo(void)
     sps_q8 = 169344000u / b;
 }
 
-static int32_t step_len(int s)
+/* Swing only complete pairs. At an odd-length wrap the unpaired step
+ * stays straight, keeping the downbeat on the six-pulse grid. */
+static int32_t swung_len(int s, int len)
 {
+    if (!(s & 1) && s + 1 == len) return (int32_t)sps_q8;
     int32_t sw = 50 + (G()[G_SWNG] * 25) / 127;             /* percent of the pair for the even step */
     int32_t pair = (int32_t)(sps_q8 * 2u);                 /* <= 11.3 M: the product stays in 32 bits */
     int32_t even = (int32_t)(((uint32_t)pair * (uint32_t)sw) / 100u);
     return (s & 1) ? pair - even : even;
 }
+
+static int32_t step_len(int s) { return swung_len(s, seq_len()); }
 
 /* ------------------------------------------------------------------------------------------------- locks */
 
@@ -246,7 +253,6 @@ static int prob_pass(int t)
 /* a track's speed: 1/8x 1/4x 1/2x 3/4x 1x 3/2x 2x, its step that many times the pattern's (as a fraction, exact) */
 static const uint8_t SPD_NUM[7] = {8, 4, 2, 4, 1, 2, 1}, SPD_DEN[7] = {1, 1, 1, 3, 1, 3, 2};
 static inline int spd_of(int t) { return (G()[G_SPD1 + t] * 7) >> 7; }
-static inline int32_t track_len(int t, int s) { int c = spd_of(t); return step_len(s) * SPD_NUM[c] / SPD_DEN[c]; }
 
 /* the step track t plays (or last played): the pattern's, or its own off 1x */
 static int track_pos(int t);
@@ -268,6 +274,11 @@ static inline int pat_tlen(const m2k_pattern_t *p, int t)
     return l ? (l > 64 ? 64 : l) : CLAMP(p->glob[G_LEN], 1, 64);
 }
 static inline int tlen_of(int t) { const m2k_pattern_t *p = PAT(cur_pat); return lane_of(p, t) ? seq_len() : pat_tlen(p, t); }
+static int32_t track_len(int t, int s)
+{
+    int c = spd_of(t);
+    return c == 4 ? step_len(s) : swung_len(s, tlen_of(t)) * SPD_NUM[c] / SPD_DEN[c];
+}
 /* a track at 1x on a length other than the pattern's: its step the pattern's count since its start, round its own */
 static inline int track_own(int t) { return tlen_of(t) != seq_len(); }
 
@@ -410,15 +421,12 @@ static void tracks_restart(void)
     for (int t = 0; t < M2K_TRACKS; t++) { sq.tspd[t] = (uint8_t)spd_of(t); sq.tlv[t] = G()[G_TLEN1 + t]; }
 }
 
-/* a track off 1x (speed c, its steps TL long a loop) meets the pattern where its step K starts with the pattern's P: as
- * many steps of each kind (the even, swung long, and the odd) gone by on both, in its time (without swing, any step of
- * both) */
-static inline uint32_t evens(uint32_t n, uint32_t len) { return n / len * ((len + 1) / 2) + (n % len + 1) / 2; }
+/* Off 1x the two swing delays differ. Straight grid boundaries
+ * coincide only when neither clock is delaying an odd step. */
 static int track_meets(int c, uint32_t k, uint32_t p, uint32_t tl)
 {
     if (k * SPD_NUM[c] != p * SPD_DEN[c]) return 0;
-    uint32_t len = (uint32_t)seq_len();
-    return step_len(0) == step_len(1) || evens(k, tl) * SPD_NUM[c] == evens(p, len) * SPD_DEN[c];
+    return G()[G_SWNG] * 25 < 127 || !((k % tl | p % (uint32_t)seq_len()) & 1u);
 }
 
 /* track t, off 1x, put where the pattern is: its step P since the start, EL Q8 samples into it (of SL). The track's
@@ -649,9 +657,12 @@ static void arp_block(int t)
     default: i = ai % n; ai = (i + 1) % n; break;
     }
     sq.arp_i[t] = (uint8_t)ai;
+    /* One seven-bit note for the voice, MIDI, and the saved step. */
     int note = sorted[i % nh] + 12 * (i / nh);
+    if (note > 127) note = 127;
     m_cpy(trk[t].eff, k, P_COUNT);
     voice_on(t, note, 100, 0);
+    if (set_on(S_NOTO)) mx_note_on(t, note, 100);
     trk[t].gate_left = gate_blocks(t) / 2 + 1;
     if (sq.rec && sq.playing) {
         m2k_step_t *ps = &PAT(cur_pat)->step[t][rec_step(t)];
@@ -705,7 +716,10 @@ MM_BLOCK seq_block(void)
             sq.rt_ctr[t] += sq.rt_len[t];
             sq.rt_left[t]--;
             voice_trig(t, sq.rt_note[t], 100, 0, sq.rt_skip[t]);
-            if (!(sq.rt_skip[t] & ST_NOAMP)) trk[t].gate_left = sq.rt_len[t] / (M2K_SUB << 8) * 3 / 4 + 1;
+            if (!(sq.rt_skip[t] & ST_NOAMP)) {
+                if (set_on(S_NOTO)) mx_note_on(t, sq.rt_note[t], 100);
+                trk[t].gate_left = sq.rt_len[t] / (M2K_SUB << 8) * 3 / 4 + 1;
+            }
         }
     }
     for (int t = 0; t < M2K_TRACKS; t++) arp_block(t);
@@ -1030,12 +1044,9 @@ static void poly_note(int t, int s, int note, int acc, int fresh)
 
 /* a key on lead t: a voice (poly_pick) plays it, in the lead's sound (its kit: a live note's); with HOLD the chord
  * latched stays until a key comes after all were let go; while REC plays, the chord into the steps */
-static void poly_key_on(int t, int note, int vel)
+static void poly_key_on(int t, int note, int vel, int fresh)
 {
-    const int fresh = sq.nkeys[t] == 0;
-    int in = 0;
-    for (int i = 0; i < sq.nkeys[t]; i++) in |= sq.keys[t][i] == note;
-    if (!in && sq.nkeys[t] < 8) sq.keys[t][sq.nkeys[t]++] = (uint8_t)note;
+    int in;
     if (fresh) pv.nlc[t] = 0;          /* the last chord: the keys down together, from the first after all let go */
     in = 0;
     for (int i = 0; i < pv.nlc[t]; i++) in |= pv.lc[t][i] == note;
@@ -1060,18 +1071,6 @@ static void poly_key_on(int t, int note, int vel)
     }
 }
 
-static void poly_key_off(int t, int note)
-{
-    int j = 0;
-    for (int i = 0; i < sq.nkeys[t]; i++) if (sq.keys[t][i] != note) sq.keys[t][j++] = sq.keys[t][i];
-    sq.nkeys[t] = (uint8_t)j;
-    if (sq.arp_hold[t]) return;        /* HOLD: the chord latched */
-    j = 0;
-    for (int i = 0; i < sq.nheld[t]; i++) if (sq.held[t][i] != note) sq.held[t][j++] = sq.held[t][i];
-    sq.nheld[t] = (uint8_t)j;
-    poly_release(t, 0);
-}
-
 /* Ready: the first note (a key, a pad, MIDI in) starts the pattern from its first step, and is recorded there */
 /* Ready's first note starts the pattern (a build may start it its own way: the Move's on MONO2K's own clock) */
 #ifndef M2K_READY_START
@@ -1080,19 +1079,28 @@ static void poly_key_off(int t, int note)
 static void ready_go(void) { if (sq.ready && !sq.playing) M2K_READY_START(); }
 
 /* a note on track t (the panel's keys: the track in view; MIDI: its channel's): its arp's when its MODE is on */
-static void live_on_t(int t, int note, int vel)
+enum { KEY_PANEL = 4, KEY_FOLLOW_SHIFT = 3, KEY_FOLLOW = 3 << KEY_FOLLOW_SHIFT };
+static void live_on_from(int t, int note, int vel, int from)
 {
     ready_go();
     poly_sync();
-    t = pv.lead[t];                    /* (a POLY voice's keys play its lead) */
-    if (pv.nv[t] > 1) { poly_key_on(t, note, vel); return; }
-    int mode = (PAT(cur_pat)->kit[t][P_AMOD] * 6) >> 7, fresh = sq.nkeys[t] == 0;
-    int down = 0;
-    for (int i = 0; i < sq.nkeys[t]; i++) down |= sq.keys[t][i] == note;
-    if (!down && sq.nkeys[t] < 8) sq.keys[t][sq.nkeys[t]++] = (uint8_t)note;
+    t = pv.lead[t];
+    int fresh = !sq.nkeys[t], i = 0;
+    while (i < sq.nkeys[t] && sq.keys[t][i] != note) i++;
+    if (i == sq.nkeys[t]) {
+        if (i == 8) return;
+        sq.keys[t][i] = (uint8_t)note;
+        sq.key_from[t][i] = 0;
+        sq.nkeys[t]++;
+    }
+    sq.key_from[t][i] |= (uint8_t)from;
+    if (pv.nv[t] > 1) { poly_key_on(t, note, vel, fresh); return; }
+    int mode = (PAT(cur_pat)->kit[t][P_AMOD] * 6) >> 7;
     if (mode && sq.arp_hold[t] && fresh) sq.nheld[t] = 0;   /* HOLD: a chord played after the hands left is the new one */
-    for (int i = 0; i < sq.nheld[t]; i++) if (sq.held[t][i] == note) return;
-    if (sq.nheld[t] < 8) sq.held[t][sq.nheld[t]++] = (uint8_t)note;
+    int held = 0;
+    for (int j = 0; j < sq.nheld[t]; j++) held |= sq.held[t][j] == note;
+    if (held && (mode || trk[t].gate)) return;
+    if (!held && sq.nheld[t] < 8) sq.held[t][sq.nheld[t]++] = (uint8_t)note;
     if (mode) {
         if (sq.nheld[t] == 1) { sq.arp_ctr[t] = 0; sq.arp_i[t] = 0; }
         return;
@@ -1127,19 +1135,26 @@ static void pad_hit(int t, int note)
     }
 }
 
-static void live_off_t(int t, int note)
+static void live_off_from(int t, int note, int from)
 {
     poly_sync();
     t = pv.lead[t];
-    if (pv.nv[t] > 1) { poly_key_off(t, note); return; }
+    int i = 0;
+    while (i < sq.nkeys[t] && sq.keys[t][i] != note) i++;
+    if (i == sq.nkeys[t] || !(sq.key_from[t][i] & from)) return;
+    sq.key_from[t][i] &= (uint8_t)~from;
+    if (sq.key_from[t][i]) return;    /* still down on another input */
+    sq.nkeys[t]--;
+    for (; i < sq.nkeys[t]; i++) {
+        sq.keys[t][i] = sq.keys[t][i + 1];
+        sq.key_from[t][i] = sq.key_from[t][i + 1];
+    }
+    int poly = pv.nv[t] > 1, mode = (PAT(cur_pat)->kit[t][P_AMOD] * 6) >> 7;
+    if ((mode || poly) && sq.arp_hold[t]) return;
     int j = 0;
-    for (int i = 0; i < sq.nkeys[t]; i++) if (sq.keys[t][i] != note) sq.keys[t][j++] = sq.keys[t][i];
-    sq.nkeys[t] = (uint8_t)j;
-    int mode = (PAT(cur_pat)->kit[t][P_AMOD] * 6) >> 7;
-    if (mode && sq.arp_hold[t]) return;            /* HOLD: the arp keeps the note */
-    j = 0;
-    for (int i = 0; i < sq.nheld[t]; i++) if (sq.held[t][i] != note) sq.held[t][j++] = sq.held[t][i];
+    for (int k = 0; k < sq.nheld[t]; k++) if (sq.held[t][k] != note) sq.held[t][j++] = sq.held[t][k];
     sq.nheld[t] = (uint8_t)j;
+    if (poly) { poly_release(t, 0); return; }
     if (mode) return;
     if (j && trk[t].note == note) {
         voice_on(t, sq.held[t][j - 1], 100, 1);      /* back to the last key still held */
@@ -1147,6 +1162,8 @@ static void live_off_t(int t, int note)
     }
     if (!j || trk[t].note == note) voice_off(t);
 }
+static void live_on_t(int t, int note, int vel) { live_on_from(t, note, vel, KEY_PANEL); }
+static void live_off_t(int t, int note) { live_off_from(t, note, KEY_PANEL); }
 static void live_on(int note, int vel) { live_on_t(sq.ktrk, note, vel); }   /* (the panel's keys: the track in view) */
 static void live_off(int note) { live_off_t(sq.ktrk, note); }
 
@@ -1156,9 +1173,46 @@ static void live_off(int note) { live_off_t(sq.ktrk, note); }
 static void arp_hold_set(int t, int on)
 {
     t = pv.lead[t];                    /* (a POLY voice's: its lead's, whose chord latches) */
+    if (!on) sq.pedal[t] = 0;
     sq.arp_hold[t] = (uint8_t)(on != 0);
     if (!on) { m_cpy(sq.held[t], sq.keys[t], sq.nkeys[t]); sq.nheld[t] = sq.nkeys[t]; }
     if (!on && pv.nv[t] > 1) poly_release(t, 0);
+}
+
+/* Retire keys and sustain from an input that can no longer send its
+ * releases. A key held on the other input or the panel stays down. */
+static void release_inputs(int t, int from)
+{
+    if (sq.pedal[t] & from) {
+        sq.pedal[t] &= (uint8_t)~from;
+        if (!sq.pedal[t]) arp_hold_set(t, 0);
+    }
+    for (int k = sq.nkeys[t] - 1; k >= 0; k--)
+        if (sq.key_from[t][k] & from) live_off_from(t, sq.keys[t][k], from);
+}
+
+static void midi_disconnect(int from)
+{
+    poly_sync();
+    for (int t = 0; t < M2K_TRACKS; t++)
+        if (pv.lead[t] == t) release_inputs(t, from | (from << KEY_FOLLOW_SHIFT));
+}
+
+static void midi_panic(int t, int hard)
+{
+    sq.nkeys[t] = sq.nheld[t] = sq.arp_hold[t] = sq.pedal[t] = 0;
+    for (int v = t; v < t + pv.nv[t]; v++) {
+        pv.key[v] = 0xFF;
+        sq.rt_left[v] = 0;
+        voice_off(v);
+        if (!hard) continue;  /* All Notes Off lets the envelope release. */
+        trk_t *a = &trk[v];
+        a->sounding = a->astage = a->amp_on = a->amp_ok = 0;
+        a->aenv = a->aph = a->amp0 = a->amp1 = 0;
+        a->fstage = a->fenv = a->dip = a->xf = 0;
+        m_set(&mm_mix[v], 0, sizeof mm_mix[v]);
+        dl_stop(v);
+    }
 }
 
 /* the Monomachine's CC map (its MIDI implementation, as the gearmulator emulator encodes it): a channel per track,
@@ -1211,16 +1265,33 @@ void m2k_midi_from(int src, int status, int d1, int d2)
             if (thru) mx_out(1, 0xFC, 0, 0);         /* passed on, as its start and pulses */
         } else if (status == 0xF2 && !sq.playing) {
             uint32_t pos = (uint32_t)((d1 & 127) | (d2 & 127) << 7);   /* in steps from the song's start */
+            seq_reset();
             sq.step = (uint8_t)(pos % (uint32_t)seq_len());
             sq.n1x = pos;
+            for (int i = 0; i < M2K_TRACKS; i++) {
+                int c = spd_of(i);
+                uint32_t k = pos * SPD_DEN[c] / SPD_NUM[c];
+                /* fire_step itself counts a 1x track's independent wrap. */
+                if (c == 4 && track_own(i) && k) k--;
+                sq.loops[i] = (uint16_t)(k / (uint32_t)tlen_of(i));
+            }
         }
         return;
     }
     if (!(notes_from() & from)) return;   /* notes, CCs and mutes only from NOTE IN's */
+    /* Channels outside the track map follow the selection. Their releases
+     * will go elsewhere after a track change, unlike a fixed channel's. */
+    const int source = r < M2K_TRACKS ? from : from << KEY_FOLLOW_SHIFT;
     poly_sync();
     t = pv.lead[t];                    /* (a POLY voice's channel plays and turns its lead) */
     if (cmd == 0xB0) {
-        if (d1 == 64) { arp_hold_set(t, d2 >= 64); return; }   /* a sustain pedal holds its channel's track's arp */
+        if (d1 == 120 || d1 == 123) { midi_panic(t, d1 == 120); return; }
+        if (d1 == 64) {
+            if (d2 >= 64) sq.pedal[t] |= (uint8_t)source;
+            else sq.pedal[t] &= (uint8_t)~source;
+            arp_hold_set(t, sq.pedal[t]);
+            return;
+        }
         if (d1 == 3) { mute_to(t, d2 != 0); return; }   /* (with BAR, while playing: at the next bar) */
         int prm = mm_cc_param(d1);
         if (prm < 0) return;
@@ -1230,17 +1301,8 @@ void m2k_midi_from(int src, int status, int d1, int d2)
         trk[t].eff[prm] = (uint8_t)v;
         return;
     }
-    if (cmd == 0x90 && d2) {
-        ready_go();
-        if (t == sq.ktrk || (PAT(cur_pat)->kit[t][P_AMOD] * 6) >> 7 || pv.nv[t] > 1) { live_on_t(t, d1, d2); return; }   /* (its arp, POLY) */
-        m_cpy(trk[t].eff, PAT(cur_pat)->kit[t], P_COUNT);
-        voice_on(t, d1, 100, 0);                    /* any velocity alike, as the Monomachine's (no accent) */
-        mx_note_off(t);                             /* (the gate the player's now: a step's note out ends) */
-        trk[t].gate_left = -1;
-    } else if (cmd == 0x80 || cmd == 0x90) {
-        if (t == sq.ktrk || (PAT(cur_pat)->kit[t][P_AMOD] * 6) >> 7 || sq.nkeys[t] || pv.nv[t] > 1) { live_off_t(t, d1); return; }
-        if (trk[t].note == d1) voice_off(t);
-    }
+    if (cmd == 0x90 && d2) live_on_from(t, d1, d2, source);
+    else if (cmd == 0x80 || cmd == 0x90) live_off_from(t, d1, source);
 }
 
 void m2k_midi(int status, int d1, int d2) { m2k_midi_from(M2K_USB, status, d1, d2); }
@@ -1464,7 +1526,26 @@ void m2k_setting(int i, int v)
         if (store_.set[i] == v && store_.set[S_CLIP_TAG] == CLIP_TAG) return;
         store_.set[S_CLIP_TAG] = CLIP_TAG;
     } else if (store_.set[i] == (uint8_t)CLAMP(v, 0, 127)) return;
+    int old_notes = notes_from(), old_ch = midi_ch();
     store_.set[i] = (uint8_t)CLAMP(v, 0, 127);
+    if (i == S_SYNI && !clk_from()) {
+        /* No more external pulses can arrive. Keep the current position
+         * and the remaining time to the next step (including swing). */
+        if (mx.ext) {
+            if (mx.arm) sq.ctr = mx.arm_ctr;
+            mx.ext = mx.arm = 0;
+            mx.out_n = (uint8_t)(mx.pulses % 6u);
+            uint32_t elapsed = mx.now - mx.last;
+            mx.out_ctr = mx.pulses && elapsed <= (mx.per_q8 >> 8) ? (int32_t)(mx.per_q8 - (elapsed << 8)) : 0;
+        }
+        mx.per_q8 = 0;
+        mx.last = mx.now - M2K_SR;
+        seq_tempo();
+    }
+    int drop = old_ch != midi_ch() ? 3 : old_notes & ~notes_from();
+    if (drop) midi_disconnect(drop);
+    if (i == S_NOTO && !set_on(S_NOTO))
+        for (int t = 0; t < M2K_TRACKS; t++) mx_note_off(t);
     set_at = mx.now;                              /* saved 3 s after the last change (m2k_proj.c) */
     set_wait = 1;
 }

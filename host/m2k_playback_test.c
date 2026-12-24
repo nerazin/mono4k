@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Compile with PLAYBACK_REF and the v0.2.0 headers to reproduce the
  * reference hashes. Use 16 frames per call there and 16..128 here.
+ * The current hashes use 0.3.4 with T3 selected (so the injected T3
+ * key owns its gate) and MIDI emitted for each arp and ratchet hit.
+ * They also match a run at 16 frames per call with T3 unselected.
  * Each sequence of edits is independent of the engine's random source. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,9 +100,14 @@ int main(int argc, char **argv)
         if (s == 63 || s == 2047) {
             printf("  %d scenes, %u stereo frames, %u MIDI messages, hashes %08x %08x\n",
                    s + 1, frames, events, audio, midi);
+#ifdef PLAYBACK_REF
             if (s == 63 ? audio != 0x9ee77062u || midi != 0xe024ace2u
                         : audio != 0x31e548ceu || midi != 0x3cdc7827u) {
-                fprintf(stderr, "playback diverged from 0.2.0 after %d scenes\n", s + 1);
+#else
+            if (s == 63 ? audio != 0x9ee77062u || midi != 0x6735b4d6u
+                        : audio != 0xe2e4c8f4u || midi != 0x2cf91af9u) {
+#endif
+                fprintf(stderr, "playback diverged after %d scenes\n", s + 1);
                 return 1;
             }
         }

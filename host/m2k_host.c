@@ -5442,8 +5442,8 @@ static int selftest(void)
         CHECK(!bad && poly_is(0, 5, 20) && poly_is(1, 8, 12) && poly_is(2, 10, 10) && x2,
               "lengths: off 1x (3/4x on 6, 1/2x on 5, 2x on 3) and 1x on 5, each loop's first where its speed and length put it");
     }
-    /* with swing, a track off 1x on a length of its own swings on its own steps (T2 at 1/2x on 5: a loop three long steps
-     * and two short), met by the pattern's only where both have run as long: each loop's first in the block its own
+    /* with swing, a track off 1x on a length of its own swings on its own steps (T2 at 1/2x on 5: two swung pairs
+     * and a straight step), met by the pattern's only where both have run as long: each loop's first in the block its own
      * steps add up to */
     {
         m2k_init(41);
@@ -5458,7 +5458,7 @@ static int selftest(void)
         for (int b = 0; n < 10; b++) {
             int m = sblk();
             if (!b) { E = step_len(0) * 2; O = step_len(1) * 2; }
-            if (m & 2) { int64_t T = n * (3 * E + 2 * O); bad += b != (n ? (int)((T + 4095) / 4096) - 1 : 0); n++; }
+            if (m & 2) { int64_t T = n * (2 * (E + O) + (E + O) / 2); bad += b != (n ? (int)((T + 4095) / 4096) - 1 : 0); n++; }
         }
         seq_play(0);
         CHECK(!bad && E != O, "lengths: with swing, a track off 1x on its own length swings on its own steps (1/2x on 5), each loop on time");
@@ -6596,8 +6596,8 @@ static int selftest(void)
         CHECK(g4 > 0 && g0 > 8 * g4, "sequencer: a GATE lock is its step's gate (127: eight steps), the kit's on the next trig");
     }
     /* NOTES OUT: a note's end goes out on the channel its start did (CHAN turned meanwhile); a note played over a
-     * step's (MIDI in on its track, the keys) ends the step's as it starts; so does a MIDI note-off of the step's
-     * note, and STOP: none left hanging, none waiting for the next trig */
+     * step's (MIDI in on its track, the keys) ends the step's as it starts; a stray MIDI release leaves the step's own
+     * gate in charge, and STOP ends it: none left hanging, none waiting for the next trig */
     {
         int hung = 0;
         for (int c = 0; c < 5; c++) {
@@ -6618,13 +6618,13 @@ static int selftest(void)
                 hung += mo_bal[1][50] != 0;               /* the step's ended with it */
                 if (c == 1) m2k_midi(0x81, 64, 0); else live_off(64);
             }
-            if (c == 3) m2k_midi(0x81, 50, 0);           /* its own note let go by MIDI in */
+            if (c == 3) { m2k_midi(0x81, 50, 0); hung += !trk[1].gate; }
             if (c == 4) seq_play(0);
             for (int i = 0; i < 8 * 5512 / M2K_SUB; i++) sblk();    /* past the gate, before the next bar */
             mo_drain();
             hung += mo_hung();
         }
-        CHECK(!hung, "NOTES OUT: a note ends on its own channel (CHAN turned), as a note is played over it (MIDI in, keys), let go by MIDI, at STOP");
+        CHECK(!hung, "NOTES OUT: a note ends on its own channel (CHAN turned), as a note is played over it (MIDI in, keys), at gate end or STOP");
     }
     /* a ratchet's hits stop with STOP and in a track muted; a start keeps nothing of the last play (a step recorded
      * ahead, a fill, a jump queued, PRE) */
