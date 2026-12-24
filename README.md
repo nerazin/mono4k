@@ -8,7 +8,7 @@ match, which still use MONO2K's models and where the surrounding signal path dif
 
 [**Download the latest FM-1 release**](https://github.com/nerazin/mono4k/releases/latest)
 
-## Unreleased fixes
+## 0.3.5 · Safer saves, MIDI and sequencer fixes
 
 **Back up before changing firmware.** The FM-1 now alternates between two 128 KiB
 slots in `0xA0000`–`0xDFFFF`. Other firmware may use this space for projects or
@@ -23,8 +23,9 @@ downgrading and restore it on the older build if needed.
 - Browser saves have room for 64 fully populated patterns per project. A
   packing error leaves the previous browser save intact.
 - MIDI recording works on every mapped track. Note releases follow their
-  input, CC 123 releases notes and CC 120 silences the track. Notes out
-  includes ratchets and arpeggios. Arpeggio pitches stop at MIDI note 127.
+  input. CC 123 releases notes and CC 120 silences the track. Shared reverb
+  can ring out. MIDI output includes ratchets and arpeggios. Arpeggio
+  pitches stop at MIDI note 127.
 - Swing leaves the last step of an odd-length loop straight. Turning SYIN
   off resumes the internal clock in place. Song Position restores the loop
   counts used by trig conditions.

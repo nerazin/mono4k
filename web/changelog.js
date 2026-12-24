@@ -7,6 +7,18 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-24", title: "MONO4K 0.3.5 for the FM-1",
+    items: [
+      ["patterns", "The FM-1 keeps the previous save while it verifies the next one. After an interrupted save or USB restore, it opens the newest complete copy."],
+      ["patterns", "Back up before changing firmware. The second save slot uses space other firmware may use for samples or projects. Export a fresh .m2ks before downgrading, as 0.3.4 may open an older copy."],
+      ["sequencer", "Odd-length loops keep their tempo with swing. Turning SYIN off continues from the current step. Song Position restores the loop counts for conditional trigs."],
+      ["workflow", "Record MIDI on any mapped track. Ratchets and arpeggios send notes over MIDI. Arpeggio pitches stop at 127."],
+      ["fixes", "Stray releases leave sequenced notes playing. Changing inputs releases their held keys. CC 123 releases notes and CC 120 silences the track."],
+      ["fixes", "LOCKS FULL leaves every selected step unchanged when an edit needs more locks than are available."],
+      ["web", "Browser projects can hold 64 fully populated patterns. The chorus preview works in MM. The Patch Editor follows CHAN, releases keys on the original output and updates LFO speeds when MULT changes."],
+    ],
+  },
+  {
     date: "2026-12-24", title: "MONO4K 0.3.4 for the FM-1",
     items: [
       ["sound", "MM is the new default on first use and after upgrading. Existing patterns can sound different. MM clips at the amp, after the track and its echoes, and after each track enters the mix."],
