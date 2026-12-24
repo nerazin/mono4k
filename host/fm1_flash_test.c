@@ -153,8 +153,7 @@ static void irq_restore(uint32_t f) { (void)f; }
 /* ---- the platform, as m2k_link.c, ota.c and the loader use it (firmware/fm1/src/platform.c, loader/loader.c) */
 #define APP_NAME "MONO4K"
 #define APP_VER "0.0"
-#define BANK_AT 0x000C0000u
-#define BANK_LEN 0x00020000u
+#include "../firmware/fm1/m2k_bank.h"
 #define FELUCCA_ID "FM-1_980"
 #define FELUCCA_OTA_DRYRUN 0
 static uint8_t flash_ok;

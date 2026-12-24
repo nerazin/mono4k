@@ -201,6 +201,7 @@ int m2k_proj_export(int slot);                      /* a project as a file, into
 int m2k_proj_import(int slot, int len);             /* a project file from the buffer into a slot */
 /* the FM-1 keeps the store in its flash, not in a buffer: the platform's stream, written and read front to back from
  * offset 0 (m2k_store_pack and m2k_store_unpack use it in place of the buffer when M2K_FW is set) */
+int m2k_store_check(int len);                      /* validate a staged FM-1 store without changing the live project */
 int m2k_fw_store_put(uint32_t off, const uint8_t *p, uint32_t n);   /* 0: written */
 int m2k_fw_store_get(uint32_t off, uint8_t *p, uint32_t n);         /* 0: read */
 void m2k_project(int slot, int save);               /* load (0) or save (1) a project */

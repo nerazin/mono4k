@@ -1132,7 +1132,7 @@ int m2k_store_pack_as(int patterns, int projects)
     return store_pack_nk(patterns, projects);
 }
 
-int m2k_store_unpack(int len)
+static int store_read(int len, int check_only)
 {
     uint8_t o[10], set[S_COUNT];
     uint32_t n = (uint32_t)len;
@@ -1149,6 +1149,7 @@ int m2k_store_unpack(int len)
     uint32_t body = st_at;
     for (int i = 0; i <= nk; i++) if (!img_check(n, np, i <= M2K_PROJECTS)) return 0;
     if (ver >= 3 && !snd_check(n)) return 0;
+    if (check_only) return 1;
     st_at = body;
     /* then taken whole. (A read failing now is the flash's: the factory, rather than half of each) */
     undo_forget();
@@ -1243,7 +1244,10 @@ int m2k_store_unpack(int len)
     return 1;
 }
 
-#ifndef M2K_FW
+int m2k_store_unpack(int len) { return store_read(len, 0); }
+#ifdef M2K_FW
+int m2k_store_check(int len) { return store_read(len, 1); }
+#else
 /* a project as a file: its saved image */
 int m2k_proj_export(int slot)
 {

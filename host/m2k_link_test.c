@@ -11,6 +11,7 @@
  * WEB_STORE: a store the browser wrote for the FM-1 (build/host/m2k_host --web-store PATH), written through the link;
  * FM1_STORE_OUT: the store read out of the FM-1, for the browser to read (m2k_host --fm1-store PATH). */
 #include <stdio.h>
+#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,8 +26,7 @@
 /* ---- the platform, as m2k_link.c uses it */
 #define APP_NAME "MONO4K"
 #define APP_VER "0.0"
-#define BANK_AT 0x000C0000u
-#define BANK_LEN 0x00020000u
+#include "../firmware/fm1/m2k_bank.h"
 #define FELUCCA_ID "FM-1_980"
 static uint8_t flash[0x100000];
 static int flash_faults, flash_fail_at = -1, flash_writes, flash_erases;
@@ -56,11 +56,17 @@ static void store_audio(void)
 {
     if (timing) for (int i = 0; i < 3 && queued < 6; i++, queued++) tail_block();
 }
+/* Lose power part-way through an operation, or immediately after it.
+ * longjmp skips error recovery and every remaining instruction of the save. */
+static jmp_buf power;
+static int cut_after, partial, damage;
 static int fl_erase4k(uint32_t off, uint32_t *took)
 {
     *took = 0;
     if (off & 0xFFFu || off + 4096u > sizeof flash) return -1;
-    memset(flash + off, 0xFF, 4096);
+    int cut = cut_after && !--cut_after;
+    memset(flash + off, 0xFF, cut && partial ? 2048 : 4096);
+    if (cut) longjmp(power, 1);
     flash_erases++;
     dma_half();
     return 0;
@@ -68,11 +74,18 @@ static int fl_erase4k(uint32_t off, uint32_t *took)
 static int fl_write(uint32_t off, const uint8_t *p, uint32_t n)
 {
     if (off + n > sizeof flash || flash_writes++ == flash_fail_at) return -1;
+    int cut = cut_after && !--cut_after;
+    if (cut && partial) n /= 2;
     for (uint32_t j = 0; j < n; j += 256) dma_half();
     for (uint32_t i = 0; i < n; i++) {
         if (flash[off + i] != 0xFF) flash_faults++;
         flash[off + i] &= p[i];
     }
+    /* A program nominally succeeds but a bit in the payload or the
+     * final generation word is bad. Only reading it back can catch it. */
+    if (damage == 1 && n == 256 && off == BANK_AT) flash[off + 16] ^= 1;
+    if (damage == 2 && n == 16 && off == BANK_AT) flash[off + 12] ^= 1;
+    if (cut) longjmp(power, 1);
     return 0;
 }
 static int st_read(uint32_t off, void *dst, uint32_t n)
@@ -104,6 +117,12 @@ static void ota_commit(const uint8_t *parm) { (void)parm; }
 #include "../firmware/fm1/src/ota.c"
 
 #include "../firmware/fm1/m2k_link.c"
+
+static void erase_flash(void)
+{
+    memset(flash, 0xFF, sizeof flash);
+    store_load();  /* a different instrument also starts with no active slot */
+}
 
 /* ---- the editor's side */
 static uint8_t ans[512];
@@ -193,7 +212,7 @@ static int marked(const char *pn, const char *sn)
 {
     return !strcmp(PAT(0)->name, pn) && !strcmp(snd[5].name, sn) && snd_root[5] == name_root(sn);
 }
-static int stored(void) { uint32_t h[4]; return !st_read(BANK_AT, h, 16) && h[0] == STORE_MAGIC && store_load(); }
+static int stored(void) { return store_load(); }
 
 /* the pattern cache (the FM-1 keeps two of its 64 patterns unpacked, the rest packed in the working image) */
 static int trigs_of(int i)
@@ -231,7 +250,7 @@ static uint32_t bank_hash(void)                   /* every pattern packed, and t
 static void cache_tests(void)
 {
     static int16_t buf[256];
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(3);
     printf("     bank hash %08x\n", bank_hash());
     int names = !strcmp(PAT(0)->name, "CIRCUIT") && !strcmp(PAT(3)->name, "LANTERN");
@@ -284,7 +303,7 @@ static void cache_tests(void)
     int rd = read_store(&nf);
     static uint8_t big[BANK_LEN];
     memcpy(big, rx, nf);
-    memset(flash, 0xFF, sizeof flash);            /* another FM-1 */
+    erase_flash();            /* another FM-1 */
     m2k_init(6);
     int wr = write_store(big, nf, crc32(big, nf), ~0u) == LK_OK;
     for (int i = 16; i <= last; i++) wr &= trigs_of(i) == 6 * 64;
@@ -316,7 +335,7 @@ static void writeback_tests(void)
     static int16_t buf[256];
     int lost = 0, unsaved = 0;
     for (int e = 0; e < 384; e += 32) {          /* the image filled to a different point each run */
-        memset(flash, 0xFF, sizeof flash);
+        erase_flash();
         m2k_init(3);
         for (int i = 16; i < 30; i++) { m2k_pattern(i); fill(i, i); }
         m2k_pattern(40);
@@ -344,7 +363,7 @@ static void writeback_tests(void)
     check(!lost && !unsaved, "the cache: patterns edited one after the other, PROJECT SAVED and a boot: every edit kept");
 
     /* a store whose working image leaves no room (a browser's, near the FM-1's room): A01 grows past it */
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(3);
     int fi = 16;
     for (; fi < M2K_PATTERNS; fi++) {
@@ -385,7 +404,7 @@ static void writeback_tests(void)
 /* a store the core refuses (its CRC right, an image's length wrong): the FM-1 keeps what it had, in the flash too */
 static void refused_tests(void)
 {
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(1);
     mark("MYWORK", "MYSND");
     uint32_t na = 0;
@@ -402,7 +421,7 @@ static void refused_tests(void)
  * ~50 ms): nothing erased, the transfer kept, going on once it stands; one that stalls meanwhile is written back then */
 static void playing_tests(void)
 {
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(1);
     mark("PLAYA", "SNDPA");
     uint32_t na = 0;
@@ -440,7 +459,7 @@ static void playing_tests(void)
     fm1_ms += 5000;
     lk_service();                                /* stalled: ended, its save waiting */
     uint32_t h[4];
-    int waits = ok && !lk_open && save_due && flash_erases == e0 && !st_read(BANK_AT, h, 16) && h[0] != STORE_MAGIC;
+    int waits = ok && !lk_open && save_due && flash_erases == e0 && store_header(st_live, h);
     sq.playing = 0;
     if (save_due && !m2k_playing() && !lk_open) { store_save(); save_due = 0; }   /* the glue's loop (m2k_fm1.c) */
     check(waits && stored() && marked("PLAYC", "SNDPC"), "a write that stalls while it plays: the FM-1's state written back once it stands");
@@ -449,12 +468,16 @@ static void playing_tests(void)
 /* a save rewrites only what changed: one the flash holds already writes nothing, a knob turned the sectors it moved */
 static void save_tests(void)
 {
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(1);
     store_save();
     int e0 = flash_erases, w0 = flash_writes;
     store_save();
     int same = flash_erases == e0 && flash_writes == w0;
+    /* The other slot must first get a full store. Subsequent edits
+     * only erase sectors that differ from that slot's previous save. */
+    m2k_pattern(2);
+    store_save();
     m2k_pattern(3);
     PAT(3)->kit[2][P_PAN] ^= 1;                  /* a knob, a detent: the store as long as it was */
     int pan = PAT(3)->kit[2][P_PAN];
@@ -470,7 +493,7 @@ static void save_tests(void)
 
 static void clip_store_test(void)
 {
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(42);
     ui.splash_end = 0;
     store_save();
@@ -508,7 +531,7 @@ static void stop_save_test(void)
     uint32_t ref = 0;
     int blocks = 0;
     for (int run = 0; run < 2; run++) {
-        memset(flash, 0xFF, sizeof flash);
+        erase_flash();
         m2k_init(42);
         m2k_frame(10);
         m2k_frame(3010);
@@ -544,7 +567,7 @@ static void stop_save_test(void)
 static void setting_tests(void)
 {
     static int16_t buf[256];
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(1);
     store_save();
     m2k_dirty();
@@ -585,21 +608,21 @@ static void fuzz_tests(void)
     static uint8_t good[BANK_LEN];
     static int16_t buf[256];
     uint32_t r = 777;
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(1);
     for (int i = 16; i < 20; i++) { m2k_pattern(i); fill(i, i); }
     store_save();
     uint32_t h[4];
-    st_read(BANK_AT, h, 16);
+    st_read(st_live, h, 16);
     uint32_t n = h[1];
-    memcpy(good, flash + BANK_AT + STORE_HDR, n);
+    memcpy(good, flash + st_live + STORE_HDR, n);
     int loaded = 0;
     for (int it = 0; it < 120; it++) {
-        memcpy(flash + BANK_AT + STORE_HDR, good, n);
+        memcpy(flash + st_live + STORE_HDR, good, n);
         uint32_t len = n;
         for (int k = 0, f = 1 + (int)((r = r * 1664525u + 1013904223u) >> 8) % 8; k < f; k++) {
             r = r * 1664525u + 1013904223u;
-            flash[BANK_AT + STORE_HDR + (r >> 8) % n] ^= (uint8_t)(1u << (r & 7u));
+            flash[st_live + STORE_HDR + (r >> 8) % n] ^= (uint8_t)(1u << (r & 7u));
         }
         r = r * 1664525u + 1013904223u;
         if ((r >> 8) % 4 == 0) len = (r >> 12) % n;
@@ -641,10 +664,101 @@ static void wave_room(void)
     check(mm_wave != MM_SINE && !memcmp(mm_wave, MM_SINE, sizeof MM_SINE), "refill at initialization");
 }
 
+static uint8_t before_cut[BANK_LEN], incoming[SLOT_LEN];
+static uint32_t incoming_n;
+
+/* Reboot after every erase and page program of an autosave or USB restore.
+ * Compare the complete prior or next payload, including sounds and settings. */
+static int cut_once(int restore, int nth)
+{
+    memcpy(flash + BANK_AT, before_cut, BANK_LEN);
+    m2k_init(42);
+    if (!store_load() || !marked("PREV", "SOUND1")) return -1;
+    uint32_t old = st_live;
+    int interrupted = 1;
+    if (!setjmp(power)) {
+        cut_after = nth;
+        if (restore) write_store(incoming, incoming_n, crc32(incoming, incoming_n), ~0u);
+        else {
+            store_.set[S_CLIP_TAG] = CLIP_TAG;
+            store_.set[S_CLIP] = enc(CLIP_SOFT, 3);
+            store_save();
+        }
+        interrupted = 0;
+    }
+    cut_after = 0;
+    lk_open = lk_pending = lk_done = save_due = st_dry = 0;
+    sec_at = -1;
+    m2k_init(1);
+    if (!store_load() || memcmp(flash + old, before_cut + (old - BANK_AT), SLOT_LEN)) return -1;
+    if (st_live == old) return interrupted ? 1 : -1;
+    if (restore) {
+        if (!marked("NEXT", "SOUND2") || memcmp(flash + st_live + STORE_HDR, incoming, incoming_n)) return -1;
+    } else if (!marked("PREV", "SOUND1") || store_.set[S_CLIP] != enc(CLIP_SOFT, 3)) return -1;
+    return interrupted;
+}
+
+static void power_tests(void)
+{
+    erase_flash();
+    m2k_init(1);
+    mark("NEXT", "SOUND2");
+    check(read_store(&incoming_n) && incoming_n < SLOT_LEN, "prepare a USB restore");
+    memcpy(incoming, rx, incoming_n);
+    flash_faults = 0;
+    for (int legacy = 0; legacy <= 1; legacy++) {
+        erase_flash();
+        m2k_init(1);
+        if (!legacy) { mark("OLDER", "OLD"); store_save(); }
+        mark("PREV", "SOUND1");
+        store_save();
+        if (legacy) wr32(flash + SLOT_ORIG + 12, 0);
+        memcpy(before_cut, flash + BANK_AT, BANK_LEN);
+        for (int restore = 0; restore < 2; restore++) {
+            int ok = 1, total = 0;
+            for (partial = 0; partial <= 1; partial++) {
+                int rc = 1;
+                for (int i = 1; rc > 0 && i < 1000; i++) {
+                    rc = cut_once(restore, i);
+                    total += rc > 0;
+                }
+                ok &= rc == 0;
+            }
+            printf("     %s %s: %d power cuts\n", legacy ? "legacy" : "rotating", restore ? "restore" : "autosave", total);
+            check(ok && total >= 36 && !flash_faults, "only complete stores boot after interrupted erase, payload or header");
+        }
+    }
+    /* Force rollover, then damage the newer slot. */
+    erase_flash();
+    mark("NEXT", "SOUND2");
+    store_save();
+    wr32(flash + st_live + 12, 0x0000FFFFu);
+    check(store_load() && st_gen == 65535, "generation before wrap");
+    mark("WRAP", "NEXT");
+    store_save();
+    check(store_load() && !st_gen && marked("WRAP", "NEXT"), "generation wraps to zero");
+    flash[st_live + STORE_HDR + 10] ^= 1;
+    check(store_load() && marked("NEXT", "SOUND2"), "a corrupt latest payload falls back to the previous slot");
+
+    for (int fault = 1; fault <= 2; fault++) {
+        erase_flash();
+        m2k_init(1);
+        mark("PREV", "SOUND1");
+        store_save();
+        damage = fault;
+        int status = write_store(incoming, incoming_n, crc32(incoming, incoming_n), ~0u);
+        damage = 0;
+        int kept = status == LK_FLASH && marked("PREV", "SOUND1") && req(LK_END, 0, 0) == LK_IDLE;
+        m2k_init(2);
+        check(kept && store_load() && marked("PREV", "SOUND1") && st_live == SLOT_ORIG,
+              fault == 1 ? "payload readback catches a silent flash error" : "a damaged generation cannot commit");
+    }
+}
+
 int main(int argc, char **argv)
 {
     wave_room();
-    memset(flash, 0xFF, sizeof flash);
+    erase_flash();
     m2k_init(1);
     check(!store_load(), "an erased flash holds no store: the factory's bank stays");
 
@@ -662,7 +776,7 @@ int main(int argc, char **argv)
     check(wire_max <= 3 * 64, "a reply fits the platform's SysEx queue (64 USB-MIDI packets) without waiting");
     static uint8_t a[BANK_LEN];
     memcpy(a, rx, na);
-    check(!memcmp(a, flash + BANK_AT + STORE_HDR, na), "what was read is what the flash holds");
+    check(!memcmp(a, flash + st_live + STORE_HDR, na), "what was read is what the flash holds");
     if (argc > 2) {
         FILE *f = fopen(argv[2], "wb");
         if (f) { fwrite(a, 1, na, f); fclose(f); }
@@ -676,6 +790,14 @@ int main(int argc, char **argv)
     check(st == LK_OK && marked("LINKA", "SNDA"), "a store written: the core reads it, the patterns and the sounds (their notes too)");
     check(stored() && marked("LINKA", "SNDA"), "and it is the FM-1's store from then on");
     check(flash_faults == 0, "no byte programmed without its erase");
+    int writes = flash_writes;
+    fm1_ms += 8000;
+    int retry = req(LK_END, 0, 0);
+    fm1_ms += 8000;
+    check(retry == LK_OK && req(LK_END, 0, 0) == LK_OK && flash_writes == writes && marked("LINKA", "SNDA"),
+          "lost END response: both browser retries acknowledge the same commit without writing again");
+    fm1_ms += 8000;
+    check(req(LK_END, 0, 0) == LK_IDLE, "a stale END receives no acknowledgement");
 
     mark("LINKC", "SNDC");
     check(write_store(a, na, crc32(a, na) ^ 1u, ~0u) == LK_CRC && marked("LINKC", "SNDC"),
@@ -701,7 +823,7 @@ int main(int argc, char **argv)
     sq.playing = 0;
 
     check(req(LK_END, 0, 0) == LK_IDLE && req(LK_WRITE, q, 12) == LK_IDLE, "an END or a chunk with no write begun: refused");
-    wr32(q, BANK_LEN); wr32(q + 4, 0);
+    wr32(q, SLOT_LEN); wr32(q + 4, 0);
     check(req(LK_BEGIN, q, 8) == LK_BIG, "a store larger than the region: refused");
     check(req(0x30, 0, 0) == LK_BAD, "an unknown request: answered, refused");
 
@@ -729,6 +851,7 @@ int main(int argc, char **argv)
     setting_tests();
     demo_tests();
     fuzz_tests();
+    power_tests();
 
     uint8_t pk[10] = {0, 1, 2, 0x7F, 0x80, 0xFF, 0x55, 0xAA, 0x01, 0xFE}, pw[16];
     uint32_t pn = ota_pack7(pk, 10, pw);

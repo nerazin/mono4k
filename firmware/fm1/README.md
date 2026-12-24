@@ -62,20 +62,26 @@ long multiplies near loads are checked on the linked program, including the asse
 - MIDI in: USB-MIDI and the TRS jack, into `m2k_midi_from`: one ring, the jack's messages on cable 1 (`MIDI_TRS`,
   usb.c; USB's forced to cable 0), so GLO > MIDI's SYIN and GLO > IN's NOTE take each from either or both, and THRU
   sends the jack's out over USB.
-- The store: a stream (`m2k_fw_store_put` / `_get`) into the last 128 KiB of the data area, `0xC0000`..`0xE0000`,
-  a 4 KiB sector at a time, its header (magic, length, CRC-32) last, so a save cut short reads as none. SAVE marks it;
-  it is written when the sequencer stands. The main loop can refill the audio queue at each 4 KiB
+- The store uses two 128 KiB slots starting at `0xA0000` and `0xC0000`, ending just below the OTA area
+  at `0xE0000`. The latter slot also accepts the 0.3.4 header. On boot the newer slot is checked first,
+  with the previous one as fallback. A save writes the inactive slot in 4 KiB sectors, reads it back
+  and checks its CRC-32. The final 16-byte header contains the magic, length, CRC-32 and a 16-bit
+  generation with its complement. An unchanged save skips the write. SAVE queues the write until
+  the sequencer stops. The main loop can refill the audio queue at each 4 KiB
   boundary during the CRC pass and between sector comparisons, erases and 256-byte programs.
   Each refill runs after the flash driver has restored memory access and interrupts. Panel and MIDI
   input wait until the save finishes so the image stays consistent. The flash chip can still interrupt
-  sound for the duration of a sector erase (about 50 ms). That region is part of the
-  area Felucca keeps its projects and samples in: a save of MONO2K's overwrites whatever another firmware kept there.
+  sound for the duration of a sector erase (about 50 ms). Back up other firmware's data first.
+  Both slots overlap space Felucca can use for projects and samples. Before downgrading, export
+  a current store. Older builds see only the slot at `0xC0000`.
 - The link (`m2k_link.c`, with the store): the site's Patch Editor reads the store and writes one back over USB-MIDI
   SysEx, `F0 7D 'M' '2' 'K' cmd pack7(body) F7`, a request at a time, each answered with a status first: HELLO (the
   link's version, the counts, the name), INFO (saved first: the store's length and CRC-32), READ (128 bytes a reply),
-  BEGIN / WRITE (256 bytes a request, into the store's place) / END (the header once the length and CRC agree, then
-  the core reads it as at boot). A write refused, cut or stalled (4 s) writes the FM-1's own state back. Only while
-  the sequencer stands. `host/m2k_link_test.c` runs it on a flash in memory, with the browser's store for the FM-1
+  BEGIN / WRITE (256 bytes a request, into the inactive slot) / END (check the length, CRC and store layout,
+  write the header, then load). Repeating a successful END within 20 seconds, with no intervening command,
+  returns the same success. An unfinished write times out after four seconds. Transfers require stopped
+  playback. `host/m2k_link_test.c` simulates power loss during erases, page writes and header writes.
+  It runs the link on a flash in memory, with the browser's store for the FM-1
   and the FM-1's read back in the browser (`tools/check.sh`).
 - The update entry, the USB rescue (hold OCT− at power-on) and the boot guard (two failed boots: the rescue) are the
   platform's: an installer reaches the FM-1 whatever the app does.

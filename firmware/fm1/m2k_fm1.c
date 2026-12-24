@@ -12,10 +12,7 @@
 #ifndef APP_VER
 #define APP_VER "0.0"
 #endif
-/* the store's region: the last 128 KiB of the family's data area before the update's staging (0x93000..0xE0000;
- * Felucca's projects and samples live in that area too) */
-#define BANK_AT 0x000C0000u
-#define BANK_LEN 0x00020000u
+#include "m2k_bank.h"
 #define CV_MAX (240u * 18u)                     /* the platform's text: a line of FONT_S at a time (crash, update, rescue) */
 #define APP_SYSEX app_sysex                     /* the Patch Editor's link (below) */
 /* the panel's SPI at 60 MHz, about 44 in effect (fm1-amb's, measured on the FM-1; the ST7789 takes ~62): a whole

@@ -4,11 +4,13 @@
  * st_read, flash_ok, store_audio, fm1_wdt_feed, fm1_ms, ota_pack7 / ota_unpack7 and ota_wire_send; BANK_AT / BANK_LEN and
  * APP_NAME / APP_VER are the glue's. */
 
-/* ---- the store, in the flash: [magic][length][crc32][0] then the stream m2k_store_pack writes, front to back,
- * through a sector at a time (erased, then programmed: ~50 ms each with the interrupts off, so only when the
- * sequencer stands); the header last, so a save cut short reads as none. A save first packs into the CRC alone: one
- * the flash already holds (its length and CRC in the header) writes nothing, and a sector that holds its bytes
- * already is left (sector 0 is not while a header stands in it: that goes first, as before) */
+/* Always write the inactive slot. Its first sector is programmed with an
+ * erased header. Only publish a length, CRC and generation after reading
+ * the payload back. Generation and its complement share the old reserved
+ * word so a torn program cannot make an older slot look newer. */
+static uint32_t st_live, st_source;
+static uint16_t st_gen;
+static uint32_t st_target(void) { return st_live == SLOT_ORIG ? BANK_AT : SLOT_ORIG; }
 #define STORE_MAGIC 0x464B324Du                 /* "M2KF" */
 #define STORE_HDR 16u
 /* The sector persists across SysEx packets. sec_at starts invalid and each
@@ -41,7 +43,7 @@ static int sec_flush(void)
     uint8_t cmp[256];
     int rc;
     if (sec_at < 0) return 0;
-    at = BANK_AT + (uint32_t)sec_at * 4096u;
+    at = st_target() + (uint32_t)sec_at * 4096u;
     for (k = 0; k < 4096u; k += sizeof cmp) {   /* the same bytes there already: no erase */
         store_audio();
         if (st_read(at + k, cmp, sizeof cmp) || memcmp(cmp, sec + k, sizeof cmp)) break;
@@ -62,8 +64,8 @@ static int sec_flush(void)
 
 int m2k_fw_store_put(uint32_t off, const uint8_t *p, uint32_t n)
 {
+    if (off > SLOT_LEN - STORE_HDR || n > SLOT_LEN - STORE_HDR - off) return -1;
     off += STORE_HDR;
-    if (off + n > BANK_LEN) return -1;
     while (n) {
         uint32_t s = off >> 12, o = off & 4095u, k = 4096u - o;
         if (k > n) k = n;
@@ -87,46 +89,92 @@ int m2k_fw_store_put(uint32_t off, const uint8_t *p, uint32_t n)
 
 int m2k_fw_store_get(uint32_t off, uint8_t *p, uint32_t n)
 {
-    return off + STORE_HDR + n > BANK_LEN ? -1 : st_read(BANK_AT + STORE_HDR + off, p, n);
+    if (!st_source || off > SLOT_LEN - STORE_HDR || n > SLOT_LEN - STORE_HDR - off) return -1;
+    return st_read(st_source + STORE_HDR + off, p, n);
+}
+
+static int store_crc(uint32_t slot, uint32_t len, uint32_t crc, int during_save)
+{
+    uint8_t b[256];
+    uint32_t c = 0xFFFFFFFFu;
+    for (uint32_t at = 0; at < len; at += sizeof b) {
+        uint32_t k = len - at > sizeof b ? sizeof b : len - at;
+        if (!(at & 4095u)) fm1_wdt_feed();
+        if (during_save) store_audio();
+        if (st_read(slot + STORE_HDR + at, b, k)) return 0;
+        c = crc_more(c, b, k);
+    }
+    return ~c == crc;
+}
+
+static int store_header(uint32_t slot, uint32_t *h)
+{
+    if (st_read(slot, h, STORE_HDR) || h[0] != STORE_MAGIC || !h[1] || h[1] > SLOT_LEN - STORE_HDR) return 0;
+    return (slot == SLOT_ORIG && !h[3]) || ((h[3] >> 16) ^ (h[3] & 65535u)) == 65535u;
+}
+
+static int store_load(void)
+{
+    uint32_t h[2][4], slots[2] = {SLOT_ORIG, BANK_AT};
+    int valid[2], first;
+    st_live = st_source = st_gen = 0;
+    if (!flash_ok) return 0;
+    for (int i = 0; i < 2; i++) valid[i] = store_header(slots[i], h[i]);
+    /* Adjacent generations, including 65535 -> 0. A legacy header is generation zero. */
+    first = valid[1] && (!valid[0] || (uint16_t)(h[1][3] - h[0][3]) == 1);
+    for (int j = 0; j < 2; j++) {
+        int i = first ^ j;
+        if (!valid[i] || !store_crc(slots[i], h[i][1], h[i][2], 0)) continue;
+        st_source = slots[i];
+        if (m2k_store_unpack((int)h[i][1])) {
+            st_live = st_source;
+            st_gen = (uint16_t)h[i][3];
+            return 1;
+        }
+    }
+    st_source = 0;
+    return 0;
+}
+
+static int store_commit(uint32_t len, uint32_t crc, int restore)
+{
+    uint32_t slot = st_target(), gen = (uint16_t)(st_gen + 1);
+    uint32_t h[4] = {STORE_MAGIC, len, crc, gen | ((gen ^ 65535u) << 16)}, readback[4];
+    if (sec_flush() || !store_crc(slot, len, crc, 1)) return -1;
+    if (restore) {
+        st_source = slot;
+        int valid = m2k_store_check((int)len);
+        st_source = st_live;
+        if (!valid) return 0;
+    }
+    if (fl_write(slot, (const uint8_t *)h, STORE_HDR) ||
+        st_read(slot, readback, STORE_HDR) || memcmp(h, readback, STORE_HDR)) return -1;
+    st_gen = (uint16_t)gen;
+    st_live = st_source = slot;
+    return 1;
 }
 
 static void store_save(void)
 {
-    uint32_t h[4];
+    uint32_t h[4], crc;
     int len;
     if (!flash_ok) return;
     st_crc = 0xFFFFFFFFu;
     st_dry = 1;
     len = m2k_store_pack();
     st_dry = 0;
-    if (len <= 0) { saves_failed++; return; }    /* (patterns that did not fit back: PROJECT FULL) */
-    if (!st_read(BANK_AT, h, sizeof h) && h[0] == STORE_MAGIC && h[1] == (uint32_t)len && h[2] == ~st_crc) return;
+    if (len <= 0) { saves_failed++; return; }
+    crc = ~st_crc;
+    if (st_live && store_header(st_live, h) && h[1] == (uint32_t)len && h[2] == crc) return;
     st_crc = 0xFFFFFFFFu;
     sec_at = -1;
-    len = m2k_store_pack();
-    if (len <= 0 || sec_flush()) { saves_failed++; return; }
-    h[0] = STORE_MAGIC; h[1] = (uint32_t)len; h[2] = ~st_crc; h[3] = 0;
-    if (fl_write(BANK_AT, (const uint8_t *)h, sizeof h)) saves_failed++;
-}
-
-static int store_load(void)
-{
-    uint32_t h[4], at, c = 0xFFFFFFFFu;
-    uint8_t b[256];
-    if (!flash_ok || st_read(BANK_AT, h, sizeof h) || h[0] != STORE_MAGIC || !h[1] || h[1] > BANK_LEN - STORE_HDR)
-        return 0;
-    for (at = 0; at < h[1]; at += sizeof b) {
-        uint32_t k = h[1] - at > sizeof b ? sizeof b : h[1] - at;
-        if (st_read(BANK_AT + STORE_HDR + at, b, k)) return 0;
-        c = crc_more(c, b, k);
-    }
-    return ~c == h[2] && m2k_store_unpack((int)h[1]);
+    if (m2k_store_pack() != len || ~st_crc != crc || store_commit((uint32_t)len, crc, 0) != 1) saves_failed++;
 }
 
 /* ---- the link: the website's Patch Editor reads the store and writes one back over USB-MIDI SysEx,
  * F0 7D 'M' '2' 'K' cmd pack7(body) F7, each request answered (cmd | 0x40, a status first) before the host sends the
  * next (the platform keeps one frame). The store goes out as it lies in the flash, saved first, 128 bytes a reply;
- * one comes in the same way, 256 bytes a request, into the store's place, and its header is written once its length
+ * one comes in the same way, 256 bytes a request, into the inactive slot, and its header is written once its length
  * and CRC-32 agree; the core then reads it as at boot. Anything that fails or stalls (4 s) writes the FM-1's own state
  * back. Only while the sequencer stands: a sector's erase stops the sound (a write or its END while it plays is
  * answered PLAYING, the transfer kept open; the state written back once it stands). */
@@ -135,7 +183,7 @@ enum { LK_OK, LK_PLAYING, LK_BIG, LK_IDLE, LK_ORDER, LK_FLASH, LK_CRC, LK_REFUSE
 #define LK_IN 640u                               /* the platform's frame */
 static uint8_t lk_in[LK_IN], lk_dec[320], lk_out[140], lk_wire[8u + 162u];
 static uint32_t lk_n, lk_len, lk_crc, lk_at, lk_ms;
-static uint8_t lk_pending, lk_open;
+static uint8_t lk_pending, lk_open, lk_done;
 
 static int app_sysex(const uint8_t *p, uint32_t n)
 {
@@ -178,6 +226,7 @@ static void lk_service(void)
     cmd = lk_in[4];
     d = ota_unpack7(lk_in + 5, lk_n - 5u, lk_dec, sizeof lk_dec);
     lk_pending = 0;
+    if (cmd != LK_END) lk_done = 0;
     if (d > sizeof lk_dec) { lk_status(cmd, LK_BAD); return; }
     switch (cmd) {
     case LK_HELLO: {                             /* 1, the counts, playing, the name and version, the image's room */
@@ -197,7 +246,7 @@ static void lk_service(void)
         if (m2k_playing()) { lk_status(cmd, LK_PLAYING); break; }
         store_save();
         save_due = 0;
-        if (saves_failed != failed || st_read(BANK_AT, h, sizeof h) || h[0] != STORE_MAGIC) { lk_status(cmd, LK_FLASH); break; }
+        if (saves_failed != failed || !st_live || !store_header(st_live, h)) { lk_status(cmd, LK_FLASH); break; }
         lk_out[0] = LK_OK;
         lk_wr32(lk_out + 1, h[1]);
         lk_wr32(lk_out + 5, h[2]);
@@ -209,7 +258,7 @@ static void lk_service(void)
         if (d < 5u) { lk_status(cmd, LK_BAD); break; }
         off = lk_rd32(lk_dec);
         n = lk_dec[4] > 128u ? 128u : lk_dec[4];
-        if (off + n > BANK_LEN - STORE_HDR || st_read(BANK_AT + STORE_HDR + off, lk_out + 6, n)) { lk_status(cmd, LK_BIG); break; }
+        if (m2k_fw_store_get(off, lk_out + 6, n)) { lk_status(cmd, LK_BIG); break; }
         lk_out[0] = LK_OK;
         lk_wr32(lk_out + 1, off);
         lk_out[5] = (uint8_t)n;
@@ -221,7 +270,7 @@ static void lk_service(void)
         if (m2k_playing()) { lk_status(cmd, LK_PLAYING); break; }
         lk_len = lk_rd32(lk_dec);
         lk_crc = lk_rd32(lk_dec + 4);
-        if (!lk_len || lk_len > BANK_LEN - STORE_HDR || !flash_ok) { lk_status(cmd, LK_BIG); break; }
+        if (!lk_len || lk_len > SLOT_LEN - STORE_HDR || !flash_ok) { lk_status(cmd, LK_BIG); break; }
         lk_open = 1;
         lk_at = 0;
         lk_ms = fm1_ms;
@@ -241,19 +290,25 @@ static void lk_service(void)
         lk_reply(cmd, 5);
         break;
     }
-    case LK_END: {                               /* the header, then the core reads it */
+    case LK_END: {
         uint32_t st = LK_OK;
-        if (!lk_open) { lk_status(cmd, LK_IDLE); break; }
-        if (m2k_playing()) { lk_ms = fm1_ms; lk_status(cmd, LK_PLAYING); break; }   /* (END again once it stands) */
+        /* The browser retries twice at eight seconds if the final reply
+         * was lost. Replay only this transaction's successful END. */
+        if (!lk_open) { lk_status(cmd, lk_done && fm1_ms - lk_ms < 20000u ? LK_OK : LK_IDLE); break; }
+        if (m2k_playing()) { lk_ms = fm1_ms; lk_status(cmd, LK_PLAYING); break; }
         lk_open = 0;
-        if (lk_at != lk_len || sec_flush() || ~st_crc != lk_crc) st = LK_CRC;
+        if (lk_at != lk_len || ~st_crc != lk_crc) st = LK_CRC;
         else {
-            h[0] = STORE_MAGIC; h[1] = lk_len; h[2] = lk_crc; h[3] = 0;
-            if (fl_write(BANK_AT, (const uint8_t *)h, sizeof h)) st = LK_FLASH;
-            else if (!store_load()) st = LK_REFUSED;
+            int rc = store_commit(lk_len, lk_crc, 1);
+            if (rc < 0) st = LK_FLASH;
+            else if (!rc) st = LK_REFUSED;
+            else if (!m2k_store_unpack((int)lk_len)) st = LK_FLASH;
         }
-        if (st != LK_OK) store_save();
-        else save_due = 0;
+        if (st == LK_OK) {
+            save_due = 0;
+            lk_done = 1;
+            lk_ms = fm1_ms;
+        } else if (st != LK_FLASH) store_save();
         lk_status(cmd, st);
         break;
     }
