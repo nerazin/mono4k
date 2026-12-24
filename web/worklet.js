@@ -16,13 +16,23 @@ class Mono2k extends AudioWorkletProcessor {
     return x.w_store_unpack(n);
   }
 
+  /* Zero means packing failed. Never hand a client an empty save. */
+  snapshot(n) {
+    if (!n) {
+      this.port.postMessage({ t: "save-error" });
+      return null;
+    }
+    return new Uint8Array(this.x.memory.buffer, this.x.w_store_buf(), n).slice();
+  }
+
   kit() {
     const x = this.x, n = x.w_pcount(), kits = new Uint8Array(6 * n), machines = [];
     for (let t = 0; t < 6; t++) {
       machines.push(x.w_machine_of(t));
       kits.set(new Uint8Array(x.memory.buffer, x.w_kit(t), n), t * n);
     }
-    this.port.postMessage({ t: "kit", pat: x.w_cur_pattern(), machines, kits, n });
+    const channel = new Uint8Array(x.memory.buffer, x.w_info(), 32)[31];
+    this.port.postMessage({ t: "kit", pat: x.w_cur_pattern(), machines, kits, n, channel });
   }
 
   names() {
@@ -68,27 +78,28 @@ class Mono2k extends AudioWorkletProcessor {
       case "load": {
         x.w_init(m.seed >>> 0);
         const ok = m.bytes ? this.unpack(new Uint8Array(m.bytes)) : 1;
-        const n = x.w_store_pack();
-        this.port.postMessage({ t: "loaded", ok, bytes: new Uint8Array(x.memory.buffer, x.w_store_buf(), n).slice() });
+        const bytes = ok ? this.snapshot(x.w_store_pack()) : null;
+        this.port.postMessage({ t: "loaded", ok: !!bytes, bytes });
         this.names();
         this.kit();
         break;
       }
       case "pack": {
         const n = m.fm1 ? x.w_store_pack_as(m.patterns || 64, 1) : x.w_store_pack();
-        this.port.postMessage({ t: "packed", fm1: !!m.fm1, why: m.why, bytes: new Uint8Array(x.memory.buffer, x.w_store_buf(), n).slice() });
+        const bytes = this.snapshot(n);
+        if (bytes) this.port.postMessage({ t: "packed", fm1: !!m.fm1, why: m.why, bytes });
         break;
       }
       case "project": {                       /* load (save 0) or save (save 1) a project, then keep it */
         x.w_project(m.slot, m.save ? 1 : 0);
-        const n = x.w_store_pack();
-        this.port.postMessage({ t: "store", bytes: new Uint8Array(x.memory.buffer, x.w_store_buf(), n).slice() });
+        const bytes = this.snapshot(x.w_store_pack());
+        if (bytes) this.port.postMessage({ t: "store", bytes });
         this.names();
         break;
       }
       case "export": {
-        const n = x.w_proj_export(m.slot);
-        this.port.postMessage({ t: "export", slot: m.slot, bytes: new Uint8Array(x.memory.buffer, x.w_store_buf(), n).slice() });
+        const bytes = this.snapshot(x.w_proj_export(m.slot));
+        if (bytes) this.port.postMessage({ t: "export", slot: m.slot, bytes });
         break;
       }
       case "import": {
@@ -96,8 +107,9 @@ class Mono2k extends AudioWorkletProcessor {
         new Uint8Array(x.memory.buffer, x.w_store_buf(), n).set(b.subarray(0, n));
         const ok = x.w_proj_import(m.slot, n);
         if (ok) {
-          const k = x.w_store_pack();
-          this.port.postMessage({ t: "store", bytes: new Uint8Array(x.memory.buffer, x.w_store_buf(), k).slice() });
+          const bytes = this.snapshot(x.w_store_pack());
+          if (!bytes) break;
+          this.port.postMessage({ t: "store", bytes });
         }
         this.port.postMessage({ t: "imported", ok, slot: m.slot });
         this.names();
@@ -156,9 +168,8 @@ class Mono2k extends AudioWorkletProcessor {
       const info = new Uint8Array(mem, x.w_info(), 32).slice();
       const msg = { t: "frame", fb, leds, info };
       if (x.w_dirty()) {
-        const n = x.w_store_pack();
-        msg.store = new Uint8Array(x.memory.buffer, x.w_store_buf(), n).slice();
-        msg.names = true;
+        const bytes = this.snapshot(x.w_store_pack());
+        if (bytes) { msg.store = bytes; msg.names = true; }
       }
       this.port.postMessage(msg, [fb.buffer, leds.buffer, info.buffer]);
     }

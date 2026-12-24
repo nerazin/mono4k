@@ -9132,6 +9132,23 @@ static int link_store(const char *mode, const char *path)
     int max;
     uint8_t *b = m2k_store_buf(&max);
     m2k_init(1);
+    if (!strcmp(mode, "--web-dense")) {
+        /* One maximum-size source pattern for the browser's copy/paste test. */
+        m2k_pattern(4);
+        m2k_pattern_t *p = PAT(cur_pat);
+        p->glob[G_LEN] = 64;
+        p->glob[G_POLY1] = 2;
+        for (int t = 0; t < M2K_TRACKS6; t++) for (int i = 0; i < M2K_STEPS; i++) {
+            p->step[t][i] = (m2k_step_t){(uint8_t)(44 + i % 20), ST_TRIG, 0, 0};
+            if (!lock_set(t, i, P_VOL, 32 + i)) return 1;
+        }
+        int n = m2k_store_pack();
+        if (!n || work_img.len[4] != BLOB_OF(M2K_TRACKS6)) return 1;
+        FILE *f = fopen(path, "wb");
+        if (!f) return 1;
+        int ok = fwrite(b, 1, (size_t)n, f) == (size_t)n;
+        return fclose(f) || !ok;
+    }
     if (!strcmp(mode, "--web-store")) {
         memset(pat[0].name, 0, 8); memcpy(pat[0].name, "WEB16", 5);
         memset(snd[5].name, 0, 8); memcpy(snd[5].name, "WEBSND", 6);
@@ -9195,7 +9212,7 @@ int main(int argc, char **argv)
         printf("     bank hash %08x\n", h);
         return 0;
     }
-    if (argc > 2 && (!strcmp(argv[1], "--web-store") || !strcmp(argv[1], "--fm1-store"))) return link_store(argv[1], argv[2]);
+    if (argc > 2 && (!strcmp(argv[1], "--web-store") || !strcmp(argv[1], "--web-dense") || !strcmp(argv[1], "--fm1-store"))) return link_store(argv[1], argv[2]);
     const char *out = argc > 1 ? argv[1] : "build/host";
     char path[512];
     if (argc > 2 && !strcmp(argv[2], "--analyze")) return analyze(out);

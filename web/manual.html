@@ -118,6 +118,7 @@
   <h2>Supported flash chips</h2>
   <p>The updater supports flash IDs 0x856014 and 0xB36014. Holding OCT− while the FM-1 powers on always reaches the installer; M-VAVE's own updater, or the installer's return to the official firmware, takes it back to how it shipped.</p>
   <h2>What it keeps</h2>
+  <p><b>Back up before switching firmware.</b> This build alternates between two 128 KiB slots. A save can overwrite data kept there by other firmware. MONO4K 0.3.4 sees only one slot and may load an older copy. Export a current <code>.m2ks</code> in the <a href="editor.html">Patch Editor</a> before downgrading.</p>
   <p>The FM-1 keeps one project of 64 patterns (bank A the demos, B–D INIT, room for some 20 to 30 patterns of your own beside the demos; it says when it is full) and the 128 sounds, in its flash. The <a href="./">emulator</a> runs the same firmware in the browser and keeps four projects of 64. When the save format grows, older saves are converted as they load.</p>
   <div class="callout"><b>Note</b><p>MONO4K is not affiliated with Elektron or M-VAVE. Monomachine is Elektron's; FM-1 is M-VAVE's. See the <a href="#credits">credits</a> for the origins of the DSP.</p></div>
 </article>
@@ -271,6 +272,7 @@
   </ol>
   <h2 id="tempo">Tempo and swing</h2>
   <ul>
+    <li>Swing shifts the second step of each pair. The last step of an odd-length loop stays straight so the loop keeps its length.</li>
     <li>HOME: KNOB 3 the tempo, KNOB 4 the swing. GLO + SELECT turns the tempo from any page.</li>
     <li>GLO + white 8: tap the tempo, two taps or more, on the beat.</li>
   </ul>
@@ -327,7 +329,7 @@
   <ul>
     <li><b>HOLD:</b> tap ARP twice (or press a sustain pedal, CC 64): the notes keep playing after you let go; a chord played after your hands leave the keys replaces them. ARP twice again stops it. Its LED pulses while it holds.</li>
     <li><b>An arp a track:</b> pick another track and a held one plays on; build a second there. On HOME a small staircase marks each lane whose arp holds. PLAY starts every arp with the pattern; STOP and a new pattern leave the holds playing.</li>
-    <li><b>Recorded:</b> with REC on while playing, every playing arp writes its notes into its track's steps, one a step.</li>
+    <li>With REC on, each arp records its own track. Notes above MIDI 127 play, transmit and record as 127.</li>
   </ul>
   <h2 id="chords">Chords on one track</h2>
   <p>SWAV-ENS plays three more voices at their intervals over each note: a chord, a pad or a stab from one key, on one track. Its INIT is a minor-7 pad.</p>
@@ -743,7 +745,7 @@
   <h1>MIDI and sync</h1>
   <p class="sub">Each MIDI channel plays its track, and the Monomachine's controller numbers turn its knobs.</p>
   <h2>Notes</h2>
-  <p>Channels 1–6 play tracks 1–6; any other channel plays the track in view. Every velocity sounds alike, as on the Monomachine; notes trig ALL.</p>
+  <p>GLO → MIDI → CHAN sets the first track’s channel, initially 1. The next five channels play T2–T6, wrapping after 16. The Patch Editor follows this setting. All other channels play the track in view and release their keys when you change tracks. Every velocity sounds alike. Notes trig ALL.</p>
   <h2>Controllers</h2>
   <table>
     <thead><tr><th>CC</th><th>Page</th><th>Knobs</th></tr></thead>
@@ -757,10 +759,13 @@
       <tr><td>88–95</td><td>LFO 1</td><td>TRCK DEST WAVE TRIG MULT SPD PHAS DPTH</td></tr>
       <tr><td>104–111</td><td>LFO 2</td><td>The same</td></tr>
       <tr><td>112–119</td><td>LFO 3</td><td>The same</td></tr>
+      <tr><td>120</td><td>All Sound Off</td><td>Silence this track and its voices immediately. Shared effects may ring out.</td></tr>
+      <tr><td>123</td><td>All Notes Off</td><td>Release the notes and HOLD on this track. Envelopes finish normally.</td></tr>
     </tbody>
   </table>
   <p>These are the Monomachine's numbers, so a controller set up for one plays the other. MONO4K's own parameters (the sustains and the filter's release, the destroy effects, MOD, the arpeggiator, pitch) have no controller: set them on the panel or in the <a href="editor.html">Patch Editor</a>.</p>
   <h2>Clock and sync</h2>
+  <p>Turning SYIN off during playback continues from the same step at the internal tempo. Song Position followed by Continue restores the loop counts for conditional trigs. NOTE out includes each ratchet hit and each arpeggiator note.</p>
   <p>GLO &gt; MIDI. <b>SYIN</b> (sync in) follows a MIDI clock: its tempo, start, continue, stop and the song position, from the input you pick: OFF, USB, TRS or BOTH; the other input's clock and transport are ignored. <b>SYOU</b> (sync out) sends MONO4K's clock, 24 pulses a beat, with start and stop; following a clock, it passes that one on. <b>NOTE</b> (notes out) sends each track's trigs on its channel. With SYIN off, start and continue still play and stop still stops, at MONO4K's own tempo, from where the notes come (NOTE on GLO &gt; IN).</p>
   <p>The clock comes in over USB, from a computer, phone or iPad, or on the TRS jack from any MIDI device. The FM-1's USB port is a device, like a keyboard's, and its TRS jack is an input only, so two FM-1s cabled to each other don't hear each other. Put a host between them: a computer or an iPad with a DAW or a MIDI router, or a USB MIDI host box. The one that leads must send a clock: MONO4K does (SYOU on); set the other's SYIN to USB.</p>
   <h2>USB and TRS</h2>
@@ -1016,6 +1021,6 @@
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=3"></script>
 <script src="changelog.js?v=81"></script>
-<script src="manual.js?v=84"></script>
+<script src="manual.js?v=85"></script>
 </body>
 </html>

@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* MONO4K in the browser: the firmware's core, unchanged, with a few exports for the AudioWorklet and the page.
  * web/build.sh compiles it to web/m2k.wasm. */
+/* The browser can edit every pattern without a cache. Its working and
+ * saved images must fit even when all 64 have every trig and lock. */
+#define M2K_IMG_DATA (M2K_PATTERNS * BLOB_MAX)
+static int preview_chorus;
+#define M2K_PREVIEW_CHORUS preview_chorus
 #include "../firmware/src/m2k_core.c"
 
 #define EXPORT __attribute__((used, visibility("default")))
@@ -12,7 +17,7 @@ EXPORT int16_t *w_audio(void) { return w_buf; }
 EXPORT void w_render(int n) { m2k_render(w_buf, n); }
 EXPORT const uint8_t *w_frame(uint32_t ms) { return m2k_frame(ms); }
 EXPORT const uint8_t *w_leds(void) { return m2k_leds(); }
-EXPORT void w_init(uint32_t seed) { m2k_init(seed); }
+EXPORT void w_init(uint32_t seed) { preview_chorus = 0; m2k_init(seed); }
 EXPORT void w_skip_splash(void) { ui.splash_end = 0; }   /* a core the page scripts: no splash */
 EXPORT void w_key(int k, int d) { m2k_key(k, d); }
 EXPORT void w_button(int b, int d) { m2k_button(b, d); }
@@ -139,6 +144,7 @@ EXPORT const uint8_t *w_info(void)
     w_inf[28] = ui.latch;                    /* a latched layer: its button + 1 */
     w_inf[29] = sq.ready;                    /* Ready: the first note starts it */
     w_inf[30] = ui.spage;                    /* GRID's page of steps */
+    w_inf[31] = (uint8_t)midi_ch();        /* zero-based channel for T1 */
     return w_inf;
 }
 
@@ -154,11 +160,15 @@ EXPORT int w_audition(int m)
     seq_play(0);
     pattern_init_blank(p);
     int fx = m == M_FXC || m == M_FXR || m == M_FXD, t = fx ? 1 : 0;
+    mixer_select();
+    preview_chorus = m == M_FXC && track_clip == CLIP_MM;
     if (fx) {
         kit_default(p, 0, M_SAW);
         feel_kit_v15(p->kit[0]);
         p->kit[0][P_LEVL] = 127;
-        p->kit[0][P_VOL] = m == M_FXC ? 0 : 127;    /* hear the chorus MIX without a second dry path */
+        /* MM feeds the effect after VOL. Omit the dry copy at the bus
+         * instead. HARD and SOFT can use their pre-VOL neighbour. */
+        p->kit[0][P_VOL] = m == M_FXC && !preview_chorus ? 0 : 127;
     }
     kit_init(p, t, m);
     track_home(t, mach_home(m));

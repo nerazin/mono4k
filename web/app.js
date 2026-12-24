@@ -7,7 +7,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   /* the firmware, fetched and compiled once for every copy the page runs */
-  const wasmP = fetch("m2k.wasm?v=142").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+  const wasmP = fetch("m2k.wasm?v=143").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
   window.M2K_CORE = { bytes: wasmP, module: wasmP.then((b) => WebAssembly.compile(b)) };
   const NS = "http://www.w3.org/2000/svg";
   const css = () => getComputedStyle(document.documentElement);
@@ -246,13 +246,15 @@
       return u.buffer;
     } catch (e) { return null; }
   };
+  const saveError = () => say("Save failed. Your previous browser save is intact.");
   const saveStore = (bytes) => {
+    if (!bytes || !bytes.length) return saveError();
     try {
       let s = "";
       for (let i = 0; i < bytes.length; i += 4096) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
       localStorage.setItem(STORE_KEY, btoa(s));
       status("Saved in this browser.");
-    } catch (e) { status("Could not save here (private window?)."); }
+    } catch (e) { say("Could not save in this browser. Check storage space or private browsing settings."); }
   };
   const status = (s) => console.info("MONO4K:", s);   /* the saves' messages, to the console (the status line is say()) */
 
@@ -284,7 +286,7 @@
       try { ctx = new AudioContext({ sampleRate: 44100, latencyHint: "interactive" }); }
       catch (e) { ctx = new AudioContext({ latencyHint: "interactive" }); }
       ctx.onstatechange = () => sndShow();
-      await ctx.audioWorklet.addModule("worklet.js?v=36");
+      await ctx.audioWorklet.addModule("worklet.js?v=37");
       node = new AudioWorkletNode(ctx, "mono2k", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.connect(ctx.destination);
       const analyser = ctx.createAnalyser();          /* the hero listens: its letters kick on the beat */
@@ -301,6 +303,8 @@
           if (m.names) send({ t: "names" });
         } else if (m.t === "names") {
           patNames = m.pats; projNames = m.projs;
+        } else if (m.t === "save-error") {
+          saveError();
         } else if (m.t === "store") {
           saveStore(m.bytes);
         } else if (m.t === "export") {

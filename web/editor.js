@@ -26,7 +26,9 @@
       return u.buffer;
     } catch (e) { return null; }
   };
+  const saveError = () => status("Save failed. Your previous save is intact.", true);
   const saveStore = (bytes) => {
+    if (!bytes || !bytes.length) return saveError();
     try {
       let s = "";
       for (let i = 0; i < bytes.length; i += 4096) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
@@ -36,7 +38,8 @@
 
   let pre = null, wasmBytes = null, node = null, ctx = null;
   let kit = null, n = 0, machines = [0, 0, 0, 0, 0, 0], trk = 0, curPat = -1, playing = false, oct = 0;
-  let midiOut = null, midiAccess = null;
+  let midiOut = null, midiAccess = null, firstChannel = 0;
+  const channel = () => (firstChannel + trk) & 15;
   const send = (m) => { if (node) node.port.postMessage(m); };
 
   // ------------------------------------------------------------------------------------- the pages' knobs
@@ -68,7 +71,10 @@
 
   function render() {
     if (!kit) return;
-    for (let t = 0; t < 6; t++) pre.w_mirror_machine(t, machines[t]);
+    for (let t = 0; t < 6; t++) {
+      pre.w_mirror_machine(t, machines[t]);
+      new Uint8Array(pre.memory.buffer, pre.w_kit(t), n).set(kit.subarray(t * n, (t + 1) * n));
+    }
     $("ed-pat").textContent = "ABCD"[curPat >> 4] + String((curPat & 15) + 1).padStart(2, "0");
     /* the tracks, as the emulator lists them */
     $("ed-tracks").innerHTML = machines.map((m, t) => `<li class="${t === trk ? "on" : ""}"><button class="tsel" type="button" data-t="${t}" aria-pressed="${t === trk}"><b>T${t + 1}</b>${esc(cstr(pre, pre.w_mi(m, 0)))}</button></li>`).join("");
@@ -110,10 +116,16 @@
     const v = ch ? pre.w_enc(+el.value, ch) : pre.w_value(trk, code, +el.value);
     kit[trk * n + code] = v;
     send({ t: "param", trk, code, v });
+    pre.w_param(trk, code, v);
     $("o" + code).textContent = label(code, v);
+    // Each MULT changes its own SPD readout even when SPD stays put.
+    for (let l = 0; l < 3; l++) if (code === pre.w_kcode(PG.LFO, l + 3, 2)) {
+      const speed = pre.w_kcode(PG.LFO, l, 2);
+      $("o" + speed).textContent = label(speed, val(speed));
+    }
     if (midiOut) {
       const cc = pre.w_cc_of(code);
-      if (cc >= 0) midiOut.send([0xb0 | trk, cc, Math.min(127, v)]);
+      if (cc >= 0) midiOut.send([0xb0 | channel(), cc, Math.min(127, v)]);
     }
   });
   $("ed-tracks").addEventListener("click", (ev) => {
@@ -139,6 +151,7 @@
   const NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
   const base = () => 48 + 12 * oct;
   function keys() {
+    releaseKeys();
     const kb = $("ed-kb");
     kb.innerHTML = "";
     for (let i = 0; i < 24; i++) {
@@ -154,8 +167,21 @@
     $("ed-octv").textContent = "C" + (Math.floor(base() / 12) - 1);
   }
   const on = new Map();
-  const noteOn = (note, id) => { if (on.has(id)) return; on.set(id, note); send({ t: "midi", s: 0x90 | trk, a: note, b: 100 }); if (midiOut) midiOut.send([0x90 | trk, note, 100]); };
-  const noteOff = (id) => { const note = on.get(id); if (note === undefined) return; on.delete(id); send({ t: "midi", s: 0x80 | trk, a: note, b: 0 }); if (midiOut) midiOut.send([0x80 | trk, note, 0]); };
+  const noteOn = (note, id) => {
+    if (on.has(id)) return;
+    const ch = channel(), port = midiOut;
+    on.set(id, {note, ch, port});
+    send({ t: "midi", s: 0x90 | ch, a: note, b: 100 });
+    if (port) port.send([0x90 | ch, note, 100]);
+  };
+  const noteOff = (id) => {
+    if (!on.has(id)) return;
+    const {note, ch, port} = on.get(id);
+    on.delete(id);
+    send({ t: "midi", s: 0x80 | ch, a: note, b: 0 });
+    if (port && port.state !== "disconnected") port.send([0x80 | ch, note, 0]);
+  };
+  const releaseKeys = () => { for (const id of on.keys()) noteOff(id); };
   $("ed-kb").addEventListener("pointerdown", (ev) => { const k = ev.target.closest("[data-note]"); if (!k) return; ev.preventDefault(); k.setPointerCapture(ev.pointerId); k.classList.add("down"); noteOn(+k.dataset.note, "p" + ev.pointerId); });
   const up = (ev) => { const k = ev.target.closest("[data-note]"); if (k) k.classList.remove("down"); noteOff("p" + ev.pointerId); };
   $("ed-kb").addEventListener("pointerup", up);
@@ -170,7 +196,8 @@
     noteOn(base() + KEYS[ev.code], ev.code);
   });
   window.addEventListener("keyup", (ev) => { if (KEYS[ev.code] !== undefined) noteOff(ev.code); });
-  window.addEventListener("blur", () => { for (const id of Array.from(on.keys())) noteOff(id); });
+  window.addEventListener("blur", releaseKeys);
+  window.addEventListener("pagehide", releaseKeys);
   $("ed-octd").addEventListener("click", () => { oct = Math.max(-2, oct - 1); keys(); });
   $("ed-octu").addEventListener("click", () => { oct = Math.min(2, oct + 1); keys(); });
 
@@ -194,7 +221,7 @@
   $("ed-midi").addEventListener("focus", midiList);
   $("ed-midi").addEventListener("change", (ev) => {
     midiOut = midiAccess && ev.target.value ? midiAccess.outputs.get(ev.target.value) : null;
-    status(midiOut ? `Changes go to ${midiOut.name} too, on the Monomachine's CC numbers, channel = track.` : "");
+    status(midiOut ? `Changes go to ${midiOut.name} too, using the project’s CHAN setting and Monomachine CC numbers.` : "");
   });
 
   // ------------------------------------------------------------------------------------- the FM-1, over USB
@@ -363,9 +390,9 @@
   function loaded(m) {
     const to = pendingSession;
     pendingSession = null;
-    if (!m.ok) {
+    if (!m.ok || !m.bytes || !m.bytes.length) {
       status("That store could not be read: nothing changed.");
-      send({ t: "load", bytes: loadStore(), seed: seed() });   /* back to the session's own */
+      if (to) send({ t: "load", bytes: loadStore(), seed: seed() });   /* back to the session's own */
       return;
     }
     if (to) { session = to; setLS(SESSION_KEY, session); saveStore(m.bytes); }
@@ -388,6 +415,7 @@
    * pattern playing to grow into (its patterns open only so), so a store must leave it */
   const BLOB_MAX = 3632;
   function packed(m) {
+    if (!m.bytes || !m.bytes.length) return saveError();
     if (m.why === "send") {
       const big = Math.max(0, ...imageSizes(m.bytes));
       if (fm1 && fm1.room && big + BLOB_MAX > fm1.room)
@@ -434,7 +462,7 @@
 
   // -------------------------------------------------------------------------------------------- the core
   async function boot() {
-    const r = await fetch("m2k.wasm?v=142");
+    const r = await fetch("m2k.wasm?v=143");
     wasmBytes = await r.arrayBuffer();
     pre = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), {}).exports;
     if (pre._initialize) pre._initialize();
@@ -451,7 +479,7 @@
       if (!pre) await boot();
       try { ctx = new AudioContext({ sampleRate: 44100, latencyHint: "interactive" }); }
       catch (e) { ctx = new AudioContext({ latencyHint: "interactive" }); }
-      await ctx.audioWorklet.addModule("worklet.js?v=36");
+      await ctx.audioWorklet.addModule("worklet.js?v=37");
       node = new AudioWorkletNode(ctx, "mono2k", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.connect(ctx.destination);
       node.port.onmessage = (ev) => {
@@ -460,9 +488,11 @@
           if (m.store) saveStore(m.store);
           if (m.names) send({ t: "names" });
           const info = m.info, p = info[3], pl = !!info[4];
+          firstChannel = info[31];
           if (p !== curPat || machines.some((v, t) => v !== info[17 + t])) send({ t: "kit" });
           if (pl !== playing) { playing = pl; $("ed-play").setAttribute("aria-pressed", String(pl)); $("ed-play").textContent = pl ? "Stop" : "Play"; }
         } else if (m.t === "kit") {
+          firstChannel = m.channel;
           kit = m.kits; n = m.n; machines = m.machines; curPat = m.pat;
           $("ed-pattern").value = String(curPat);
           render();
@@ -470,6 +500,8 @@
           const sel = $("ed-pattern"), keep = curPat;
           sel.innerHTML = m.pats.map((nm, i) => `<option value="${i}">${"ABCD"[i >> 4]}${String((i & 15) + 1).padStart(2, "0")} ${esc(nm)}</option>`).join("");
           if (keep >= 0) sel.value = String(keep);
+        } else if (m.t === "save-error") {
+          saveError();
         } else if (m.t === "store") {
           saveStore(m.bytes);
         } else if (m.t === "loaded") {

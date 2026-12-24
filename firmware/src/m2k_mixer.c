@@ -263,6 +263,14 @@ MM_BLOCK mix_level(int ti, const int32_t *dry, int wet)
 MM_BLOCK mix_ordered(int32_t *l, int32_t *r, int start, int end)
 {
     if (!start) {
+#ifdef M2K_PREVIEW_CHORUS
+        /* The browser's isolated machine sheet auditions T2 alone.
+         * T2 has already consumed T1 at full level. */
+        if (M2K_PREVIEW_CHORUS) {
+            m_set(mml[0], 0, sizeof mml[0]);
+            m_set(mmr[0], 0, sizeof mmr[0]);
+        }
+#endif
         int32_t (*p)[16] = mm_link.first[mm_link.at];
         mm_link.at ^= 1;
         for (int i = 0; i < 16; i++) {
