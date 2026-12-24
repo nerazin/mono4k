@@ -135,6 +135,10 @@ for defs in "" "-DM2K_TRACKS=8 -DM2K_SPU"; do
         "$B/transport" || FAIL=1
 done
 
+echo "== FM-1 TRS clock timing"
+clang $SAN -fno-sanitize-recover=all $W -Werror $I -Ifirmware/fm1/hal host/m2k_trs_clock_test.c -o "$B/trs_clock" &&
+    "$B/trs_clock" || FAIL=1
+
 echo "== browser storage, machine audition and Patch Editor"
 "$B/m2k_host" --web-dense "$B/link/dense.bin" &&
     node host/m2k_web_test.cjs "$B/link/dense.bin" || FAIL=1

@@ -9,6 +9,7 @@
 #define FELUCCA_UAC 1
 #define RING_PUBLISH() ((void)0)
 void fm1_delay_ms(unsigned ms);
+static unsigned fm1_ticks(void) { return 0x9876u << 10; }
 #include "../firmware/fm1/src/usb.c"
 
 static int32_t sample(int rail)
@@ -33,6 +34,9 @@ static uint16_t channel(const int16_t *history, unsigned phase)
 
 int main(void)
 {
+    midi_in_rt(0xf8);
+    midi_in_rt(0xfc);
+    assert(mi_w == 2 && midi_in_q[0] == 0x9876f80fu && midi_in_q[1] == 0x0000fc0fu);
     /* Start near the counter wrap. Keep a linear reference history across
      * blocks, including the last 11 inputs from the previous call. */
     int16_t history[2][UAC_FIR_N] = {{0}};

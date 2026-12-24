@@ -26,6 +26,9 @@ enum {
     K_SUS, K_FSUS, K_FREL,                                                 /* the ADSR's: the levels, the filter's release */
     K_PVOI,                                                                /* POLY's voices (ARP's KNOB 2 on POLY) */
     K_GAIN, K_CLIP,                                                                /* VOL/LEVL and the global mixer */
+#ifdef M2K_FW
+    K_BUF, K_OFS,
+#endif
 #ifdef M2K_SPU
     K_RVTY,                                                                /* the Move's reverb type (G_RVTY) */
 #endif
@@ -80,7 +83,7 @@ static const pi_t PI_GLOB[G_COUNT] = {
 #endif
 };
 
-static const pi_t PI_SET[19] = {
+static const pi_t PI_SET[] = {
     {"SCRN", "SCREEN", K_SCRN},
     {"PROJ", "PROJECT", K_PROJ},
     {"LOAD", "LOAD PROJECT", K_LOAD},
@@ -100,6 +103,10 @@ static const pi_t PI_SET[19] = {
     {"PAGE", "HELP PAGE", K_NUM},      /* GLO > HELP */
     {"CLIP", "MIXER CLIP", K_CLIP},
     {"REST", "REST FIRST", K_REST},    /* GLO > PLAY: the FM-1's CPU guard, the track that rests when one must */
+#ifdef M2K_FW
+    {"BUF", "AUDIO BUFFER", K_BUF},
+    {"OFS", "CLOCK OFFSET", K_OFS},
+#endif
 };
 
 typedef struct {
@@ -209,6 +216,10 @@ static const pi_t PI_NONE = {"-", "-", K_NUM};     /* a knob a page leaves free 
 static const pi_t *pinfo(int t, int id)
 {
     if (id == 0xFF) return &PI_NONE;
+#ifdef M2K_FW
+    if (id == (0xC0 | S_BUF)) return &PI_SET[19];
+    if (id == (0xC0 | S_OFS)) return &PI_SET[20];
+#endif
     if (id >= 0xC0) { int s = id & 0x3F; return &PI_SET[s == 16 ? 1 : s == 17 ? 2 : s >= 18 && s <= 23 ? 7 + s - 18 : s >= S_MCH && s <= S_NOTO ? 3 + s - S_MCH
                                             : s == S_NTIN ? 13 : s == S_THRU ? 14 : s == S_MUTQ ? 15 : s == 24 ? 16 : s == S_CLIP ? 17 : s == S_REST ? 18 : 0]; }
     if (id >= 0x80) return &PI_GLOB[id & 0x7F];
@@ -243,6 +254,9 @@ static int kind_choices(int k)
     case K_SCAT: return CAT_COUNT;
     case K_SPD: return 7;
     case K_CLIP: case K_MODT: return 3;
+#ifdef M2K_FW
+    case K_BUF: return BUF_COUNT;
+#endif
     case K_PROJ: return M2K_PROJECTS;
     case K_VOIC: case K_LWAV: return 7;
     case K_TRK: return M2K_TRACKS;
@@ -261,8 +275,14 @@ static int kind_choices(int k)
     }
 }
 
-static int kind_max(int k) { return k == K_BPM ? 255 : k == K_LEN || k == K_TLEN ? 64 : k == K_DEST ? P_COUNT : k == K_PROB ? 15 :
-                                    k == K_PVOI ? M2K_TRACKS : k == K_GAIN ? M2K_GAIN_MAX : 127; }
+static int kind_max(int k)
+{
+#ifdef M2K_FW
+    if (k == K_OFS) return 2 * OFS_RANGE;
+#endif
+    return k == K_BPM ? 255 : k == K_LEN || k == K_TLEN ? 64 : k == K_DEST ? P_COUNT : k == K_PROB ? 15 :
+           k == K_PVOI ? M2K_TRACKS : k == K_GAIN ? M2K_GAIN_MAX : 127;
+}
 static int kind_min(int k) { return k == K_LEN ? 1 : k == K_PVOI ? 2 : 0; }
 
 /* DEST scrolls OFF, PTCH, then the remaining parameters in order. Patterns,
@@ -396,6 +416,14 @@ static void s_lfo_cycle(char *out, const char **unit, int v, int mu)
 static void s_num3(char *o, int v) { o[0] = (char)('0' + v / 100); o[1] = (char)('0' + v / 10 % 10); o[2] = (char)('0' + v % 10); o[3] = 0; }
 static int snd_sel_get(void);                        /* SYN > SND's slot (the screen's state, below) */
 
+#ifdef M2K_FW
+/* Render queue only, in pairs of 128 frames. The output DMA is separate. */
+static const char *buffer_time(unsigned blocks)
+{
+    return blocks <= 2 ? "5.8 MS" : blocks <= 4 ? "11.6 MS" : blocks <= 6 ? "17.4 MS" : "23.2 MS";
+}
+#endif
+
 static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
 {
     *unit = "";
@@ -446,6 +474,16 @@ static void fmt(const pi_t *pi, int t, int v, char *out, const char **unit)
     case K_DNHZ: s_hz(out, unit, (22050 * (v | 1)) / 127); break;
     case K_DCNT: if (!c) s_cpy(out, "OFF"); else { s_int(out, c); *unit = "HITS"; } break;
     case K_CLIP: { static const char *const N[3] = {"MM", "HARD", "SOFT"}; s_cpy(out, N[c < 3 ? c : 0]); break; }
+#ifdef M2K_FW
+    case K_BUF:
+        s_cpy(out, c == BUF_MIN ? "MIN" : c == BUF_LOW ? "LOW" : "NORM");
+        *unit = buffer_time(6 - 2 * c);
+        break;
+    case K_OFS:
+        s_int(v > OFS_RANGE ? s_cpy(out, "+") : out, v - OFS_RANGE);
+        *unit = "MS";
+        break;
+#endif
     case K_MODT: { static const char *const N[3] = {"CHOR", "FLNG", "PHAS"}; s_cpy(out, N[c < 3 ? c : 2]); break; }
     case K_MHZ: s_dec1(out, T_MOD_HZ10[v]); *unit = "HZ"; break;
     case K_HZ: s_hz(out, unit, T_HZ[v]); break;
@@ -638,6 +676,10 @@ static int knob_param(int page, int sub, int k)
         return sub == 0 ? P_AMOD + k : sub == 1 ? GL(G_GRX + k) : k < 3 ? GL(G_GRBD + k) : GL(G_LANE1 + view_trk());
     case PG_GLO: return sub == GS_HELP ? (k == 0 ? SETTING(24) : NONE)
                         : sub == GS_PLAY ? (k == 0 ? SETTING(S_MUTQ) : k == 1 ? SETTING(S_REST)
+#ifdef M2K_FW
+                                           : k == 2 ? SETTING(S_BUF)
+                                           : k == 3 ? SETTING(S_OFS)
+#endif
                                            : M2K_PROJECTS > 1 && k == 3 ? SETTING(S_CLIP) : NONE)
                         : sub == GS_IN ? (k == 0 ? SETTING(S_NTIN) : k == 1 ? SETTING(S_THRU) : NONE)
                         : sub == GS_TIME ? GL(G_TMPO + k) : sub == GS_BUS ? BUS_K[k] : sub == GS_MIDI ? SETTING(S_MCH + k)
@@ -779,7 +821,7 @@ static int track_root(const m2k_pattern_t *p, int t) { int r = pat_root(p, t); r
 /* the platform's meter (m2k_cpu, the FM-1's every half second): GLO > PLAY shows it; a short more than the last, or
  * a step of the guard (m2k_guard), asks for CPU FULL (m2k_frame: at most every 5 s, a rest after a tail's cut at once);
  * the track whose tail was cut last and when, for GLO > PLAY's cells */
-static struct { int16_t c1, c2; uint32_t shorts, short_t, full_t, cut_t; uint8_t on, full, shed, what, said; int8_t faded, cut; } cpu;
+static struct { int16_t c1, c2; uint32_t shorts, short_t, full_t, cut_t; uint8_t on, full, shed, what, said; int8_t faded, cut; uint8_t target; } cpu;
 void m2k_cpu(int core1_pct, int core2_pct, int shorts)
 {
     cpu.c1 = (int16_t)CLAMP(core1_pct, 0, 999);
@@ -986,6 +1028,9 @@ int m2k_guard_gap(void) { return (int32_t)(grd.wide_t - grd.tick) > 0 ? GRD_GAP 
 
 int m2k_guard(int load_pct, int ahead, int ring, int shorts)
 {
+#ifdef M2K_FW
+    cpu.target = (uint8_t)ring;
+#endif
     const uint32_t now = ++grd.tick;
     const int rs = rest_choice();
     grd.credit -= grd.credit / 8;                                     /* (the average catching up) */
@@ -1371,6 +1416,9 @@ static int knob_value(int code)
 {
     const m2k_pattern_t *p = PAT(cur_pat);
     if (code == NONE) return 0;                       /* (not store_.set[63]) */
+#ifdef M2K_FW
+    if (code == SETTING(S_OFS)) return clock_offset() + OFS_RANGE;
+#endif
     if (code == P_AMOD) return amod_value(ui.trk);
     if (code == SETTING(16)) return enc(ui.proj_sel, M2K_PROJECTS);
     if (code == SETTING(17)) return 0;
@@ -1478,6 +1526,22 @@ static void edit(int k, int d)
     int code = knob_at(k);
     if (code == NONE) return;
     if (ui.link && link_take(code)) return;
+#ifdef M2K_FW
+    if (code == SETTING(S_OFS)) {
+        int ms = CLAMP(clock_offset() + d, -OFS_RANGE, OFS_RANGE);
+        if (ui.octd) { ui.octd_used = 1; ms = 0; }
+        m2k_setting(S_OFS, OFS_RANGE + ms);
+        ui.focus = (uint8_t)k; ui.focus_t = ui.now | 1u;
+        return;
+    }
+    if (ui.octd && code == SETTING(S_BUF)) {
+        ui.octd_used = 1;
+        m2k_setting(S_BUF, 0);
+        toast("BUF", "NORM");
+        ui.focus = (uint8_t)k; ui.focus_t = ui.now | 1u;
+        return;
+    }
+#endif
     if (ui.octd && code == SETTING(S_CLIP)) {
         ui.octd_used = 1;
         m2k_setting(S_CLIP, enc(CLIP_MM, 3));
@@ -3324,6 +3388,9 @@ static int icon_of(const pi_t *pi)
     case K_LWAV: case K_DWV4: case K_DWV5: case K_SIDW: return IC_WAVE;
     case K_ALGO: case K_VOIC: case K_VOF1: case K_VOF2: case K_CONS: case K_TRK: case K_DEST: case K_LTRG: case K_AMOD:
     case K_SCRN: case K_ONOFF: case K_SYIN: case K_NTIN: case K_THRU: case K_MUTQ: case K_REST: case K_CLIP: case K_SCAT: case K_MODT:
+#ifdef M2K_FW
+    case K_BUF: case K_OFS:
+#endif
     case K_WBNK: case K_SIDM: case K_MSRC: case K_GRES: case K_LANE: case K_PROJ: case K_SSEL: case K_LOAD: case K_SLOAD:
     case K_SSAVE: case K_WIPE: case K_DEMO:
 #ifdef M2K_SPU
@@ -4577,7 +4644,15 @@ static void play_picture(int busy)
         if (left) s_cpy(s_int(s_cpy(o, "IN "), left), left == 1 ? " STEP" : " STEPS"); else s_cpy(o, "AT THE NEXT STEP");
         int x = SX0 + (fast ? inv_tag(&F_S, SX0 + 2, INFO_B, "WAITS") + 2 : tx_b(&F_S, SX0, INFO_B, "WAITS", 1)) + 8;
         tx_b(&F_S, x, INFO_B, o, 1);
-    } else tx_b(&F_S, SX0, INFO_B, set_on(S_MUTQ) ? "AT ONCE" : "AT THE BAR", 1);
+    } else {
+        tx_b(&F_S, SX0, INFO_B, set_on(S_MUTQ) ? "AT ONCE" : "AT THE BAR", 1);
+#ifdef M2K_FW
+        if (cpu.target) {
+            int w = tx_br(&F_S, SX1, INFO_B, buffer_time(cpu.target), 1);
+            tx_br(&F_S, SX1 - w - 5, INFO_B, "BUF", 1);
+        }
+#endif
+    }
 }
 
 /* GLO's pages: TIME the tempo big and its four beats under the knobs; BUS the reverb's tail in bars over time (0.1 ..

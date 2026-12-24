@@ -740,7 +740,9 @@ static void sysex_byte(uint8_t b)
 static void midi_in_rt(uint32_t b)
 {
     if ((b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu) && mi_w - mi_r < MQ) {
-        midi_in_q[mi_w % MQ] = 0xFu | b << 8;
+        /* As on TRS, F8's two unused internal bytes carry the poll time. */
+        uint32_t stamp = b == 0xF8u ? fm1_ticks() >> 10 : 0;
+        midi_in_q[mi_w % MQ] = 0xFu | b << 8 | stamp << 16;
         RING_PUBLISH();
         mi_w++;
     }

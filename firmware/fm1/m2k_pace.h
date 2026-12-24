@@ -6,16 +6,35 @@
 #ifndef M2K_PACE_H
 #define M2K_PACE_H
 
-/* The audio interrupt takes two blocks at a time. Keep six blocks (17.4 ms)
- * ready normally. A render above 85% buys one extra interrupt (5.8 ms)
- * of protection until a second of lighter renders has passed. Only the
- * fill target changes. The consumer never skips or repeats samples. */
+/* One audio interrupt takes two blocks. Keep a spare pair in MIN once
+ * the two renders leave less than ~2.3 ms for the screen. Above 85%
+ * both short modes use six blocks and NORM keeps its original eight.
+ * Each reserve lasts until a second of lighter renders has passed.
+ * Change only the target. Never skip or repeat audio on a switch. */
 #define RING 8u
 #define RING_NORMAL 6u
 #define RING_BATCH (RING_NORMAL / 2u)
 #define RESERVE_BLOCKS 345u   /* 44100 / 128, rounded up */
-static uint32_t reserve_time;
-static inline uint32_t render_limit(void) { return reserve_time ? RING : RING_NORMAL; }
+static uint32_t reserve_time, min_reserve;
+static uint32_t buffer_mode;  /* main loop only. Zero at boot and during flash writes. */
+static inline uint32_t render_limit(void)
+{
+    if (buffer_mode == BUF_NORM) return reserve_time ? RING : RING_NORMAL;
+    if (reserve_time) return RING_NORMAL;
+    return buffer_mode == BUF_MIN && !min_reserve ? 2u : 4u;
+}
+
+/* Map the poll time to the next writable frame. Reference the midpoint
+ * of the two-block DMA interval at the selected base depth. Include any
+ * temporary reserve already in the ring so a busy render doesn't move
+ * the beat. Both timestamps use TIMER4 >> 10, modulo 65536. */
+static inline int pulse_phase(uint16_t stamp, uint16_t irq, uint32_t depth, uint32_t mode)
+{
+    int ticks = (int16_t)(stamp - irq);
+    if (ticks < -1024 || ticks > 1024 || depth > RING) return 0;
+    int frames = (ticks * 1176 + (ticks < 0 ? -312 : 312)) / 625;  /* 44100 / (24 MHz / 1024) */
+    return frames + ((int)RING_NORMAL - 2 * (int)mode - (int)depth - 1) * (int)BLK;
+}
 
 static uint32_t ravg;                   /* the render's time, followed over ~8 renders */
 static uint32_t busy_ticks, busy_t0;    /* the first core's busy time (renders, frames, strips) over each quarter second */
@@ -42,6 +61,8 @@ static void pace_rendered(uint32_t dt)
         ravg = ravg - (ravg >> 3) + (dt >> 3);
     if (dt > BLK_TICKS * 85u / 100u) reserve_time = RESERVE_BLOCKS;
     else if (reserve_time) reserve_time--;
+    if (dt > BLK_TICKS * 60u / 100u) min_reserve = RESERVE_BLOCKS;
+    else if (min_reserve) min_reserve--;
     busy_ticks += dt;
 }
 

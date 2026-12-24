@@ -8,6 +8,49 @@ match, which still use MONO2K's models and where the surrounding signal path dif
 
 [**Download the latest FM-1 release**](https://github.com/nerazin/mono4k/releases/latest)
 
+## 0.3.8 · External MIDI clock offset on the FM-1
+
+Set **GLO → MIDI → SYIN** to the clock input. On **GLO → PLAY**, choose
+**BUF** first, then turn knob 4, **OFS**, in 1 ms steps from −40 to +40 ms.
+If the FM-1 sounds late, turn left. If it sounds early, turn right. Hold
+OCT− and turn the knob to return to 0 ms. Existing saves start at zero.
+This global setting saves like BUF.
+
+Use a sharp sound on the quarter notes and compare it with your external
+metronome over a few bars. Negative offsets predict the next step from
+the incoming clock. The first step after Start or Continue cannot come
+early. Sudden tempo changes may briefly affect alignment, and a step
+already rendered when Stop arrives can still sound. The offset leaves
+internal tempo, live MIDI input, THRU and SYNC OUT clock pulses alone.
+
+## 0.3.7 · Adjustable audio buffer on the FM-1
+
+Turn **GLO → PLAY → BUF** (knob 3) clockwise to shorten the queue for
+incoming clock, MIDI notes and the keyboard. Try **LOW** first. **MIN** is
+for light patterns. If DROP increases or you hear gaps, turn back one
+position. Hold OCT− and turn knob 3 to reset to **NORM**.
+
+| BUF | Audio queued under light load | Reduction from NORM |
+|---|---:|---:|
+| NORM (default) | 17.4 ms | — |
+| LOW | 11.6 ms | 5.8 ms |
+| MIN | 5.8 ms | 11.6 ms |
+
+The knob shows the base setting. After the knob readout clears, the BUF
+readout on PLAY shows the current target including any extra blocks for
+heavy loads. The output hardware adds its own delay. The setting is global
+and works during playback. Give it three seconds, then stop and let the
+save finish before turning off the FM-1. Existing saves open at NORM.
+
+## 0.3.6 · Steadier TRS clock
+
+For an external sequencer plugged into the FM-1's MIDI jack, set
+`GLO > MIDI > SYIN` to `TRS`. The FM-1 now measures the time between
+clock pulses as it reads them from the jack. This keeps the BPM readout
+and tempo-synced effects steady while the sequencer still follows every
+sixth pulse. After a tempo change the readout takes a moment to settle.
+USB clock and the 0.3.5 save format are unchanged.
+
 ## 0.3.5 · Safer saves, MIDI and sequencer fixes
 
 **Back up before changing firmware.** The FM-1 now alternates between two 128 KiB
@@ -412,7 +455,7 @@ had no rests, no post-setup render underruns and no USB stream errors. Its 95th 
 round trip was 17.1 ms. The harness retry timeout explains the occasional much longer single
 observation.
 
-The adaptive audio reserve keeps six blocks ready in the normal case. After a render above 85% of
+With BUF at NORM, the adaptive audio reserve keeps six blocks ready. After a render above 85% of
 its block budget it can fill two more blocks for about one second. This adds at most 5.8 ms of
 playback latency while the reserve is active. It does not alter a rendered sample. A repeated
 A04 LANTERN run had two post-setup underruns and 77 shortened tails. A separate run had no

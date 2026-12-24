@@ -525,6 +525,105 @@ static void clip_store_test(void)
     check(ok && !flash_faults, "GLO CLIP during play, delayed save after Stop, all three choices after reboot");
 }
 
+static void buffer_store_test(void)
+{
+    erase_flash();
+    m2k_init(42);
+    ui.splash_end = 0;
+    ui.page = PG_GLO; ui.sub = GS_PLAY;
+    int ok = knob_at(0) == SETTING(S_MUTQ) && knob_at(1) == SETTING(S_REST) &&
+             knob_at(2) == SETTING(S_BUF) && knob_at(3) == SETTING(S_OFS) && m2k_buffer_mode() == BUF_NORM;
+    int16_t pcm[256];
+    static const char *const labels[] = {"NORM", "LOW", "MIN"};
+    for (unsigned j = 1; j <= BUF_COUNT; j++) {
+        unsigned mode = j % BUF_COUNT;
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);
+        m2k_dirty();
+        if (!mode) m2k_button(B_OCTD, 1);
+        m2k_encoder(E_K3, 1);
+        if (!mode) m2k_button(B_OCTD, 0);
+        char text[16];
+        const char *unit;
+        fmt(pinfo(0, knob_at(2)), 0, knob_value(knob_at(2)), text, &unit);
+        ok &= m2k_playing() && m2k_buffer_mode() == mode && !strcmp(text, labels[mode]);
+        ok &= !strcmp(unit, buffer_time(6 - 2 * mode));
+        m2k_frame(10);
+        for (int i = 0; i < 1033; i++) m2k_render(pcm, 128);
+        ok &= !m2k_dirty();
+        m2k_render(pcm, 128);
+        ok &= m2k_dirty() && !m2k_dirty();
+        m2k_button(B_PLAY, 1); m2k_button(B_PLAY, 0);
+        store_save();
+        m2k_init(43);
+        ok &= store_load() && m2k_buffer_mode() == mode;
+        ui.splash_end = 0;
+        ui.page = PG_GLO; ui.sub = GS_PLAY;
+    }
+    check(ok && !flash_faults, "GLO PLAY knob 3 changes BUF while playing, saves after Stop and resets with OCT-");
+
+    uint32_t h[4];
+    st_read(st_live, h, sizeof h);
+    uint8_t *settings = flash + st_live + STORE_HDR + 10;
+    ok = !settings[S_BUF] && !settings[S_BUF_TAG];
+    for (int i = 0; i < 3; i++) {
+        settings[S_BUF] = i == 0 ? enc(BUF_MIN, BUF_COUNT) : i == 1 ? 255 : 96;
+        settings[S_BUF_TAG] = i ? BUF_TAG : 0;
+        ok &= m2k_store_unpack((int)h[1]) && m2k_buffer_mode() == BUF_NORM && knob_value(SETTING(S_BUF)) == 0;
+    }
+    check(ok, "untagged, erased and malformed BUF settings open at NORM");
+}
+
+static void offset_store_test(void)
+{
+    erase_flash();
+    m2k_init(42);
+    m2k_setting(S_BUF, enc(BUF_MIN, BUF_COUNT));
+    m2k_setting(S_SYNI, 80);
+    store_save();
+    int ok = !clock_offset();
+    static const int offsets[] = {-40, -15, 1, 40, 0};
+    for (unsigned j = 0; j < sizeof offsets / sizeof *offsets; j++) {
+        int ms = offsets[j];
+        ui.splash_end = 0;
+        ui.page = PG_GLO; ui.sub = GS_PLAY;
+        m2k_frame(300);
+        m2k_midi_from(M2K_TRS, 0xfa, 0, 0);
+        if (ms) {
+            int d = ms > clock_offset() ? 1 : -1;
+            int count = abs(ms - clock_offset());
+            for (int i = 0; i < count; i++) {
+                int old = clock_offset();
+                ui.now += 6;
+                m2k_encoder(E_K4, d);
+                ok &= clock_offset() == old + d;   /* one ms, even on a fast turn */
+            }
+        } else {
+            m2k_button(B_OCTD, 1); m2k_encoder(E_K4, 1); m2k_button(B_OCTD, 0);
+        }
+        char text[16], want[16];
+        const char *unit;
+        snprintf(want, sizeof want, ms > 0 ? "+%d" : "%d", ms);
+        fmt(pinfo(0, knob_at(3)), 0, knob_value(knob_at(3)), text, &unit);
+        ok &= !strcmp(text, want) && !strcmp(unit, "MS") && mx.ext && m2k_playing();
+        m2k_frame(900);
+        m2k_midi_from(M2K_TRS, 0xfc, 0, 0);
+        store_save();
+        m2k_init(43);
+        ok &= store_load() && clock_offset() == ms && clk_from() == 2 && m2k_buffer_mode() == BUF_MIN;
+    }
+    check(ok && !flash_faults, "GLO PLAY knob 4 signed clock offset, one ms per click, reboot and OCT- reset");
+    uint32_t h[4];
+    st_read(st_live, h, sizeof h);
+    uint8_t *settings = flash + st_live + STORE_HDR + 10;
+    ok = !settings[S_OFS] && !settings[S_OFS_TAG];
+    for (int i = 0; i < 3; i++) {
+        settings[S_OFS] = i == 0 ? 17 : i == 1 ? 255 : 2 * OFS_RANGE + 1;
+        settings[S_OFS_TAG] = i ? OFS_TAG : 0;
+        ok &= m2k_store_unpack((int)h[1]) && !clock_offset() && knob_value(SETTING(S_OFS)) == OFS_RANGE;
+    }
+    check(ok, "untagged, erased and out-of-range clock offsets open at zero");
+}
+
 static void stop_save_test(void)
 {
     static uint8_t expected[BANK_LEN];
@@ -847,6 +946,8 @@ int main(int argc, char **argv)
     playing_tests();
     save_tests();
     clip_store_test();
+    buffer_store_test();
+    offset_store_test();
     stop_save_test();
     setting_tests();
     demo_tests();

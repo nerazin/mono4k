@@ -768,6 +768,10 @@
   <p>Turning SYIN off during playback continues from the same step at the internal tempo. Song Position followed by Continue restores the loop counts for conditional trigs. NOTE out includes each ratchet hit and each arpeggiator note.</p>
   <p>GLO &gt; MIDI. <b>SYIN</b> (sync in) follows a MIDI clock: its tempo, start, continue, stop and the song position, from the input you pick: OFF, USB, TRS or BOTH; the other input's clock and transport are ignored. <b>SYOU</b> (sync out) sends MONO4K's clock, 24 pulses a beat, with start and stop; following a clock, it passes that one on. <b>NOTE</b> (notes out) sends each track's trigs on its channel. With SYIN off, start and continue still play and stop still stops, at MONO4K's own tempo, from where the notes come (NOTE on GLO &gt; IN).</p>
   <p>The clock comes in over USB, from a computer, phone or iPad, or on the TRS jack from any MIDI device. The FM-1's USB port is a device, like a keyboard's, and its TRS jack is an input only, so two FM-1s cabled to each other don't hear each other. Put a host between them: a computer or an iPad with a DAW or a MIDI router, or a USB MIDI host box. The one that leads must send a clock: MONO4K does (SYOU on); set the other's SYIN to USB.</p>
+  <p>For a sequencer connected to the FM-1's MIDI jack, choose <b>SYIN TRS</b>. The FM-1 averages the time between pulses at the jack. After a tempo change the readout takes a moment to settle. Steps follow the incoming pulses throughout.</p>
+  <h2 id="clock-offset">External clock offset</h2>
+  <p>Choose <a href="#buffer">BUF</a> first. Put a short, sharp sound on each beat and compare it with the other machine's metronome. On <b>GLO &gt; PLAY</b> turn knob 4, <b>OFS</b>, left if the FM-1 sounds late or right if it sounds early. Each click moves the steps by 1 ms, from −40 to +40 ms. Hold OCT− and turn to reset to zero. Wait three seconds, then stop and let the FM-1 save the setting.</p>
+  <p>OFS applies to external TRS and USB clock. Negative values predict the next step, so listen after the first beat. The first step after Start or Continue has to wait for the clock. Sudden tempo changes can briefly affect the prediction. A step already rendered can sound after Stop. Live MIDI notes, internal playback and the outgoing clock keep their usual timing.</p>
   <h2>USB and TRS</h2>
   <p>GLO &gt; IN keeps the FM-1's two inputs apart. <b>NOTE</b> (notes in) picks where notes, controllers and mutes are taken from: BOTH, USB, TRS or OFF. <b>THRU</b> sends what comes in on the TRS jack out over USB as it came (notes, controllers, programs, the clock, start, stop and the song position), so the FM-1 is also a MIDI interface for the device on its jack; what comes in over USB never goes back. With SYOU on, the jack's clock, start and stop are not passed (MONO4K sends its own, or passes on the one it follows), so the computer hears one clock.</p>
   <p>A DAW over USB and a keyboard on the jack, for instance: SYIN USB follows the DAW, NOTE TRS plays MONO4K from the keyboard alone, THRU on records the keyboard in the DAW too. On the page each input's square lights as MIDI comes in, and what it feeds is filled. In the emulator, the computer's MIDI comes in as USB.</p>
@@ -918,6 +922,8 @@
       <tr><td>SYN &gt; SND</td><td>SLOT LOAD SAVE CAT</td><td>The sound library (<a href="#library">Shape a sound</a>). SAVE over a sound asks.</td></tr>
       <tr><td>GLO &gt; SET</td><td>WIPE</td><td>Asks, then every pattern INIT; the sound library kept.</td></tr>
       <tr><td>GLO &gt; SET (FM-1)</td><td>CLIP</td><td>Knob 4 selects <a href="#clip">MM, HARD or SOFT</a>. In the browser it is on GLO &gt; PLAY.</td></tr>
+      <tr><td>GLO &gt; PLAY (FM-1)</td><td>BUF</td><td>Knob 3 selects the <a href="#buffer">audio buffer</a>. Turn clockwise for a quicker response.</td></tr>
+      <tr><td>GLO &gt; PLAY (FM-1)</td><td>OFS</td><td>Knob 4 adjusts the <a href="#clock-offset">external clock offset</a> in milliseconds.</td></tr>
       <tr><td>GLO &gt; SET (FM-1)</td><td>DEMO</td><td>Asks, then bank A's four demos back in A01–A04; A05–A16 and banks B–D kept.</td></tr>
       <tr><td>GLO &gt; SET (browser)</td><td>PROJ LOAD</td><td>Pick a project with PROJ; LOAD asks, then loads it.</td></tr>
     </tbody>
@@ -955,6 +961,9 @@
   <h2>The load</h2>
   <p>GLO &gt; PLAY shows it, every half second: CPU, the first core's share of real time making the sound; CPU2, the second core's; DROP, the times the sound ran short since power-on. In the browser, dashes. Each track's cell has a bar of what that track takes (full at 50 %). The FM-1 shares the tracks between its two processors by what each takes there, measured as it plays, and the bus runs on the second a block behind, so the sound comes out 0.36 ms later.</p>
   <p>On SYN the machine mark stays still. You can turn DEL while the chorus plays. The FM-1 shares the tap reads and stereo filters between its two cores when there is time. If you hear only the effect, setting the source VOL to 0 also saves mixer work on a plain mono source. For more room while recording over USB, try 44.1 kHz.</p>
+  <h2 id="buffer">Audio buffer</h2>
+  <p>On the FM-1 turn <b>GLO &gt; PLAY</b> knob 3, <b>BUF</b>, while playing. Start with <b>LOW</b> for keys or an external sequencer. Try <b>MIN</b> on light patterns. If DROP goes up or a note breaks up, turn back one position. Hold OCT− and turn to reset to <b>NORM</b>.</p>
+  <p>NORM queues 17.4 ms of audio, LOW 11.6 ms and MIN 5.8 ms. When the knob readout clears, the BUF readout shows the current target. The FM-1 temporarily queues more under load. The audio output adds its own delay. BUF applies to all patterns. Wait three seconds after turning the knob, then stop and let the save finish before switching off.</p>
   <h2>When it is full</h2>
   <p>Rather than crack, the FM-1 gives way a step at a time, the least heard first. Each step waits for the last to take effect.</p>
   <ol>
@@ -1020,7 +1029,7 @@
 <script src="switch.js?v=2"></script>
 <script src="ui.js?v=1"></script>
 <script src="panel.js?v=3"></script>
-<script src="changelog.js?v=82"></script>
+<script src="changelog.js?v=85"></script>
 <script src="manual.js?v=85"></script>
 </body>
 </html>

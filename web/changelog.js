@@ -7,6 +7,25 @@ window.M2K_KINDS = {
 };
 window.M2K_CHANGES = [
   {
+    date: "2026-12-24", title: "MONO4K 0.3.8 for the FM-1",
+    items: [
+      ["sequencer", "GLO → PLAY knob 4, OFS, shifts externally clocked steps by up to 40 ms either way. Turn left if the FM-1 sounds late. Hold OCT− and turn to reset to zero."],
+    ],
+  },
+  {
+    date: "2026-12-24", title: "MONO4K 0.3.7 for the FM-1",
+    items: [
+      ["workflow", "Turn BUF on GLO → PLAY with knob 3. LOW and MIN shorten the audio queue for the keys and incoming MIDI. Hold OCT− and turn to return to NORM."],
+      ["screen", "PLAY shows the current queue target in milliseconds, including the extra blocks the FM-1 adds under load."],
+    ],
+  },
+  {
+    date: "2026-12-24", title: "MONO4K 0.3.6 for the FM-1",
+    items: [
+      ["fixes", "A steady clock on the TRS jack now gives a steady BPM readout. Steps still follow the incoming clock, even while the readout settles after a tempo change."],
+    ],
+  },
+  {
     date: "2026-12-24", title: "MONO4K 0.3.5 for the FM-1",
     items: [
       ["patterns", "The FM-1 keeps the previous save while it verifies the next one. After an interrupted save or USB restore, it opens the newest complete copy."],

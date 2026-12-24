@@ -29,7 +29,7 @@
 #include "m2k_pace.h"
 
 /* HIGH_BUF is not zeroed at boot. Each block is filled before RING_PUBLISH.
- * Always index all eight slots, even while aiming for six blocks of audio.
+ * Always index all eight slots, even while aiming for fewer blocks.
  * Switching the modulus with the target would overwrite unread audio. */
 static int16_t ring_base[RING_NORMAL][BLK * 2u];
 static int16_t ring_extra[RING - RING_NORMAL][BLK * 2u] HIGH_BUF;
@@ -40,9 +40,11 @@ static inline int16_t *audio_slot(uint32_t n)
 }
 static volatile uint32_t ring_w, ring_r;        /* blocks written / read, free-running */
 static volatile uint32_t ring_short;            /* halves the interrupt found the ring short for */
+static volatile uint32_t dma_stamp;             /* TIMER4 >> 10 at the most recent output interrupt */
 
 static void app_audio(int32_t *out, uint32_t n)
 {
+    dma_stamp = fm1_ticks() >> 10;
     uint32_t i, f = 0;
     while (f < n) {
         if (ring_w == ring_r) {                 /* the loop fell behind: silence, counted */
@@ -133,7 +135,15 @@ static void take_panel(void)
         if (d) m2k_encoder(ENC_OF[i], d);
     }
     uint8_t src, st, d1, d2;
-    while (midi_get(&src, &st, &d1, &d2)) m2k_midi_from(src == MIDI_TRS ? M2K_TRS : M2K_USB, st, d1, d2);
+    while (midi_get(&src, &st, &d1, &d2)) {
+        int port = src == MIDI_TRS ? M2K_TRS : M2K_USB;
+        if (st == 0xF8) {
+            uint16_t stamp = (uint16_t)(d1 | d2 << 8);
+            uint32_t r, irq;
+            do { r = ring_r; irq = dma_stamp; } while (r != ring_r);
+            m2k_clock_in(port, stamp, pulse_phase(stamp, (uint16_t)irq, ring_w - r, m2k_buffer_mode()));
+        } else m2k_midi_from(port, st, d1, d2);
+    }
 }
 
 /* ---- a test build's meter (M2K_FM1_DIAG): over the top 16 lines, in red, shares of real time in %: CPU the first
@@ -329,6 +339,9 @@ static void lights(void)
  * parked. No panel or MIDI input may change the project mid-save. */
 static void store_audio(void)
 {
+    /* Give release tails the normal margin while the flash is busy.
+     * The next panel pass picks up BUF again, including after a restore. */
+    buffer_mode = BUF_NORM;
     if (ring_w - ring_r < render_limit()) {
         render_ahead();
         midi_drain();
@@ -478,6 +491,7 @@ static void app_loop(void)
     /* Accept panel and MIDI input before the next audio fill. An encoder change need not wait
      * for another batch of render blocks. */
     take_panel();
+    buffer_mode = m2k_buffer_mode();
     render_ahead();
     midi_drain();
     render_ahead();

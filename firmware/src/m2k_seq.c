@@ -53,9 +53,16 @@ typedef struct { uint32_t at; uint8_t m[3], n; } mxq_t;   /* a message out, and 
 static struct {
     uint32_t now;                      /* samples rendered since init */
     uint32_t last, per_q8;             /* the last pulse in, and the samples between pulses, Q8, smoothed (0: none) */
+#ifdef M2K_FW
+    uint32_t trs_q8;                   /* first stage of the jack's period estimate */
+    uint16_t trs_at;
+    uint8_t trs_seen;
+    uint8_t preview;                   /* a step predicted before its grid pulse, pending or already played */
+    int32_t second_ctr;                /* a delayed step can cross the following grid pulse */
+#endif
     uint32_t pulses;                   /* pulses in since start */
     uint8_t ext;                       /* playing to the clock in */
-    uint8_t arm;                       /* a step armed by its pulse, */
+    uint8_t arm;                       /* steps waiting to play, normally zero or one */
     int32_t arm_ctr;                   /* due in this many Q8 samples (an odd step's swing) */
     int32_t out_ctr;                   /* Q8 samples to the next pulse out */
     uint8_t out_n;                     /* that pulse's place in its step (six add up to the step exactly) */
@@ -68,6 +75,13 @@ static struct {
 } mx;
 
 static inline int set_on(int i) { return store_.set[i] >= 64; }
+#ifdef M2K_FW
+enum { PREVIEW_NONE, PREVIEW_ARMED, PREVIEW_PLAYED };
+static inline int clock_offset(void)
+{
+    return store_.set[S_OFS_TAG] == OFS_TAG ? (int)store_.set[S_OFS] - OFS_RANGE : 0;
+}
+#endif
 static inline int midi_ch(void) { return (store_.set[S_MCH] * 16) >> 7; }
 
 /* where the clock in and the notes are taken from: bit 0 USB, bit 1 TRS. SYIN's four (OFF USB TRS BOTH) are that mask;
@@ -516,6 +530,10 @@ static inline int pat_coming_in(void) { return sq.queued != cur_pat && (sq.jump 
 
 /* the step that plays next */
 static inline int step_due(void) { return sq.step >= seq_len() || (sq.jump && sq.queued != cur_pat) ? 0 : sq.step; }
+static inline int32_t clock_swing(void)
+{
+    return (step_due() & 1) ? step_len(0) - (int32_t)sps_q8 : 0;
+}
 
 static void keys_home(void);           /* (m2k_ui.c) each track's keys and new trigs where the open pattern plays it */
 static void poly_sync(void);
@@ -680,9 +698,20 @@ MM_BLOCK seq_block(void)
     seq_tempo();
     if (sq.playing && mx.ext) {        /* the clock in's pulse armed the step; an odd step waits for its swing */
         if (sq.ctr > 0) sq.ctr -= M2K_SUB << 8;   /* (the next step as expected, for REC; no further than due) */
+#ifdef M2K_FW
+        if (mx.arm == 2) mx.second_ctr -= M2K_SUB << 8;
+#endif
         if (mx.arm && (mx.arm_ctr -= M2K_SUB << 8) <= 0) {
+#ifdef M2K_FW
+            mx.arm--;
+#else
             mx.arm = 0;
+#endif
             sq.ctr = step_len(step_fire(M2K_SUB << 8));
+#ifdef M2K_FW
+            if (mx.preview == PREVIEW_ARMED) mx.preview = PREVIEW_PLAYED;
+            if (mx.arm) mx.arm_ctr = mx.second_ctr + clock_swing();
+#endif
         }
         tracks_off_1x();                /* (off 1x: on the tempo the clock gives, put back on its steps) */
     } else if (sq.playing) {
@@ -810,6 +839,9 @@ static void seq_play(int on)
         if (mute_pending()) mutes_now();                             /* stopped: what waited, at once */
         mx.ext = 0;
         mx.arm = 0;
+#ifdef M2K_FW
+        mx.preview = PREVIEW_NONE;
+#endif
     }
     sq.playing = (uint8_t)on;
 }
@@ -828,27 +860,110 @@ static void clock_start(int cont)
     mx.ext = 1;
     mx.pulses = 0;
     mx.arm = 0;
+#ifdef M2K_FW
+    mx.preview = PREVIEW_NONE;
+#endif
     sq.playing = 1;
     if (set_on(S_SYNO)) mx_out(1, cont ? 0xFB : 0xFA, 0, 0);    /* passed on */
 }
 
-static void clock_pulse(void)
+#ifdef M2K_FW
+/* The FM-1 consumes 256 frames per audio interrupt. Even an ideal 150 BPM
+ * clock reaches the renderer in alternating gaps of 512 and 768 samples.
+ * Use the UART poll time for tempo only. Every pulse still reaches the
+ * step counter and the normal THRU and SYNC OUT paths unchanged. */
+static void trs_period(uint16_t stamp, uint32_t elapsed)
+{
+    uint32_t ticks = (uint16_t)(stamp - mx.trs_at);
+    mx.trs_at = stamp;
+    if (elapsed >= M2K_SR / 2u) {      /* boot or a gap too long to trust the short timer */
+        mx.trs_seen = 0;
+        mx.trs_q8 = 0;
+    }
+    if (!mx.trs_seen) { mx.trs_seen = 1; return; }
+    /* 44100 * 256 * 1024 / 24000000 = 301056 / 625. Under half a
+     * second the numerator fits 32 bits. Ignore a coalesced interval. */
+    if (!ticks || ticks >= 11719u) return;
+    uint32_t d = (ticks * 301056u + 312u) / 625u;
+    if (!mx.trs_q8) mx.per_q8 = mx.trs_q8 = d;
+    else {
+        /* Two short averages suppress the 0.5 ms poll jitter. */
+        mx.trs_q8 = (mx.trs_q8 * 3u + d + 2u) >> 2;
+        mx.per_q8 = (mx.per_q8 * 7u + mx.trs_q8 + 4u) >> 3;
+    }
+}
+
+/* The next render starts at mx.now. At a nonzero offset, compensate the
+ * pulse's position within the DMA half, then round to the nearest 16 frames.
+ * The ordinary path at zero keeps the original pulse and swing timing.
+ * Never advance the clock counter, THRU or SYNC OUT with the sequencer. */
+static void offset_pulse(unsigned pos, int ms, int phase)
+{
+    int32_t delay = (ms * (M2K_SR * 256 / 100) / 10) + phase * 256 + (M2K_SUB << 7);
+    if (!pos) {
+        int played = mx.preview == PREVIEW_PLAYED;
+        if (mx.preview == PREVIEW_ARMED) mx.arm = 0;
+        mx.preview = PREVIEW_NONE;
+        if (played) return;                        /* already rendered once */
+        if (mx.arm == 2) {                         /* a burst of overdue clocks */
+            sq.ctr = step_len(step_fire(M2K_SUB << 8));
+            mx.arm_ctr = mx.second_ctr + clock_swing();
+            mx.arm = 1;
+        }
+        if (mx.arm) {
+            mx.second_ctr = delay;                 /* take its swing after the first fires */
+            mx.arm = 2;
+        } else {
+            mx.arm_ctr = delay + clock_swing();
+            mx.arm = 1;
+        }
+        return;
+    }
+
+    /* Refresh from each real pulse. Only the next sixteenth can be
+     * predicted. If clocks stop there is no free-running sequence. */
+    if (mx.preview == PREVIEW_ARMED) { mx.preview = PREVIEW_NONE; mx.arm = 0; }
+    if (mx.arm || mx.preview == PREVIEW_PLAYED || !mx.per_q8 || ms >= 0) return;
+    int32_t due = (int32_t)((6u - pos) * mx.per_q8) + delay + clock_swing();
+    if (due <= (int32_t)mx.per_q8 + (256 << 8)) {
+        mx.arm_ctr = due;
+        mx.arm = 1;
+        mx.preview = PREVIEW_ARMED;
+    }
+}
+#endif
+
+static void clock_pulse(int src, int d1, int d2, int phase)
 {
     uint32_t dt = mx.now - mx.last;
     mx.last = mx.now;
+#ifdef M2K_FW
+    if (src == M2K_TRS) trs_period((uint16_t)(d1 | (d2 << 8)), dt);
+    else
+#else
+    (void)src; (void)d1; (void)d2; (void)phase;
+#endif
     if (dt > 0 && dt < M2K_SR / 2u) {   /* above 5 BPM; the first after a long silence (or boot) only starts the timing */
         uint32_t d8 = dt << 8;
         mx.per_q8 = mx.per_q8 ? (uint32_t)((int32_t)mx.per_q8 + (((int32_t)d8 - (int32_t)mx.per_q8) >> 3)) : d8;
     }
     if (set_on(S_SYNO) && mx.ext) mx_out(1, 0xF8, 0, 0);
     if (!mx.ext || !sq.playing) return;
+#ifdef M2K_FW
+    int ms = clock_offset();
+    if (ms || mx.preview || mx.arm == 2) {
+        offset_pulse(mx.pulses % 6u, ms, ms ? phase : 0);
+        mx.pulses++;
+        return;
+    }
+#endif
     if (mx.pulses % 6u == 0) {
         if (mx.arm) {                  /* the last one's swing ran past its pulse */
             mx.arm = 0;
             sq.ctr = step_len(step_fire(M2K_SUB << 8));
         }
         mx.arm = 1;
-        mx.arm_ctr = (step_due() & 1) ? step_len(0) - (int32_t)sps_q8 : 0;   /* an odd step: the even's extra length */
+        mx.arm_ctr = clock_swing();
     }
     mx.pulses++;
 }
@@ -1238,8 +1353,15 @@ static void midi_thru(int status, int d1, int d2)
     mx_out(n, status, n > 1 ? d1 : 0, n > 2 ? d2 : 0);
 }
 
+#ifdef M2K_FW
+static void midi_from_at(int src, int status, int d1, int d2, int phase)
+#else
 void m2k_midi_from(int src, int status, int d1, int d2)
+#endif
 {
+#ifndef M2K_FW
+    const int phase = 0;
+#endif
     const int from = src == M2K_TRS ? 2 : 1;
     mx.in_at[from >> 1] = mx.now;
     mx.in_seen |= (uint8_t)from;
@@ -1256,7 +1378,12 @@ void m2k_midi_from(int src, int status, int d1, int d2)
             return;
         }
         if (!(clk_from() & from)) return;    /* the clock and transport only from SYIN's: another's would fight it */
-        if (status == 0xF8) clock_pulse();
+#ifdef M2K_FW
+        /* Transport can interrupt the free-running pulse train. Do not
+         * time that interval, but keep the estimate while stopped. */
+        if (src == M2K_TRS && (status == 0xFA || status == 0xFB || status == 0xFC)) mx.trs_seen = 0;
+#endif
+        if (status == 0xF8) clock_pulse(src, d1, d2, phase);
         else if (status == 0xFA) clock_start(0);
         else if (status == 0xFB) clock_start(1);
         else if (status == 0xFC) {
@@ -1305,6 +1432,13 @@ void m2k_midi_from(int src, int status, int d1, int d2)
     else if (cmd == 0x80 || cmd == 0x90) live_off_from(t, d1, source);
 }
 
+#ifdef M2K_FW
+void m2k_midi_from(int src, int status, int d1, int d2) { midi_from_at(src, status, d1, d2, 0); }
+void m2k_clock_in(int src, uint16_t stamp, int phase_frames)
+{
+    midi_from_at(src, 0xF8, stamp & 255, stamp >> 8, phase_frames);
+}
+#endif
 void m2k_midi(int status, int d1, int d2) { m2k_midi_from(M2K_USB, status, d1, d2); }
 
 /* ------------------------------------------------------------------------------------------ the factory */
@@ -1518,9 +1652,35 @@ static void pat_init(m2k_pattern_t *p, const char *name)
 
 static uint8_t dirty;
 
+#ifdef M2K_FW
+uint32_t m2k_buffer_mode(void)
+{
+    return store_.set[S_BUF_TAG] == BUF_TAG ? (store_.set[S_BUF] * BUF_COUNT) >> 7 : BUF_NORM;
+}
+#endif
+
 void m2k_setting(int i, int v)
 {
     if (i < 0 || i >= S_COUNT || i == S_CLIP_TAG) return;
+#ifdef M2K_FW
+    if (i == S_BUF_TAG || i == S_OFS_TAG) return;
+    if (i == S_OFS) {
+        int ms = (unsigned)v <= 2 * OFS_RANGE ? v - OFS_RANGE : 0;
+        if (ms == clock_offset()) return;
+        store_.set[S_OFS_TAG] = ms ? OFS_TAG : 0;
+        /* -40 and zero both use raw byte 0. The tag distinguishes them. */
+        store_.set[i] = ms ? (uint8_t)v : 0;
+        set_at = mx.now;
+        set_wait = 1;
+        return;
+    }
+    if (i == S_BUF) {
+        int mode = (unsigned)v <= 127 ? (v * BUF_COUNT) >> 7 : BUF_NORM;
+        if (mode == (int)m2k_buffer_mode()) return;
+        store_.set[S_BUF_TAG] = mode ? BUF_TAG : 0;
+        v = mode ? enc(mode, BUF_COUNT) : 0;
+    }
+#endif
     if (i == S_CLIP) {
         v = enc((unsigned)v <= 127 ? (v * M2K_CLIP_MODES) >> 7 : CLIP_MM, M2K_CLIP_MODES);
         if (store_.set[i] == v && store_.set[S_CLIP_TAG] == CLIP_TAG) return;
@@ -1528,6 +1688,13 @@ void m2k_setting(int i, int v)
     } else if (store_.set[i] == (uint8_t)CLAMP(v, 0, 127)) return;
     int old_notes = notes_from(), old_ch = midi_ch();
     store_.set[i] = (uint8_t)CLAMP(v, 0, 127);
+#ifdef M2K_FW
+    if (i == S_SYNI) {
+        mx.trs_seen = 0; mx.trs_q8 = 0;
+        if (mx.preview == PREVIEW_ARMED && clk_from()) mx.arm = 0;
+        if (!clk_from() || mx.preview == PREVIEW_ARMED) mx.preview = PREVIEW_NONE;
+    }
+#endif
     if (i == S_SYNI && !clk_from()) {
         /* No more external pulses can arrive. Keep the current position
          * and the remaining time to the next step (including swing). */

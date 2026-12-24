@@ -10,7 +10,7 @@ Dinghy, SLOOP and Felucca) with the few changes listed below.
 ```bash
 .venv/bin/python tools/fm1/build.py            # build/fm1/mono4k.fwsc, identity FM-1_980
 .venv/bin/python tools/fm1/build.py --diag     # build/fm1/mono4k-test.fwsc: a load meter along the screen's top
-.venv/bin/python tools/fm1/build.py --release 0.3.5 # build/fm1/mono4k-0.3.5.fwsc, identity FM-1_980
+.venv/bin/python tools/fm1/build.py --release 0.3.8 # build/fm1/mono4k-0.3.8.fwsc, identity FM-1_980
 ```
 
 It needs JieLi's Linux toolchain (clang 4.0.1 for pi32v2) in `~/.jieli/toolchain` (`JIELI_TOOLCHAIN`), the JieLi
@@ -52,9 +52,14 @@ long multiplies near loads are checked on the linked program, including the asse
   and delay ownership changes limit when this overlap is safe.
   `DUAL=0` builds the single-core variant.
 - The core runs in the main loop alone, as it runs in the browser's worklet. The loop renders the sound ahead into a
-  ring (six blocks of 128 frames, 17 ms) and the audio interrupt only copies it out, so no interrupt lands inside an
-  edit. A pass renders at most half the ring, so a core slower than the sound stutters but never starves the panel
-  or the watchdog.
+  ring. The interrupt takes two 128-frame blocks at a time. GLO > PLAY knob 3 sets BUF to NORM, LOW
+  or MIN (six, four or two blocks). Only the fill target changes. All eight slots stay in rotation.
+  Above 60% of a render deadline MIN keeps at least four blocks. Above 85% LOW and MIN both target
+  six blocks, NORM eight. The reserves last for 345 lighter renders. Flash saves use the normal margin.
+  The base setting uses bytes 12 and 13 of the existing settings record. Only tagged LOW and MIN
+  values shorten the queue. The PLAY readout reports the target, excluding the separate I2S output
+  buffers. The host guard simulation checks thresholds and the link test checks save and recall.
+  A short queue can underrun under load. Watch DROP on PLAY.
 - The screen: the core's 1-bit frame, ink and paper as RGB565, sent in 8-line strips where it changed, one strip a
   pass while the audio renders (a whole screen is 77 ms of SPI at 12 MHz).
 - The panel: the platform's buttons, encoders and 27 keys mapped onto the core's (`m2k.h`); the LEDs on from a
@@ -62,6 +67,22 @@ long multiplies near loads are checked on the linked program, including the asse
 - MIDI in: USB-MIDI and the TRS jack, into `m2k_midi_from`: one ring, the jack's messages on cable 1 (`MIDI_TRS`,
   usb.c; USB's forced to cable 0), so GLO > MIDI's SYIN and GLO > IN's NOTE take each from either or both, and THRU
   sends the jack's out over USB.
+  For TRS clock, the UART parser records TIMER4 at the 0.5 ms poll. The unused two data bytes
+  of each internal F8 packet carry this 16-bit timestamp. THRU and SYNC OUT still send a
+  single F8. Two short averages of the pulse interval feed the tempo display and the engine's
+  tempo-dependent parameters. The step counter still follows every sixth pulse. The render
+  queue still affects the timing of steps and forwarded messages.
+  A muted FM-1 test with a 150 BPM source held 150 on all 1,516 playing screen frames.
+  In a host test the integer estimate settled in about 0.62 s after a change from 120 to 150.
+  This test did not measure audio latency or the electrical quality of a MIDI cable.
+- GLO > PLAY knob 4, OFS, shifts external sequencer steps from −40 to +40 ms. Settings
+  bytes 14 and 15 hold the position and its tag. Zero keeps the original pulse timing.
+  At nonzero offsets the TRS and USB F8 poll timestamps are related to the last output
+  interrupt and the ring depth. The reference is the middle of a DMA interval at the
+  selected base queue depth. Rendering resolves to a 16-frame block. Only one future
+  step can be predicted. A second deadline lets a delayed swung step overlap the
+  following grid pulse. A trigger already in the audio queue cannot be withdrawn.
+  The original TRS period estimator and clock forwarding are independent of OFS.
 - The store uses two 128 KiB slots starting at `0xA0000` and `0xC0000`, ending just below the OTA area
   at `0xE0000`. The latter slot also accepts the 0.3.4 header. On boot the newer slot is checked first,
   with the previous one as fallback. A save writes the inactive slot in 4 KiB sectors, reads it back

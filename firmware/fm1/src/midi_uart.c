@@ -31,7 +31,11 @@ static void um_byte(uint32_t b)
     if (b >= 0xF8u) {
         if (b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu) {
             if (mi_w - mi_r < MQ) {
-                midi_in_q[mi_w % MQ] = MIDI_TRS << 4 | 0xFu | b << 8;
+                /* A clock has no data bytes. Keep its UART poll time in their
+                 * place until the main loop, before the audio fills quantize it.
+                 * 24 MHz / 1024 wraps in 2.80 s here and across TIMER4 wrap. */
+                uint32_t stamp = b == 0xF8u ? fm1_ticks() >> 10 : 0;
+                midi_in_q[mi_w % MQ] = MIDI_TRS << 4 | 0xFu | b << 8 | stamp << 16;
                 RING_PUBLISH();
                 mi_w++;
                 um.msgs++;

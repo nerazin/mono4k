@@ -367,7 +367,7 @@ static res_t run(const trace_t *trc, int is_new, const char *wavdir)
         for (int i = 0; i < 44100 / (int)BLK; i++) render(b);
     }
     T = 0; ring_w = ring_r = isr_k = shorts = shed_shorts = 0;
-    reserve_time = 0; ravg = 0; busy_ticks = 0; busy_t0 = 0; frame_gap = 33;
+    reserve_time = min_reserve = 0; ravg = 0; busy_ticks = 0; busy_t0 = 0; frame_gap = 33;
     for (uint32_t i = 0; i < RING_NORMAL; i++) ravg = ravg - (ravg >> 3) + (render(fring[ring_w++]) >> 3);   /* (the ring full) */
     nout = 0; nmax = (int)(sizeof out / sizeof out[0] / (2 * BLK));
     int renders = 0, strips = 0;
@@ -455,6 +455,23 @@ int main(int argc, char **argv)
     pace_rendered(BLK_TICKS / 2);
     check(normal && busy && kept && render_limit() == 6 && pace_frame_due(33, 3),
           "reserve two blocks until one quiet second after the last busy render");
+    buffer_mode = BUF_LOW;
+    int low = render_limit() == 4 && !pace_frame_due(33, 1) && pace_frame_due(33, 2);
+    buffer_mode = BUF_MIN;
+    int small = render_limit() == 2 && !pace_frame_due(33, 0) && pace_frame_due(33, 1);
+    pace_rendered(BLK_TICKS * 60u / 100u + 1u);
+    small &= render_limit() == 4;
+    pace_rendered(BLK_TICKS);
+    small &= render_limit() == 6;
+    buffer_mode = BUF_LOW;
+    low &= render_limit() == 6;
+    for (unsigned i = 0; i < RESERVE_BLOCKS; i++) pace_rendered(BLK_TICKS * 2u / 3u);
+    low &= render_limit() == 4;
+    buffer_mode = BUF_MIN;
+    small &= render_limit() == 4;
+    for (unsigned i = 0; i < RESERVE_BLOCKS; i++) pace_rendered(BLK_TICKS / 2);
+    check(low && small && render_limit() == 2, "BUF targets, screen limits and automatic recovery in LOW and MIN");
+    buffer_mode = BUF_NORM;
     ravg = busy_ticks = 0;
     calibrate();
     printf("the CPU guard on an FM-1 simulated (DENSE's render = its real time; 1 ms frames, 10 strips each)\n");

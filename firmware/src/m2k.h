@@ -173,8 +173,17 @@ _Static_assert(M2K_TRACKS <= 8, "a byte a mask of the tracks");
  * bar below 64 (the default, an old store's 0), at once from 64. Byte 8 is reserved for old stores.
  * S_REST (GLO > PLAY, the
  * FM-1's CPU guard): which track rests when one must, (v * 8) >> 7: AUTO (the default, an old store's 0), T1..T6
- * that one first, NONE never */
-enum { S_SCREEN, S_MCH, S_SYNI, S_SYNO, S_NOTO, S_NTIN, S_THRU, S_MUTQ, S_REST = 9, S_CLIP, S_CLIP_TAG, S_COUNT = 16 };
+ * that one first, NONE never. BUF on the FM-1 uses two previously blank bytes.
+ * The default is six render blocks, LOW four, MIN two. */
+enum { S_SCREEN, S_MCH, S_SYNI, S_SYNO, S_NOTO, S_NTIN, S_THRU, S_MUTQ, S_REST = 9, S_CLIP, S_CLIP_TAG,
+       S_BUF, S_BUF_TAG, S_OFS, S_OFS_TAG, S_COUNT = 16 };
+enum { BUF_NORM, BUF_LOW, BUF_MIN, BUF_COUNT, BUF_TAG = 0x42 };
+#ifdef M2K_FW
+uint32_t m2k_buffer_mode(void);
+/* GLO > PLAY, knob 4. A tagged position of OFS_RANGE is zero ms. */
+enum { OFS_RANGE = 40, OFS_TAG = 0x4f };
+void m2k_clock_in(int src, uint16_t stamp, int phase_frames);
+#endif
 /* Global mixer, independent of kits. The UI stores the centres of three
  * choice bins. Only a tagged, canonical pair can opt out of MM. */
 #define M2K_CLIP_MODES 3

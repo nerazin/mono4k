@@ -1235,6 +1235,14 @@ static int store_read(int len, int check_only)
     if (set[S_CLIP_TAG] != CLIP_TAG ||
         (set[S_CLIP] != 21 && set[S_CLIP] != 64 && set[S_CLIP] != 106))
         store_.set[S_CLIP] = store_.set[S_CLIP_TAG] = 0;
+#ifdef M2K_FW
+    /* A legacy save or damaged setting must never shorten the audio queue. */
+    if (set[S_BUF_TAG] != BUF_TAG ||
+        (set[S_BUF] != enc(BUF_LOW, BUF_COUNT) && set[S_BUF] != enc(BUF_MIN, BUF_COUNT)))
+        store_.set[S_BUF] = store_.set[S_BUF_TAG] = 0;
+    if (set[S_OFS_TAG] != OFS_TAG || set[S_OFS] > 2 * OFS_RANGE || set[S_OFS] == OFS_RANGE)
+        store_.set[S_OFS] = store_.set[S_OFS_TAG] = 0;
+#endif
     set_wait = 0;                                           /* (a setting turned before: replaced) */
     cur_proj = o[5] < M2K_PROJECTS ? o[5] : 0;
     cur_pat = o[6] < M2K_PATTERNS ? o[6] : 0;
